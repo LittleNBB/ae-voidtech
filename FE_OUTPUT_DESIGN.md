@@ -16,6 +16,9 @@
 | **AD-2b** | 输出方式 | **暴露接口**（实现 `IEnergyStorage` capability，等别人来抽），**不主动推送** |
 | AD-4 | FE 卡定位 | **输出类型解锁卡**：不插卡→AE；插卡→FE（切换，非并行） |
 | AD-4c | 能量核算 | 单一能量源 + 往返取整防造电 |
+| **Q-a** | FE 池形态 | **有内部缓冲**（复用 `economy.feBufferCapacity`） |
+| **Q-b** | `fePerAe` 默认 | **2.0**（保持现状） |
+| **Q-c** | 未插卡且未接网 | **不输出**（负责人原话：「既然元件只存在于网络，那没网络就不输出」） |
 
 ---
 
@@ -177,24 +180,95 @@ event.registerBlockEntity(
 
 ---
 
-## 3. 无 ME 网格时的行为（AD-2 + AD-2b）
+## 3. 无 ME 网格时的行为（AD-2 + AD-2b + Q-c）
 
-```
-未接 ME 网格 且 未插 FE 卡：
-    aePerTick 照算 → 但没有出口 → 能量丢弃（计入 waste）
-    或：进内部缓冲等待接网/插卡（取决于是否实装缓冲）
-    
-未接 ME 网格 且 已插 FE 卡：
-    aePerTick × fePerAe → FE 池 → 暴露 capability → 外部来抽  ✅ 这就是 AD-2 要的"独立工作"
-    
-已接 ME 网格 且 未插 FE 卡：
-    aePerTick → injectPower → AE 网络  ✅ 原有行为
-    
-已接 ME 网格 且 已插 FE 卡：
-    aePerTick × fePerAe → FE 池  （AE 输出停止，AD-4 的"切换"语义）
+### 3.1 完整行为矩阵（全部裁决已落地）
+
+| 插 FE 卡 | 接 ME 网格 | 行为 | 依据 |
+| --- | --- | --- | --- |
+| 否 | 是 | **AE 输出**（`injectPower`） | 原有行为（AD-0 修复后可用） |
+| 否 | 否 | **不输出**（能量丢弃 / 不产生） | **Q-c 裁决** |
+| **是** | 是 | **FE 输出**（AE 停止） | AD-4 切换语义 |
+| **是** | 否 | **FE 输出** | AD-2「独立工作」 |
+
+**关键**：Q-c 明确后，「未插卡且未接网」直接不输出，不需要任何缓冲或降级逻辑。
+
+### 3.2 Q-c 的技术依据（为什么这个裁决是对的）
+
+负责人裁定前，我先核对了 AE2 官方源码，确认场景不存在：
+
+**AE2 能源元件（Energy Cell）不暴露 FE 接口** —— `EnergyAcceptorBlockEntity.java:54-62` 显示，AE2 侧接收 FE 的唯一桥梁是**能源接受器**（Energy Acceptor）：
+
+```java
+@Override
+protected double funnelPowerIntoStorage(double power, Actionable mode) {
+    var grid = getMainNode().getGrid();
+    if (grid != null) {
+        return grid.getEnergyService().injectPower(power, mode);   // ← 有网格才注入
+    } else {
+        return super.funnelPowerIntoStorage(power, mode);          // ← 无网格退内部
+    }
+}
 ```
 
-**这四种组合覆盖了 AD-2 与 AD-4 的全部语义，且互斥无重复计能。**
+**能源接受器本身也是网格节点**——它必须接入 ME 网络才能把电转给元件。所以「核心未接网时让能源元件存储」在物理上不成立：没有网格，能源接受器也无处可注。
+
+**Q-c 裁决因而是技术上唯一自洽的选项。**
+
+### 3.3 顺带确认：正确用例是「核心暴露 FE → 能源接受器来抽 → 注入网络」
+
+`ForgeEnergyAdapter.java`（AE2 官方，72 行）就是能源接受器的 FE 门面：
+
+```java
+public class ForgeEnergyAdapter implements IEnergyStorage {
+    private final IExternalPowerSink sink;
+
+    @Override
+    public final int receiveEnergy(int maxReceive, boolean simulate) {
+        final double offered = maxReceive;
+        final double overflow = this.sink.injectExternalPower(PowerUnit.FE, offered,
+                simulate ? Actionable.SIMULATE : Actionable.MODULATE);
+        return (int) (maxReceive - overflow);
+    }
+
+    @Override public int getEnergyStored()           { return (int) Math.floor(PowerUnit.AE.convertTo(PowerUnit.FE, sink.getAECurrentPower())); }
+    @Override public int getMaxEnergyStored()        { return (int) Math.floor(PowerUnit.AE.convertTo(PowerUnit.FE, sink.getAEMaxPower())); }
+    @Override public int extractEnergy(int, boolean) { return 0; }
+    @Override public boolean canExtract()            { return false; }
+    @Override public boolean canReceive()            { return true; }
+}
+```
+
+**注意它的方向与我们要做的相反**：
+
+| | AE2 `ForgeEnergyAdapter` | void-core 需要 |
+| --- | --- | --- |
+| 角色 | **接收** FE（外面给能源接受器充电） | **输出** FE |
+| `canReceive()` | `true` | `false` |
+| `canExtract()` | `false` | **`true`（插卡时）** |
+| `receiveEnergy` | 真正接收 | **返回 0** |
+| `extractEnergy` | 返回 0 | **真正给出** |
+
+**所以：插卡 + 接网时，玩家把「能源接受器」贴在核心旁，接受器就会通过我们的 `extractEnergy` 抽走 FE，注入 ME 网络。** 这是一条完整可用的链路，不需要核心自己去找能源元件。
+
+### 3.4 AE2 官方单位换算（可复用，不自己造轮子）
+
+`appeng/api/config/PowerUnit.java`：
+
+```java
+public enum PowerUnit {
+    AE("gui.ae2.units.appliedenergistics", "AE"),
+    FE("gui.ae2.units.fe", "FE");
+
+    public double conversionRatio = 1.0;   // 由 AE2 配置文件设置
+
+    public double convertTo(PowerUnit target, double value) {
+        return value * this.conversionRatio / target.conversionRatio;
+    }
+}
+```
+
+**本项目的换算**：不改 `PowerUnit`，用自己的 `economy.fePerAe`（默认 2.0）。即 `FE = AE × 2.0`。这是我们的产品配置，与 AE2 内部的 `PowerUnit` 比率（默认 1:1）**相互独立**——玩家若把 `fePerAe` 设为 2.0，核心发出的 1 AE 等价于 2 FE，这是本模组的定价，不影响 AE2 自身单位。
 
 ---
 
@@ -212,15 +286,34 @@ event.registerBlockEntity(
 
 ---
 
-## 5. 待确认（不阻塞设计，可选择）
+## 5. 全部裁决已落定（原待确认项已清空）
 
-| # | 问题 | 选项 |
+| # | 问题 | 裁决 |
 | --- | --- | --- |
-| Q-a | FE 池用内部缓冲还是「即产即抽」？ | ① 内部缓冲（有上限，`economy.feBufferCapacity`）= 稳定，但满则浪费<br>② 即产即抽（无缓冲，对方来抽时现算）= 零浪费，但对方不抽就全丢 |
-| Q-b | `fePerAe` 默认值 | 现有 `2.0`（PLAN §5.3）。AD-4c 提示非整数比要特别小心取整 |
-| Q-c | 未插卡且未接网时能量去哪 | 丢弃 / 内部缓冲 / 完全不算产能（三者择一） |
+| Q-a | FE 池用内部缓冲还是即产即抽 | ✅ **内部缓冲**（复用 `economy.feBufferCapacity`，默认 100000） |
+| Q-b | `fePerAe` 默认值 | ✅ **2.0**（保持现有 `VoidCoreConfig` 默认） |
+| Q-c | 未插卡且未接网时能量去哪 | ✅ **不输出**（负责人：「既然元件只存在于网络，那没网络就不输出」） |
 
-**建议**：Q-a 选 ①（有缓冲，复用现有 `feBufferCapacity` 配置），Q-c 选「内部缓冲」，与 Q-a 一致。
+**结论：FE 输出设计已无未决项，可直接实装。**
+
+### 5.1 缓冲的具体行为
+
+```
+每 tick（插卡时）：
+  aeProduced = CoreMath.tick(...).aePerTick()
+  feGain     = aeProduced × fePerAe                      // 默认 ×2.0
+  feStored   = min(feStored + feGain, feBufferCapacity)  // 有上限，满则丢弃
+  
+  AE 输出 = 0（插卡时切换，AD-4）
+
+extractEnergy(maxExtract, simulate):
+  // 按 AD-4c 往返取整夹取
+  feActuallyGiven = roundTripClamp(min(maxExtract, feStored))
+  if (!simulate) feStored -= feActuallyGiven
+  return feActuallyGiven
+```
+
+缓冲上限满时的多余能量：**丢弃并计入 `wasteAccum`**（与现有 AE 侧 `waste` 统计口径一致，GUI 可显示）。
 
 ---
 
