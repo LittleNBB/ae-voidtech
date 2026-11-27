@@ -181,7 +181,106 @@ consumedThisTick = min(throughputPerTick, 管道推入量 + AE抽取量)
 
 ---
 
-## 2.3 核心 = 一个容量等于吞吐上限的箱子（管道路径的最终模型）
+## 2.4 输入资源类型也是解锁项（多层解锁模型）
+
+### 用户裁决（2026-11-27）
+
+> 用户原话：「什么都抽，玩家肯定会搭建 ae 子网进行供给的。前期只能输入物品，流体、化学品、mek 的核废料这些，在天赋树点出对应节点才能输入，**不支持输入电力，避免产生永动机**。」
+
+### 三层输入解锁
+
+| 层 | 解锁内容 | 前期可用 | 需要节点 |
+| --- | --- | --- | --- |
+| **第 1 层** | **物品**（`IItemHandler`） | ✅ 可用 | 不需要 |
+| **第 2 层** | **流体**（`IFluidHandler`） | ❌ | ✅ 需要 `fluid_input` 节点 |
+| **第 3 层** | **化学品 / 核废料**（Mekanism `IChemicalHandler`） | ❌ | ✅ 需要 `chemical_input` 节点 |
+
+**绝对不支持：电力（FE/AE）作为输入**——原因（用户原话）：「避免产生永动机」。
+
+这条硬性禁止很重要：如果核心能吃电又发电，就形成 `输出 > 输入` 的闭环永动机。**必须在代码层面拒绝任何能量类输入接口的注册**。
+
+### 关于「AE 子网供给」
+
+用户指出：「什么都抽，玩家肯定会搭建 ae 子网进行供给的」。
+
+**含义**：解锁 `ae_extract` 后，核心从 ME 网络抽物品时不区分来源——玩家的主网、子网、专用供给网都可以。玩家会自建「子网」来隔离供料，这是 AE2 的常规玩法，**核心不需要为此做特殊处理**。
+
+**这回答了我上一轮的疑问**（「从网络取什么物品」）：**什么都抽**，玩家用子网自己组织供给。不需要白名单、不需要优先级规则。
+
+### 技术前提核实：化学品 capability 由 Mekanism 提供（软依赖，非新增负担）
+
+**核实结果**（源码实证）：
+
+| 资源类型 | capability | 来源 |
+| --- | --- | --- |
+| 物品 | `Capabilities.ItemHandler.BLOCK` | **NeoForge 内置** |
+| 流体 | `Capabilities.FluidHandler.BLOCK` | **NeoForge 内置** |
+| **化学品** | `mekanism.common.capabilities.Capabilities.CHEMICAL` | **Mekanism 提供**（`Mekanism.rl("chemical_handler")`） |
+
+证据：`参考模组/Mekanism/src/main/java/mekanism/common/capabilities/Capabilities.java:59`
+
+```java
+public static final MultiTypeCapability<IChemicalHandler> CHEMICAL =
+        new MultiTypeCapability<>(Mekanism.rl("chemical_handler"), IChemicalHandler.class);
+```
+
+### 用户裁决：软依赖，运行时探测
+
+> 用户原话：「没有 mek 哪还有化学品产出？这是为整合包设计的模组，其他模组肯定会有」
+
+**这个判断是对的**——化学品只可能来自 Mekanism 或含 Mekanism 的整合包。没有 Mekanism 的环境里，化学品这个概念本身不存在，所以「支持化学品输入」不是给用户增加依赖负担，而是**在本来就有的语境下自然生效**。
+
+**裁决：Mekanism 为软依赖**：
+
+| 场景 | 行为 |
+| --- | --- |
+| 没装 Mekanism | 化学品输入节点**不出现**（或置灰），其余功能完全正常 |
+| 装了 Mekanism | 化学品/核废料输入节点可用 |
+
+**技术实现要求**：
+
+```toml
+# neoforge.mods.toml
+[[dependencies.${mod_id}]]
+modId = "mekanism"
+type = "optional"        # 软依赖
+ordering = "AFTER"
+side = "BOTH"
+```
+
+```java
+// 运行时探测，绝不直接 import Mekanism 类到主代码
+boolean hasMekanism = ModList.get().isLoaded("mekanism");
+```
+
+**类隔离要求**（因为 `compileOnly` 的 Mekanism 类在运行期可能不存在）：
+
+- `build.gradle` 加 `compileOnly 'mekanism:Mekanism:1.21.1-10.7.19.85:api'`（或完整 artifact）
+- 所有 `import mekanism.*` 的类必须放在 `compat/mekanism/` 包内
+- 主代码**零** `import mekanism.*`
+- 化学品 capability 的注册必须包在 `if (ModList.get().isLoaded("mekanism"))` 里，且该分支首次执行时才加载 Mekanism 类
+
+**注意**：这与 AD-1（AE2 硬依赖）的隔离要求不同——AE2 不需要隔离（因为必须装），Mekanism 需要隔离（因为可能不装）。
+
+### ⛔ 硬性禁止：不支持能量输入
+
+**用户裁决**：
+
+> 「不支持输入电力，避免产生永动机。」
+
+**技术落实**（用户选择「完全不提供能量输入接口」）：
+
+| 检查项 | 要求 |
+| --- | --- |
+| `Capabilities.EnergyStorage.BLOCK` 的 `receiveEnergy` | **返回 0**，`canReceive()` 返回 `false` |
+| 不注册任何 AE 能量接收能力 | 核心只有 `IN_WORLD_GRID_NODE_HOST`（网格节点），**不**实现 `IAEPowerStorage` 接收侧 |
+| 不注册 `IEnergyStorage` 作为输入 | 只暴露**输出**（`extractEnergy` 有值，`receiveEnergy` 恒 0） |
+
+**为什么这是硬红线**：核心同时发电和吃电 = `输出 > 输入` 的永动机闭环。**技术上不给输入途径**比「代码里判断一下拒绝」可靠得多——后者容易被后续改动破坏。
+
+---
+
+## 2.5 核心 = 一个容量等于吞吐上限的箱子（管道路径的最终模型）
 
 **用户裁决**（2026-11-27）：
 
