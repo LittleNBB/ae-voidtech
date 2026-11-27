@@ -70,14 +70,22 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     private static final String NBT_SIDES = "sides";
     // 旧存档里的 "pending" 键已废弃：核心不再存物质，读档时直接忽略（缺失/存在都不影响）。
 
-    /** 富矿标签（PLAN §5.2，默认空集，由数据包扩展）。 */
+    /** 富矿标签（PLAN §5.2，默认空集，由数据包扩展；判定在 {@link #consumeFromInputSlot}）。 */
     public static final TagKey<Item> RICH_FUEL =
             TagKey.create(Registries.ITEM, VoidCore.id("rich_fuel"));
 
     /** 每 1 个普通物品折算的喂食单位（PLAN §5.2 的 {@code fuelUnit}；Slice 1 起 1 物品 = 1 单位 = 1 次吞噬）。 */
     private static final double FUEL_UNITS_PER_ITEM = 1.0D;
 
-    /** 富矿倍率（PLAN §5.2）。Slice 1 暂未接入吞噬路径，保留常量给后续分层计价。 */
+    /**
+     * 富矿倍率（PLAN §5.2）：带 {@link #RICH_FUEL} 标签的物品，1 个折算
+     * {@code FUEL_UNITS_PER_ITEM * RICH_FUEL_MULTIPLIER} 个喂食当量。
+     *
+     * <p><b>倍率只放大「当量」，不放大「吞吐」</b>：吞噬路径先把本 tick 的当量额度换算成
+     * 「最多能吃几个物理物品」（{@code budget / unitsPerItem} 向下取整），再动槽里的物品，
+     * 所以 {@code consumed} 永远 <= 吞吐上限。若改成「先吃满 budget 个物品再乘倍率」，
+     * 富矿就变成绕过 {@code CoreMath.bandwidth} 的产能放大器，吞吐这条平衡红线直接失效。</p>
+     */
     private static final double RICH_FUEL_MULTIPLIER = 5.0D;
 
     /**
@@ -381,11 +389,30 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     }
 
     /**
-     * 从输入槽吞噬：取 {@code min(budget, 槽内数量)} 个，返回实际吞噬量。
+     * 从输入槽吞噬，返回本 tick **实际吃进的喂食当量**（不是物品个数）。
      *
      * <p>物品**永久消失**（进虚空），不产生掉落、不退还（PLAN §5.2）。</p>
      *
-     * @param budget 本 tick 分给输入槽的吞吐额度（外层已按吞吐上限向下取整）
+     * <p><b>富矿计价（{@link #RICH_FUEL} / {@link #RICH_FUEL_MULTIPLIER}）</b>：带标签的物品
+     * 1 个算 {@code FUEL_UNITS_PER_ITEM * RICH_FUEL_MULTIPLIER} 个当量。关键在**换算方向**：
+     * 先由「当量额度」反推「最多能吃几个物理物品」，而不是先吃满再乘倍率——</p>
+     * <ul>
+     *   <li>额度是当量单位，所以 {@code maxItems = budget / unitsPerItem}；富矿每吃 1 个要付
+     *       {@code unitsPerItem} 份额度，5 倍富矿本 tick 就只吃 1/5 的物品个数；</li>
+     *   <li>于是返回值 {@code eaten * unitsPerItem <= budget} 恒成立，外层
+     *       {@code consumed <= throughput} 的递推不变式原样保留，
+     *       {@link #throughputPerTick()} 不会被倍率突破（吞吐是平衡核心，不能因为倍率漏额度）；</li>
+     *   <li>富矿的收益体现在「同样的吞吐额度换来更多当量 → 更高发电」，而不是「同一 tick 多吃物品」。</li>
+     * </ul>
+     *
+     * <p><b>不跨 tick 记账</b>：当额度不足以吃下 1 个富矿物品时（{@code budget < unitsPerItem}），
+     * 本 tick 按<b>普通燃料单价</b>降级结算（吃 1 个、只结算 {@code budget} 个当量），
+     * 而不是留待下一 tick。理由：初始吞吐 {@code bandwidthBase} 默认就是 1，而富矿倍率是 5，
+     * 「留待」这个分支在带宽升级前<b>永远</b>不成立，会把富矿变成塞进去就不动的死物。
+     * 降级结算保证：不会死锁、不突破吞吐、不需要跨 tick 小数累积（AD-3 不被破坏）。</p>
+     *
+     * @param budget 本 tick 分给输入槽的吞吐额度（**喂食当量**个数，外层已按吞吐上限向下取整）
+     * @return 实际吃进的喂食当量（{@code 0 <= 返回值 <= max(0, budget)}）
      */
     private int consumeFromInputSlot(int budget) {
         if (budget <= 0) {
@@ -395,13 +422,60 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         if (inSlot.isEmpty()) {
             return 0;
         }
-        int want = Math.min(inSlot.getCount(), budget);
+        // 每 1 个这种物品要付多少当量额度（富矿 > 普通）。用 double 只是为了复用常量精度，
+        // 下面一律向下取整，宁可少吃不许多吃。
+        double unitsPerItem = FUEL_UNITS_PER_ITEM * richMultiplier(inSlot);
+        if (!(unitsPerItem > 0.0D)) {
+            return 0; // 配置/常量被改成 0 或负数：本 tick 不结算，避免除零与白送当量
+        }
+        // 由当量额度反推物理物品数：这一步是吞吐上限不被倍率突破的关键（见方法注释）。
+        int maxItems = (int) Math.floor(budget / unitsPerItem);
+        if (maxItems <= 0) {
+            // 额度不够付 1 个富矿（初始吞吐 1、富矿 5 倍 → 5 > 1，这里会被命中）。
+            //
+            // **绝不能直接 return 0**：吞吐在点带宽升级前恒为 1，而带宽升级要材料。
+            // 一旦这里静默返回，富矿就成了「塞进槽里就永远不动、也没有任何提示」的死物 ——
+            // 玩家会以为模组坏了。实测确认：bandwidthBase 默认 1，富矿倍率 5，条件恒不成立。
+            //
+            // 正确做法是**按剩余额度降级结算**：额度不足时富矿按「普通燃料」的单价吃，
+            // 吃 1 个、只结算 budget 个当量（多出的那部分收益放弃，不跨 tick 欠账）。
+            // 这样：
+            //   ① 玩家永远能喂进去，不会死锁；
+            //   ② 仍然 1 个物品换 1 当量，吞吐上限不被突破（返回值 <= budget）；
+            //   ③ 不需要任何跨 tick 小数累积变量，AD-3「核心不存物质」不被破坏；
+            //   ④ 富矿的额外收益只体现在「带宽够高时才兑现」，符合「升级才变强」的设计。
+            // 代价是低带宽时富矿的倍率"浪费"了 —— 但那是可见的、可理解的浪费，
+            // 远好于静默卡死。
+            int fallbackItems = Math.min(inSlot.getCount(), budget);
+            if (fallbackItems <= 0) {
+                return 0;
+            }
+            ItemStack fallbackExtracted = this.inputHandler.extractItem(0, fallbackItems, false);
+            return Math.min(fallbackExtracted.getCount(), budget);
+        }
+        int want = Math.min(inSlot.getCount(), maxItems);
         if (want <= 0) {
             return 0;
         }
         // 真扣：want 已用 min 夹到不超过槽内数量，extractItem 不会返回多于请求的量。
         ItemStack extracted = this.inputHandler.extractItem(0, want, false);
-        return extracted.getCount();
+        int eaten = extracted.getCount();
+        // 按实际吃进的个数结算当量（extractItem 可能少于请求，不能拿 want 记账）。
+        return eaten <= 0 ? 0 : (int) Math.floor(eaten * unitsPerItem);
+    }
+
+    /**
+     * 该物品的富矿倍率：带 {@link #RICH_FUEL} 标签返回 {@link #RICH_FUEL_MULTIPLIER}，否则 1.0。
+     *
+     * <p><b>为什么用 {@code is(TagKey)} 而不是查表</b>：标签由数据包提供，只在服务端
+     * 且有 {@code Level} 时绑定完毕；{@code ItemStack#is(TagKey)} 走的是当前 registry 的标签集，
+     * 天然跟随数据包重载，不需要缓存在本类里（缓存反而会在 {@code /reload} 后过期）。</p>
+     *
+     * <p>标签内容为空集合时（当前 {@code rich_fuel.json} 就是空 values），本方法恒返回 1.0，
+     * 行为与接入前完全一致——数据包作者填进 contents 才生效。</p>
+     */
+    private static double richMultiplier(ItemStack stack) {
+        return stack.is(RICH_FUEL) ? RICH_FUEL_MULTIPLIER : 1.0D;
     }
 
     /**
