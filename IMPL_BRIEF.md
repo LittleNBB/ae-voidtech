@@ -366,6 +366,63 @@ public boolean clickMenuButton(Player player, int id) {
 
 <!-- Agent: 每个 Slice 完成后在此追加一段 -->
 
+### Slice 1 实装记录（2026-11-27，impl-slice1）
+
+**完成**：
+- `CoreMath`：`State`/`Result` 删 `pendingUnits`；`tick(State, int consumedThisTick, Params)`；删 2b 缓冲夹取
+- `PowerCoreBlockEntity`：AD-0 修复（`getGrid() != null`）；新增 `inputHandler`（容量 = 吞吐上限）；`feed()` 改为插入槽；NBT `"input"`；破坏掉残余物
+- `VoidCoreConfig`：`bandwidthBase`/`bandwidthPerLevel` → 1.0，**下限也从 0.001 提到 1.0**
+- `ModCapabilities`：注册 `Capabilities.ItemHandler.BLOCK`（具名面暴露，`side == null` 返回 null）
+- `UpgradeTree`：`applyEffects` 去掉 `pendingBufferUnits` 实参
+
+**三处必要偏离**：
+1. `side == null` 返回 null（简报原示例是"全部暴露"）——否则 M2-001-C 的分面过滤加不上
+2. `bandwidthBase` 的 `defineInRange` **下限**从 0.001 提到 1.0 —— 否则配置可填 0.5，`(int)` 后为 0，槽满却吞不动，永久卡死
+3. `rich_fuel` ×5 未接入吞噬路径（`RICH_FUEL`/`FUEL_UNITS_PER_ITEM`/`RICH_FUEL_MULTIPLIER` 三常量保留未用）—— 按"不调数值平衡"暂不接
+
+**build**：BUILD SUCCESSFUL。`pendingUnits|pendingBufferUnits` grep 命中 0。
+
+### M2-001-A 第二部分（AE 抽取，2026-11-27，impl-ae-extract）
+
+**完成**：
+- `UpgradeTree`：新增 `AE_EXTRACT = "ae_extract"`（maxLevel 1，追加在表末，**不** locked）
+- `PowerCoreBlockEntity`：新增 `extractFromAe(int remainingBudget)`；`consumeFromInputSlot(int budget)`；`tickServer` 统一结算；`loadTag` 的 NBT 长度判断改为**前缀兼容**（旧存档 5 长数组不再丢等级）
+- `PowerCoreMenu`：`DATA_COUNT` 9 → 10（6 个节点等级槽）
+- lang：`voidcore.upgrade.ae_extract` / `.name` / `.1`（中英各 3 条）
+
+**统一结算（关键，防双倍占额度）**：
+```java
+int throughput = (int) Math.floor(CoreMath.bandwidth(params, bandwidthLevel));
+int fromInput  = consumeFromInputSlot(throughput);
+int remaining  = Math.max(0, throughput - fromInput);
+int fromAe     = extractFromAe(remaining);
+int consumed   = fromInput + fromAe;
+```
+证明：`fromInput <= throughput`（内部 `want = min(slotCount, budget)`），`fromAe <= remaining`（三重夹取），故和为 `<= throughput`。
+
+**AE 抽取用的官方 API**（均来自 `参考模组/Applied-Energistics-2` @ 1.21.1 / v19.2）：
+
+| 用途 | 签名 | 源文件 |
+| --- | --- | --- |
+| 网格 | `IGrid IGridNode.getGrid()` | `appeng/api/networking/IGridNode.java` |
+| 库存服务 | `MEStorage getInventory()` | `IStorageService.java:41` |
+| 抽取 | `long extract(AEKey, long, Actionable, IActionSource)` | `MEStorage.java:86` |
+| 枚举 | `KeyCounter getAvailableStacks()` | `MEStorage.java:108` |
+| 动作源 | `IActionSource.ofMachine(IActionHost)` | `IActionSource.java:69` |
+
+`IActionSource.ofMachine(this)` 成立的原因：`AENetworkedBlockEntity extends AEBaseBlockEntity implements IGridConnectedBlockEntity`，而 `IGridConnectedBlockEntity extends IActionHost` 并提供 `default IGridNode getActionableNode()`。
+
+**build**：BUILD SUCCESSFUL。
+
+### 待修问题（下一轮）
+
+| # | 问题 | 严重度 | 处置 |
+| --- | --- | --- | --- |
+| 1 | `PowerCoreScreen` 的 `ROWS = 3`，`ae_extract` 是下标 5 → **玩家点不到该节点** | **P0 功能不可达** | 🔧 进行中（impl-gui-rows） |
+| 2 | `extractFromAe` 用 `getAvailableStacks()` 每 tick 全量构建 | P1 性能 | 官方 javadoc 明说 **`getCachedInventory()` 优于 `getAvailableStacks()`**（`IStorageService.java`），应改用它 + `extract(MODULATE)` 扣减 |
+| 3 | 抽取顺序非确定（`KeyCounter.keySet()` 是 `HashSet`） | P2 | 后续需要"优先抽某类"再加排序 |
+| 4 | 无实机验证 | P1 | Slice 4 处理 |
+
 ### Slice 1 — 核心机制（完成 · 2026-11-27）
 
 **做了什么**

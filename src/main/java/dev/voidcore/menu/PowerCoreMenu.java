@@ -35,8 +35,11 @@ public class PowerCoreMenu extends AbstractContainerMenu {
     public static final int DATA_AE_PER_TICK = 2;
     public static final int DATA_MODE = 3;
     public static final int DATA_LEVEL_0 = 4;
-    /** 0..3 + 5 个升级等级（含 M2 预留的 idle/module），留 9 槽避免 M2 加行时越界。 */
-    public static final int DATA_COUNT = 9;
+    /**
+     * 0..3 + 升级等级槽。M2 追加 {@code ae_extract} 后节点数为 6 → 最高数据下标 9，
+     * 所以这里留 10 槽（原 9 槽会让 index 5 的等级同步越界）。
+     */
+    public static final int DATA_COUNT = 10;
 
     /** 输出模式（{@link #DATA_MODE} 的取值）。 */
     public static final int MODE_AE = 0;

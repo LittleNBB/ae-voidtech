@@ -65,7 +65,10 @@ public final class UpgradeTree {
                 new Upgrade(OUTPUT, 3, placeholderCosts(3)),
                 // M2 预留：M1 只登记 id 与 maxLevel（locked）。
                 new Upgrade(IDLE, 2, placeholderCosts(2)),
-                new Upgrade(MODULE, 1, placeholderCosts(1)));
+                new Upgrade(MODULE, 1, placeholderCosts(1)),
+                // M2 系统级解锁（**可升级**，不在 isLocked 里）：1 级开启 AE 网络主动抽取。
+                // 只能**追加在末尾**：levels[] 的下标即节点顺序，插在中间会错位旧存档的等级。
+                new Upgrade(AE_EXTRACT, 1, placeholderCosts(1)));
     }
 
     /**
@@ -141,16 +144,23 @@ public final class UpgradeTree {
     /**
      * 该节点在**本阶段**是否锁定（PLAN §5.5 的 M2+ 预留）。
      *
-     * <p>M1 只有 {@code bandwidth} / {@code contact} / {@code output} 生效；{@code idle} /
-     * {@code module} 只登记 id 与 maxLevel，视为 locked（升级入口据此回
-     * {@code voidcore.msg.upgrade.locked}）。M2 接上效果后删掉本方法即可，
-     * {@link Upgrade} 的数据模型不动。</p>
+     * <p>{@code bandwidth} / {@code contact} / {@code output} 与 M2 的 {@code ae_extract}
+     * 都生效；只有 {@code idle} / {@code module} 仅登记 id 与 maxLevel，视为 locked
+     * （升级入口据此回 {@code voidcore.msg.upgrade.locked}）。</p>
+     *
+     * <p><b>{@code ae_extract} 故意不在这里</b>：它是可升级的系统解锁节点，
+     * 而不是等实现的占位节点。</p>
      */
     public static boolean isLocked(Upgrade upgrade) {
         if (upgrade == null) {
             return true;
         }
         return IDLE.equals(upgrade.id()) || MODULE.equals(upgrade.id());
+    }
+
+    /** 该节点是否已解锁（= 等级 ≥ 1）；未知节点或等级不足返回 {@code false}。 */
+    public static boolean isUnlocked(int[] levels, String id) {
+        return levelOf(levels, id) >= 1;
     }
 
     /** 按 id 判锁定；未知 id 也视为锁定（升级入口不必先查节点表）。 */

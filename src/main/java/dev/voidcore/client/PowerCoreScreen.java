@@ -1,5 +1,6 @@
 package dev.voidcore.client;
 
+import dev.voidcore.VoidCore;
 import dev.voidcore.logic.Upgrade;
 import dev.voidcore.logic.UpgradeTree;
 import dev.voidcore.menu.PowerCoreMenu;
@@ -22,6 +23,18 @@ import net.minecraft.world.entity.player.Inventory;
  * <p>升级按钮**只发 vanilla 的按钮包**：{@code minecraft.gameMode.handleInventoryButtonClick(
  * menu.containerId, nodeIndex)} → 服务端 {@link PowerCoreMenu#clickMenuButton}。这样不需要
  * 自定义网络包，也不需要服务端注册任何额外 handler（PLAN §7.5 / §9 红线 1）。</p>
+ *
+ * <p><b>渲染的节点列表不是 {@code UpgradeTree.all()} 的前 N 个</b>：只列「当前可升级」的节点
+ * （{@link UpgradeTree#isLocked} 为 {@code false} 的那些）。原因：M2 的 {@code ae_extract} 是
+ * 追加在节点表**末尾**的可升级节点（下标 5），早先写死的「前 3 行」会让它永远点不到 ——
+ * 功能不可达。锁定节点（{@code idle} / {@code module}）反过来必须**过滤掉**，否则玩家点了
+ * 只会收到 {@code voidcore.msg.upgrade.locked}。</p>
+ *
+ * <p>关键约束：按钮 id 与等级数据下标**仍然是真实节点下标**
+ * （{@link UpgradeTree#indexOf(String)}），因为服务端
+ * {@link PowerCoreMenu#clickMenuButton} 按该下标委托 {@code tryUpgrade}，
+ * 而 {@code ContainerData} 的等级槽也按真实下标排布（{@code DATA_LEVEL_0 + index}）。
+ * 渲染行号 i 与真实下标 index 是两套编号，不能混用。</p>
  */
 public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
 
@@ -40,11 +53,29 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     private static final int COL_RIGHT = 168;
     private static final int STATUS_Y = 22;
     private static final int STATUS_STEP = 12;
-    /** 升级行：3 行（{@code UpgradeTree.all()} 前 3 个 = M1 的 bandwidth/contact/output）。 */
-    private static final int ROWS = 3;
-    private static final int ROW_Y = 64;
+    /**
+     * 升级行几何：起点 60、步距 22（每行「名称 + Lv」两行文字共 20 px，留 2 px 间隙）。
+     * 4 行 = 60 / 82 / 104 / 126，末行文字底边 126+19 = 145，按钮底边 125+16 = 141，
+     * 面板高 166（边框在 165）→ 底部仍有 20 px 余量，**无需压缩行距**。
+     * 相比原来的 {@code ROW_Y = 64} 提前 4 px，正好给第 4 行腾出空间。
+     */
+    private static final int ROW_Y = 60;
     private static final int ROW_STEP = 22;
     private static final int ROW_BG = 0xFFB8B8B8;
+    /**
+     * 联系度百分比文字的 y 偏移。
+     *
+     * <p>原值是 {@code BAR_Y + BAR_H + 6 = 126}（竖条正下方），在 3 行布局时没问题。
+     * 但 4 行升级列表把 y=60..144 的 x≥34 区域占满，而该文字从 x=8 起、宽约 56 px，
+     * 会横向伸进升级列 —— 正好和第 4 行的节点名（同为 y=126）撞在一起。
+     * 所以下移到全部升级行之下（末行 Lv 文字底边约 144），作为面板左下角的状态行。</p>
+     */
+    private static final int CONTACT_LABEL_Y = 148;
+    /**
+     * 几何上最多容纳的可见行数：{@code ROW_Y + (MAX_ROWS-1)*ROW_STEP + 19 <= 165} → 4。
+     * 行数由「非锁定节点数」动态决定，此值只是防未来节点继续增加时画到面板外的上限。
+     */
+    private static final int MAX_ROWS = 4;
     /** 升级按钮：右侧固定宽度，高度 16（原版按钮标准高度）。 */
     private static final int BTN_X = 110;
     private static final int BTN_W = 56;
@@ -53,8 +84,15 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     private static final int TEXT_DIM = 0x707070;
     private static final int COLOR_DARK = 0xFF373737;
 
-    /** {@code init()} 里重建；每帧刷新标签与可用状态（等级来自 ContainerData）。 */
-    private final Button[] upgradeButtons = new Button[ROWS];
+    /**
+     * 当前渲染的节点（{@code init()} 里按 {@link UpgradeTree#isLocked} 过滤后重建）。
+     *
+     * <p>这个列表的下标是**行号**，不是节点下标：取等级/发按钮包时必须再走
+     * {@link UpgradeTree#indexOf(String)}。</p>
+     */
+    private List<Upgrade> visibleNodes = List.of();
+    /** {@code init()} 里按 {@link #visibleNodes} 的行数重建；每帧刷新标签与可用状态。 */
+    private Button[] upgradeButtons = new Button[0];
 
     public PowerCoreScreen(PowerCoreMenu menu, Inventory playerInventory, Component title) {
         super(menu, playerInventory, title);
@@ -66,24 +104,45 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     // ---- 控件 -----------------------------------------------------------------------------
 
     /**
-     * 建 3 个升级按钮：{@code id} = 节点下标，点击只发 vanilla 按钮包
+     * 建升级按钮：{@code id} = **真实节点下标**，点击只发 vanilla 按钮包
      * （{@link net.minecraft.client.multiplayer.MultiPlayerGameMode#handleInventoryButtonClick}）。
      */
     @Override
     protected void init() {
         super.init();
-        List<Upgrade> nodes = UpgradeTree.all();
-        int rows = Math.min(ROWS, nodes.size());
+        this.visibleNodes = collectVisibleNodes();
+        int rows = Math.min(MAX_ROWS, this.visibleNodes.size());
+        if (this.visibleNodes.size() > rows) {
+            // 本次修复的原始 bug 就是「节点超出可见行数 → 功能静默不可达」。
+            // 行数被 MAX_ROWS 截断时必须留下痕迹，不能再悄悄藏掉一个可升级节点。
+            VoidCore.LOGGER.warn("PowerCoreScreen: {} upgradable nodes but only {} rows fit; "
+                            + "the rest are unreachable in the GUI. Raise MAX_ROWS and re-check the layout.",
+                    this.visibleNodes.size(), rows);
+        }
+        this.upgradeButtons = new Button[rows];
         for (int i = 0; i < rows; i++) {
-            final int index = i; // 匿名/lambda 捕获：必须是 effectively final
+            Upgrade node = this.visibleNodes.get(i);
+            final int nodeIndex = UpgradeTree.indexOf(node.id()); // 真实下标，交给服务端委托
             int y = this.topPos + ROW_Y + i * ROW_STEP;
-            Button button = Button.builder(upgradeLabel(nodes.get(i)),
-                            b -> this.onUpgradeClick(index))
+            Button button = Button.builder(upgradeLabel(node),
+                            b -> this.onUpgradeClick(nodeIndex))
                     .bounds(this.leftPos + BTN_X, y - 1, BTN_W, BTN_H)
                     .build();
             this.upgradeButtons[i] = button;
             this.addRenderableWidget(button);
         }
+    }
+
+    /**
+     * 收集「当前可升级」的节点：过滤掉 {@link UpgradeTree#isLocked} 的 M2+ 预留节点。
+     *
+     * <p>当前结果 = {@code [bandwidth, contact, output, ae_extract]}（4 行）；
+     * {@code idle} / {@code module} 被排除。</p>
+     */
+    private static List<Upgrade> collectVisibleNodes() {
+        return UpgradeTree.all().stream()
+                .filter(node -> !UpgradeTree.isLocked(node))
+                .toList();
     }
 
     /** 按钮点击：交给服务端的 {@link PowerCoreMenu#clickMenuButton} 处理，不做任何本地预测。 */
@@ -110,6 +169,8 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
      *
      * <p>竖条高度按 {@code DATA_CONTACT}（千分比）自底向上填充，颜色随联系度由暗绿到亮绿；
      * 右侧每 25% 一根刻度线，肉眼即可读出当前百分比。</p>
+     *
+     * <p>升级行底的行数与按钮共用 {@link #visibleNodes}，保证背景条与按钮永远对齐。</p>
      */
     @Override
     protected void renderBg(GuiGraphics guiGraphics, float partialTick, int mouseX, int mouseY) {
@@ -141,8 +202,7 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
         // 状态区与升级区的分隔线 + 升级行底（让文字/按钮有落点）。
         guiGraphics.fill(x + COL_X, y + STATUS_Y + STATUS_STEP * 3 - 2,
                 x + COL_RIGHT, y + STATUS_Y + STATUS_STEP * 3 - 1, PANEL_BORDER);
-        List<Upgrade> nodes = UpgradeTree.all();
-        int rows = Math.min(ROWS, nodes.size());
+        int rows = Math.min(MAX_ROWS, this.visibleNodes.size());
         for (int i = 0; i < rows; i++) {
             int rowY = y + ROW_Y + i * ROW_STEP;
             guiGraphics.fill(x + COL_X, rowY - 2, x + COL_RIGHT, rowY + BTN_H - 1, ROW_BG);
@@ -174,10 +234,10 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
         int aePerTickX100 = this.menu.getData(PowerCoreMenu.DATA_AE_PER_TICK);
         int mode = this.menu.getData(PowerCoreMenu.DATA_MODE);
 
-        // 联系度百分比（竖条正下方）。
+        // 联系度百分比：4 行升级列表把竖条正下方（原 y=126）占掉了，见 CONTACT_LABEL_Y 注释。
         guiGraphics.drawString(this.font, Component.translatable("gui.voidcore.contact",
                         String.format(Locale.ROOT, "%.1f", contact / 10.0)),
-                x + 8, y + BAR_Y + BAR_H + 6, TEXT_COLOR, false);
+                x + 8, y + CONTACT_LABEL_Y, TEXT_COLOR, false);
 
         // 状态 3 行：AE/t、模式、投料速率。
         guiGraphics.drawString(this.font, Component.translatable("gui.voidcore.ae_per_tick",
@@ -190,11 +250,11 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
                 x + COL_X, y + STATUS_Y + STATUS_STEP * 2, TEXT_COLOR, false);
 
         // 升级列表：节点名 + Lv x/max（按钮自己在 refreshButtons 里维护）。
-        List<Upgrade> nodes = UpgradeTree.all();
-        int rows = Math.min(ROWS, nodes.size());
+        // 行号 i 只用于排版；等级必须按**真实节点下标**取 ContainerData。
+        int rows = Math.min(MAX_ROWS, this.visibleNodes.size());
         for (int i = 0; i < rows; i++) {
-            Upgrade node = nodes.get(i);
-            int level = this.menu.getData(PowerCoreMenu.DATA_LEVEL_0 + i);
+            Upgrade node = this.visibleNodes.get(i);
+            int level = this.menu.getData(PowerCoreMenu.DATA_LEVEL_0 + UpgradeTree.indexOf(node.id()));
             int rowY = y + ROW_Y + i * ROW_STEP;
             guiGraphics.drawString(this.font, Component.translatable(node.nameKey() + ".name"),
                     x + COL_X, rowY, TEXT_COLOR, false);
@@ -206,15 +266,14 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
 
     /** 每帧按服务端同步过来的等级刷新按钮可用性（满级置灰，不本地猜等级）。 */
     private void refreshButtons() {
-        List<Upgrade> nodes = UpgradeTree.all();
-        int rows = Math.min(ROWS, nodes.size());
+        int rows = Math.min(MAX_ROWS, Math.min(this.upgradeButtons.length, this.visibleNodes.size()));
         for (int i = 0; i < rows; i++) {
             Button button = this.upgradeButtons[i];
             if (button == null) {
                 continue;
             }
-            Upgrade node = nodes.get(i);
-            int level = this.menu.getData(PowerCoreMenu.DATA_LEVEL_0 + i);
+            Upgrade node = this.visibleNodes.get(i);
+            int level = this.menu.getData(PowerCoreMenu.DATA_LEVEL_0 + UpgradeTree.indexOf(node.id()));
             button.active = level < node.maxLevel();
             button.setMessage(upgradeLabel(node));
         }

@@ -298,17 +298,147 @@ public enum PowerUnit {
 
 ### 5.1 缓冲的具体行为
 
+### 能量核算规格（AD-4c 落地，M2-001-B 必须严格遵守）
+
+> 用户强调：「重点审查 AE 输出与 FE 缓冲之间的能量所有权和扣除时机，**不能仅仅把两个输出方法都连接到一个未经核算的数值变量**。」
+
+#### 不变式（三条，违反即造电/丢电）
+
+1. **单一能量源**：`CoreMath.Result.aePerTick` 是唯一的产能量。每 tick 的 `ae` **只流向一个出口**，不存在「AE 出一份、FE 又攒一份」。
+2. **`feStored` 用 `double` 存内部精度**，只在对外 `IEnergyStorage` 的 `int` 接口处取整。理由：`fePerAe` 可配置为非整数（如 2.5），用 `int` 累加每 tick 丢小数，永远攒不起来。
+3. **拔卡不清空 `feStored`**。清零会导致「插卡攒满 → 拔卡 → 再插卡」无限刷；转成 AE 则是造电。
+
+#### 每 tick 的互斥流向（核心逻辑）
+
+```
+ae = CoreMath.tick(...).aePerTick()          // 唯一产能量（double，AE 单位）
+
+if (hasCompatCard()) {
+    // 插卡 → FE 出口（AE 停止）
+    feGain = ae × fePerAe
+    剩余容量 = feBufferCapacity - feStored
+    feStored += min(feGain, 剩余容量)
+    wasteAccum += max(0, feGain - 剩余容量)   // 缓冲满的溢出计入 waste
+    // 不调用 injectPower
+} else if (getMainNode().getGrid() != null) {
+    // 未插卡 → AE 出口
+    leftover = grid.getEnergyService().injectPower(ae, Actionable.MODULATE)
+    wasteAccum += leftover                    // 网络吃不下的余量
+    // 不动 feStored
+} else {
+    // 既无卡又无网格 → 不输出（Q-c 裁决）
+    // ae 直接丢弃，不计 waste（这是"没有出口"，不是"浪费"）
+}
+```
+
+**互斥矩阵**（供验证用）：
+
+| 插卡 | 有网格 | AE 出口 | FE 入账 | 丢弃去向 |
+| --- | --- | --- | --- | --- |
+| 否 | 是 | `injectPower(ae)` | 0 | 网络余量 → `waste` |
+| **是** | 任意 | **0** | `ae × fePerAe` | 缓冲满 → `waste` |
+| 否 | 否 | 0 | 0 | 直接丢（不计 waste） |
+
+#### 取整与提取
+
+```java
+// —— IEnergyStorage 实现 ——
+
+@Override public int getEnergyStored() {
+    // 只读，向下取整（不足 1 FE 的部分不显示）
+    return (int) Math.floor(Math.min(feStored, Integer.MAX_VALUE));
+}
+
+@Override public int extractEnergy(int maxExtract, boolean simulate) {
+    if (!hasCompatCard()) return 0;                  // 无卡不输出 FE
+    if (maxExtract <= 0) return 0;
+
+    int available = (int) Math.floor(feStored);      // 只给整数
+    int toGive = Math.min(maxExtract, available);
+    if (toGive <= 0) return 0;
+
+    toGive = roundTripClamp(toGive);                 // AD-4c 往返夹取
+    if (toGive <= 0) return 0;
+
+    if (!simulate) {                                  // 模拟绝不改真实值
+        feStored -= toGive;
+    }
+    return toGive;
+}
+
+@Override public int receiveEnergy(int maxReceive, boolean simulate) {
+    return 0;                                          // 硬禁能量输入（防永动机）
+}
+@Override public boolean canReceive() { return false; }
+@Override public boolean canExtract() { return hasCompatCard(); }
+@Override public int getMaxEnergyStored() { return FE_BUFFER_CAPACITY.get(); }
+```
+
+#### 往返取整（防造电/丢电）
+
+```java
+/**
+ * 把 FE 量夹取到调用方实际能收到的最小整数单位。
+ * 参考 Mekanism convertToAndBack（05-Mekanism-FE接入机制.md:194-203）。
+ * 核心原则：永远向下取整，宁可少给，绝不白送。
+ */
+private int roundTripClamp(int fe) {
+    double fePerAe = FE_PER_AE.get();      // 默认 2.0
+    if (fePerAe <= 0) return 0;
+    double ae = fe / fePerAe;               // FE → AE
+    double backToFe = ae * fePerAe;         // AE → FE（往返）
+    int clamped = (int) Math.floor(backToFe);
+    // 往返后有残差 → 再降一档，确保调用方收到的是"完整单位"
+    if (clamped > 0 && (backToFe - clamped) > 1e-9) {
+        return Math.max(0, clamped);
+    }
+    return clamped;
+}
+```
+
+> `fePerAe = 2.0`（默认整数比）时该函数等价恒等；非整数比（如 2.5）才真正起作用。**必须保留**，因为配置可改。
+
+#### NBT 兼容（易踩坑）
+
+当前 `feStored` 是 `int`，存档写 `tag.putInt("fe", ...)`。改为 `double` 后：
+
+```java
+// 写：改用 putDouble
+tag.putDouble(NBT_FE, this.feStored);
+
+// 读：必须先尝试 double，失败再回退读 int（旧存档兼容）
+if (tag.contains(NBT_FE)) {
+    // CompoundTag 不提供"类型探测后再取"，用 getDouble 读 int 会得到 0
+    // 安全做法：用一个备用键名区分，或读取时判断
+    // 推荐：新键名 "fe_v2"，旧键 "fe" 仍读 int 并升级
+}
+```
+
+**推荐方案**：新代码写 `"fe"` 用 `putDouble`，读时：
+
+```java
+double loadedFe = 0;
+if (tag.contains(NBT_FE, Tag.TAG_DOUBLE)) {
+    loadedFe = tag.getDouble(NBT_FE);          // 新存档
+} else if (tag.contains(NBT_FE, Tag.TAG_INT)) {
+    loadedFe = tag.getInt(NBT_FE);             // 旧存档，无损升级
+}
+this.feStored = Math.max(0, loadedFe);
+```
+
+#### 每 tick 主循环（完整形态）
+
 ```
 每 tick（插卡时）：
   aeProduced = CoreMath.tick(...).aePerTick()
-  feGain     = aeProduced × fePerAe                      // 默认 ×2.0
-  feStored   = min(feStored + feGain, feBufferCapacity)  // 有上限，满则丢弃
+  feGain     = aeProduced × fePerAe
+  feStored   = min(feStored + feGain, feBufferCapacity)
   
   AE 输出 = 0（插卡时切换，AD-4）
 
 extractEnergy(maxExtract, simulate):
   // 按 AD-4c 往返取整夹取
-  feActuallyGiven = roundTripClamp(min(maxExtract, feStored))
+  feActuallyGiven = roundTripClamp(min(maxExtract, floor(feStored)))
   if (!simulate) feStored -= feActuallyGiven
   return feActuallyGiven
 ```

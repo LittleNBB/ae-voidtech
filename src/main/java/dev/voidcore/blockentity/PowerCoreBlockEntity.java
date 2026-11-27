@@ -2,6 +2,11 @@ package dev.voidcore.blockentity;
 
 import appeng.api.config.Actionable;
 import appeng.api.networking.IGrid;
+import appeng.api.networking.security.IActionSource;
+import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.MEStorage;
 import appeng.blockentity.grid.AENetworkedBlockEntity;
 import dev.voidcore.VoidCore;
 import dev.voidcore.VoidCoreConfig;
@@ -12,6 +17,8 @@ import dev.voidcore.logic.UpgradeCost;
 import dev.voidcore.logic.UpgradeTree;
 import dev.voidcore.registry.ModBlockEntities;
 import dev.voidcore.registry.ModItems;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
@@ -163,8 +170,17 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         int bandwidthLevel = UpgradeTree.levelOf(this.levels, UpgradeTree.BANDWIDTH);
         int outputLevel = UpgradeTree.levelOf(this.levels, UpgradeTree.OUTPUT);
 
-        // ---- 先吞噬：从输入槽取 min(吞吐上限, 槽内数量)，物品永久消失（进虚空）。----
-        int consumed = consumeFromInputSlot();
+        // ---- 统一吞噬结算（防双倍消耗）：两条供给通道共用**同一个**吞吐额度。----
+        // ① 本 tick 吞吐额度（个/tick，向下取整）。
+        int throughput = (int) Math.floor(CoreMath.bandwidth(params, bandwidthLevel));
+        // ② 先从输入槽吞噬（外部管道推送 + 玩家右键进来的）。
+        int fromInput = consumeFromInputSlot(throughput);
+        // ③ 剩余额度才给 AE 抽取 —— 这是「不超吞吐」的核心：
+        //    remaining 已经扣掉了输入槽用量，所以两条路径不会各自占满整个额度。
+        int remaining = Math.max(0, throughput - fromInput);
+        int fromAe = extractFromAe(remaining);
+        // ④ 合并结算：fromAe <= remaining = throughput - fromInput ⇒ 总量 <= throughput。
+        int consumed = fromInput + fromAe;
 
         CoreMath.Result out = CoreMath.tick(
                 new CoreMath.State(this.contact, this.emaRate, bandwidthLevel, outputLevel),
@@ -217,22 +233,117 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     }
 
     /**
-     * 从输入槽吞噬：取 {@code min(吞吐上限, 槽内数量)} 个，返回实际吞噬量。
+     * 从输入槽吞噬：取 {@code min(budget, 槽内数量)} 个，返回实际吞噬量。
      *
      * <p>物品**永久消失**（进虚空），不产生掉落、不退还（PLAN §5.2）。</p>
+     *
+     * @param budget 本 tick 分给输入槽的吞吐额度（外层已按吞吐上限向下取整）
      */
-    private int consumeFromInputSlot() {
+    private int consumeFromInputSlot(int budget) {
+        if (budget <= 0) {
+            return 0; // 吞吐 < 1 时本 tick 一个都不吞（也保证下面的 min 不会拿到 0/负数）
+        }
         ItemStack inSlot = this.inputHandler.getStackInSlot(0);
         if (inSlot.isEmpty()) {
             return 0;
         }
-        int want = Math.min(inSlot.getCount(), (int) Math.floor(throughputPerTick()));
+        int want = Math.min(inSlot.getCount(), budget);
         if (want <= 0) {
             return 0;
         }
         // 真扣：want 已用 min 夹到不超过槽内数量，extractItem 不会返回多于请求的量。
         ItemStack extracted = this.inputHandler.extractItem(0, want, false);
         return extracted.getCount();
+    }
+
+    /**
+     * AE 网络抽取（{@code ae_extract} 已解锁且已接网时才执行）。
+     *
+     * <p><b>不经过 inputHandler</b>：抽到的物品直接并入本 tick 的吞噬结算（{@code tickServer}
+     * 把返回值与输入槽用量相加后交给 {@link CoreMath}），所以核心内部不会留下物质。</p>
+     *
+     * <p>AE2 v19.2（1.21.1 分支）源码实测的调用链：</p>
+     * <ul>
+     *   <li>{@code appeng/api/networking/storage/IStorageService.java:41} → {@code MEStorage getInventory()}</li>
+     *   <li>{@code appeng/api/storage/MEStorage.java:86} →
+     *       {@code long extract(AEKey what, long amount, Actionable mode, IActionSource source)}</li>
+     *   <li>{@code appeng/api/storage/MEStorage.java:108} → {@code KeyCounter getAvailableStacks()}
+     *       （每次返回**新建**的 KeyCounter，可安全持有）</li>
+     *   <li>{@code appeng/api/stacks/KeyCounter.java:219} → {@code Set<AEKey> keySet()}</li>
+     *   <li>{@code appeng/api/networking/security/IActionSource.java:69} →
+     *       {@code IActionSource ofMachine(IActionHost)}</li>
+     * </ul>
+     *
+     * <p><b>为什么按 key 一个个抽</b>：{@code MEStorage} 的 javadoc 明确要求实现完全忽略堆叠上限，
+     * {@code amount} 就是「最多抽这么多」。所以我们每次只问「剩余额度」，
+     * 返回值再夹一次，绝不传 {@code Integer.MAX_VALUE}（PLAN §6.3 第 1 个大坑）。</p>
+     *
+     * <p>用 {@link IActionSource#ofMachine} 而不是 {@code ofPlayer}：抽料主体是这台机器，
+     * 不是某个玩家（与 {@link Payments} 里「玩家终端代扣材料」的语义不同）。</p>
+     *
+     * @param remainingBudget 本 tick 还剩多少吞吐额度（已扣除输入槽吞噬量）
+     * @return 实际从网络抽到的物品数（{@code 0 <= 返回值 <= max(0, remainingBudget)}）
+     */
+    private int extractFromAe(int remainingBudget) {
+        // 1. 预算 <= 0 → 不抽。未解锁时也直接返回：连网格都不查，绝不动网络。
+        if (remainingBudget <= 0) {
+            return 0;
+        }
+        if (!UpgradeTree.isUnlocked(this.levels, UpgradeTree.AE_EXTRACT)) {
+            return 0;
+        }
+        // 2. 网格：AD-0 同款门禁，只看「有没有接上网格」，不看 isActive()——
+        //    网络里没电时 isActive() 恒 false，而本核心可能正是网络唯一的电源（会永久死锁）。
+        IGrid grid = getMainNode().getGrid();
+        if (grid == null) {
+            return 0;
+        }
+        // 3. 网络库存。getCachedInventory() 只读且每 tick 至多刷新一次，**不能**用于扣减；
+        //    真正扣料必须用 getInventory() 拿到的可写视图（PLAN §6.3 第 2 个大坑）。
+        MEStorage storage = grid.getStorageService().getInventory();
+        if (storage == null) {
+            return 0;
+        }
+
+        IActionSource source = IActionSource.ofMachine(this);
+
+        // 4. 先取一份快照再遍历：MODULATE 会改网络内层 map，边迭代边改不安全。
+        KeyCounter available = storage.getAvailableStacks();
+        List<AEKey> keys = new ArrayList<>(available.keySet());
+        int extracted = 0;
+        for (AEKey key : keys) {
+            int budgetLeft = remainingBudget - extracted;
+            if (budgetLeft <= 0) {
+                break; // 额度用完
+            }
+            // 只抽物品类型：流体 / 能量等非物品 key 不是本核心的燃料。
+            if (!(key instanceof AEItemKey)) {
+                continue;
+            }
+            long availableNow = available.get(key);
+            if (availableNow <= 0L) {
+                continue;
+            }
+            long want = Math.min((long) budgetLeft, availableNow);
+            if (want <= 0L) {
+                continue;
+            }
+            // 5. SIMULATE 探测 → MODULATE 真扣（与 Payments 同一套「先看后扣」纪律）。
+            long simulated = storage.extract(key, want, Actionable.SIMULATE, source);
+            if (simulated <= 0L) {
+                continue;
+            }
+            long got = storage.extract(key, Math.min(want, simulated), Actionable.MODULATE, source);
+            if (got <= 0L) {
+                continue;
+            }
+            // 6. long → int 前夹取：单次额度本来就 <= 吞吐上限（config 上限 100/tick），
+            //    这里再夹一次 remainingBudget 差额，保证返回值不会越界。
+            int take = (int) Math.min(got, (long) budgetLeft);
+            extracted += take;
+        }
+        // 7. 兜底夹取：即便某个实现返回了大于请求的量，也不会超过本 tick 的额度。
+        return Math.min(extracted, remainingBudget);
     }
 
     /** 当前吞吐上限（个/tick），供输入槽容量与吞噬量共用。 */
@@ -352,12 +463,17 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         this.wasteAccum = Math.max(0.0D, tag.getDouble(NBT_WASTE));
         this.feStored = Math.max(0, tag.getInt(NBT_FE));
 
+        // 等级数组按**下标**对应节点表，所以只能前缀兼容、不能整体丢弃：
+        // 1.21.1 之前的存档（M1）里 "upg" 长度是 5（bandwidth/contact/output/idle/module），
+        // 追加 ae_extract 后变成 6。旧实现只在长度**完全相等**时才复制 → 旧存档升级全部丢失。
+        // 现在改为「取两边较短的复制能对上的前缀」：旧等级保留，新节点默认为 0（本字段初值即全 0）。
         int[] loaded = tag.getIntArray(NBT_LEVELS);
-        if (loaded.length == this.levels.length) {
-            for (int i = 0; i < loaded.length; i++) {
-                this.levels[i] = Math.max(0, loaded[i]);
-            }
+        int copyLen = Math.min(loaded.length, this.levels.length);
+        for (int i = 0; i < copyLen; i++) {
+            this.levels[i] = Math.max(0, loaded[i]);
         }
+        // 更长的存档（降级/implant 过其它分支）也只取前缀，多出来的部分丢弃。
+        // 缺失键时 getIntArray 返回空数组，copyLen == 0 → 保持默认全 0。
         if (tag.contains(NBT_CARD)) {
             this.cardHandler.deserializeNBT(registries, tag.getCompound(NBT_CARD));
         }
@@ -388,6 +504,11 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      */
     public ItemStackHandler getInputHandler() {
         return this.inputHandler;
+    }
+
+    /** {@code ae_extract} 是否已解锁（GUI / 诊断可用；等级 ≥ 1 即解锁）。 */
+    public boolean isAeExtractUnlocked() {
+        return UpgradeTree.isUnlocked(this.levels, UpgradeTree.AE_EXTRACT);
     }
 
     public int getFeStored() {

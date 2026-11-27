@@ -35,12 +35,14 @@
   "voidcore.upgrade.output": "输出倍增",
   "voidcore.upgrade.idle": "静默维持",
   "voidcore.upgrade.module": "模块化",
+  "voidcore.upgrade.ae_extract": "虚空汲取",
 
   "voidcore.upgrade.bandwidth.name": "虚空吞吐",
   "voidcore.upgrade.contact.name": "联系深度",
   "voidcore.upgrade.output.name": "输出倍增",
   "voidcore.upgrade.idle.name": "静默维持",
   "voidcore.upgrade.module.name": "模块化",
+  "voidcore.upgrade.ae_extract.name": "虚空汲取",
 
   "voidcore.upgrade.bandwidth.1": "占位文本",
   "voidcore.upgrade.bandwidth.2": "占位文本",
@@ -54,6 +56,7 @@
   "voidcore.upgrade.idle.1": "占位文本",
   "voidcore.upgrade.idle.2": "占位文本",
   "voidcore.upgrade.module.1": "占位文本",
+  "voidcore.upgrade.ae_extract.1": "占位文本",
 
   "voidcore.msg.genesis.ok": "黑曜石凹陷下去，虚空从裂缝里回望你。",
   "voidcore.msg.genesis.missing": "条件不成立：基岩上方两格放黑曜石，中间那格放六种材料，再左键黑曜石压缩。",
