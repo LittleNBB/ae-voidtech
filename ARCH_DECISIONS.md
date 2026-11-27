@@ -182,14 +182,38 @@ final double overFlow = energy.injectPower(newPower, Actionable.MODULATE);
 - 容量 = `ceil(吞吐)`，升级吞吐后容量自然放大
 - 「灌不爆」物理成立（容量只有 1，塞不进更多）
 
-**两条供给路径（实现不同，结算口径一致）**：
+**两条供给路径（由升级解锁门禁控制）**：
 
-| 供给源 | 机制 | 谁发起 | 受容量限制 |
-| --- | --- | --- | --- |
-| 箱子+管道/漏斗 | `IItemHandler.insertItem` | **管道推送** | ✅ |
-| ME 网络 | `MEStorage.extract` | 核心主动 | ❌ 直接按吞吐取 |
+| 阶段 | 供给源 | 机制 | 谁发起 | 受容量限制 |
+| --- | --- | --- | --- | --- |
+| **前期** | 箱子+管道/漏斗 | `IItemHandler.insertItem` | **管道推送** | ✅ |
+| **前中期**（解锁 `ae_extract` 节点后） | ME 网络 | `MEStorage.extract` | 核心主动 | ❌ 直接按吞吐取 |
+| 全程 | 玩家右键 | `useItemOn` → `feed` | 玩家 | ✅ |
 
-详见 `SIDE_CONFIG_DESIGN.md` §2.3。
+### AE 抽取是「系统级解锁」机制节点（用户裁决）
+
+> 用户原话：「两个都要啊，前期通过管道输入，前中期在升级树中点出升级后，解锁了从 ae 中直接抽取物品的能力，从而替代用管道」
+
+**新增升级节点 `ae_extract`**（`maxLevel = 1`，一次性解锁，非数值升级）：
+
+| 属性 | 值 |
+| --- | --- |
+| 层级 | **系统级解锁**（对齐 `规划.txt:671`「解锁 AE 吞吐」示例） |
+| 效果 | 解锁核心主动从 ME 网络 `extract` 物品的能力 |
+| 未解锁时 | ME 网络**不**被抽取（即使接了网） |
+| 解锁后 | 管道可拆掉，接网即可供料 |
+
+**这符合 `规划.txt:687`**：「系统级解锁后，玩家立即能做一件**以前做不到的事**」——从「必须有管道」变成「接网即可」。
+
+**结算口径统一**（满足 `规划.txt:296`）：
+```
+consumedThisTick = min(throughput, 管道推入量 + AE抽取量)
+联系度/发电全部基于 consumedThisTick
+```
+
+详见 `SIDE_CONFIG_DESIGN.md` §2.2。
+
+---
 
 **配置必须同步**：`bandwidthBase` `0.05 → 1.0`、`bandwidthPerLevel` `0.05 → 1.0`；`pendingBufferUnits` 废弃。
 

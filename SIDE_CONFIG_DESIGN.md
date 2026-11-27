@@ -99,22 +99,89 @@ event.registerBlockEntity(
 | 视角 | 核心是"小偷" | 核心是"容器" |
 | 玩家认知 | 反直觉 | 符合 MC 惯例（所有机器都这样） |
 
-### 2.2 AE 网络作为供给源：走网格，不走面
+### 2.2 AE 网络作为供给源：升级解锁的独立能力
 
-**重要**：AE 的物品和能量都通过 ME 网格，不通过物理面。
+**用户裁决**（2026-11-27）：
 
-- **能量输出**：`grid.getEnergyService().injectPower(...)` —— 线缆贴任意面都行
-- **物品抽取**：`grid.getStorageService().getInventory().extract(...)` —— 核心作为网格节点，接网即可抽
+> 「两个都要啊，前期通过管道输入，前中期在升级树中点出升级后，解锁了从 ae 中直接抽取物品的能力，从而替代用管道」
 
-**AE 无法「推送」到核心**（网络不是容器），所以这条路必然是核心主动 `extract`。这与管道推送形成两条不同实现，但**结算口径必须一致**（都按真实吞噬量 `consumed` 算），以满足 `规划.txt:296`「三种供给方式同吞吐同联系输出一致」。
+**两条供给路径并存，由升级树门禁控制：**
 
-| 供给源 | 机制 | 谁发起 | 受容量限制 |
-| --- | --- | --- | --- |
-| 箱子/管道/漏斗 | `IItemHandler.insertItem` | **管道推送** | ✅ 容量 = 吞吐上限 |
-| ME 网络 | `MEStorage.extract` | **核心主动** | ❌ 直接按吞吐上限取 |
-| 玩家右键 | `useItemOn` → `feed` | 玩家 | ✅ 同样受容量约束 |
+| 阶段 | 供给方式 | 玩家行为 |
+| --- | --- | --- |
+| **前期** | 箱子 + 管道/漏斗（`IItemHandler`） | 摆箱子、接管道、核心设输入面 |
+| **前中期**（点出 AE 抽取节点后） | **ME 网络直接抽取** | 接网，核心自动从网络取物品，**管道可拆掉** |
 
-### 2.3 核心 = 一个容量等于吞吐上限的箱子（最终模型）
+**这是「系统级解锁」机制节点**，与 `规划.txt:671` 完全对齐：
+
+> | 系统级解锁 | 开放一个新系统 | **解锁 AE 吞吐**、解锁多模块配置、解锁新输出接口 |
+
+也符合 `:687`「系统级解锁后，玩家立即能做一件**以前做不到的事**」——从「必须有管道供料」变成「接网即可」。
+
+#### 新增升级节点：`ae_extract`
+
+```java
+public static final String AE_EXTRACT = "ae_extract";
+
+// 升级树新增（maxLevel = 1，一次性解锁）
+new Upgrade(AE_EXTRACT, 1, /* 成本待定，占位 */)
+```
+
+| 属性 | 值 |
+| --- | --- |
+| id | `ae_extract` |
+| 名称 | 「虚空汲取」/ Void Siphoning（**待定**） |
+| maxLevel | **1**（一次性解锁，非数值升级） |
+| 层级 | **系统级解锁**（`规划.txt:671`） |
+| 前置 | 待定（建议：`contact` 达到某等级 / 或另一个机制节点） |
+| 效果 | 解锁「核心主动从 ME 网络 `extract` 物品」的能力 |
+| 未解锁时 | ME 网络**不**被抽取（即使接了网，物品也不会来自网络） |
+
+**关键**：解锁前即使核心接了网，也只能通过管道获得物品；解锁后网络才成为供给源。
+
+#### AE 抽取逻辑（解锁后）
+
+```java
+// 每 tick，若 ae_extract 已解锁 且 已接网
+if (isAeExtractUnlocked() && grid != null) {
+    MEStorage storage = grid.getStorageService().getInventory();
+    int want = (int) throughputPerTick;          // 初始 1
+    
+    // 从网络抽取，按优先级遍历可用物品
+    // 注意：MEStorage.extract 忽略堆叠上限，必须自己按 want 夹取
+    long extracted = storage.extract(AEItemKey.of(someItem), want, MODULATE, source);
+    
+    // 注意：ME 抽取不受输入槽容量限制（网络不是容器，无法被"推"）
+    // 抽出来的物品直接进入吞噬流程，不经过输入槽
+}
+```
+
+**与管道路径的关系**：
+
+| | 管道（前期） | AE 网络（解锁后） |
+| --- | --- | --- |
+| 谁发起 | 管道推送 | **核心主动** |
+| 入口 | `IItemHandler.insertItem` | 直接 `MEStorage.extract` |
+| 受容量限制 | ✅ 是（`slotLimit`） | ❌ 否（网络无法被推） |
+| 需要面配置 | ✅ 输入面 | ❌ 不需要（走网格） |
+| 玩家拆管道 | 拆了就没料 | 拆了仍能供料 ✅ |
+
+**两条路径可以同时存在**：如果玩家既接了管道又解锁了 AE，两者都会供料，但**总吞噬量仍受 `throughputPerTick` 限制**（超出的不会被吞，符合「灌不爆」）。
+
+#### 结算口径统一（关键）
+
+无论物品来自管道还是 AE，都必须在同一处结算：
+
+```
+consumedThisTick = min(throughputPerTick, 管道推入量 + AE抽取量)
+// 联系度/发电全部基于 consumedThisTick
+```
+
+这满足 `规划.txt:296`「**手动/容器/AE 三种供给方式下，同吞吐同联系输出一致**」。
+
+---
+
+## 2.3 核心 = 一个容量等于吞吐上限的箱子（管道路径的最终模型）
 
 **用户裁决**（2026-11-27）：
 
@@ -302,11 +369,12 @@ if (id >= SIDE_BUTTON_BASE) {                    // 100+
 | 文件 | 改动 | 规模 |
 | --- | --- | --- |
 | `logic/SideMode.java` | **新增**枚举 | 小 |
-| `blockentity/PowerCoreBlockEntity.java` | 加 `sideModes[]`、`cycleSideMode`、输入面抽取、FE 缓冲、`extractEnergy` | **大** |
-| `logic/CoreMath.java` | 删 `pendingUnits` 相关，改 `consumed` 来源 | **大** |
-| `registry/ModCapabilities.java` | 注册 `Capabilities.EnergyStorage.BLOCK` | 小 |
+| `logic/UpgradeTree.java` | **新增 `ae_extract` 节点**（系统级解锁，maxLevel=1） | 小 |
+| `blockentity/PowerCoreBlockEntity.java` | 加 `sideModes[]`、`cycleSideMode`、**暴露 `IItemHandler`（输入面）**、AE 抽取（解锁后）、FE 缓冲、`extractEnergy` | **大** |
+| `logic/CoreMath.java` | 删 `pendingUnits` 相关，`consumed` 改由「管道推入 + AE 抽取」共同决定 | **大** |
+| `registry/ModCapabilities.java` | 注册 `Capabilities.EnergyStorage.BLOCK`（FE 输出面）+ `Capabilities.ItemHandler.BLOCK`（物质输入面） | 中 |
 | `menu/PowerCoreMenu.java` | `clickMenuButton` 处理面按钮；`DATA_COUNT` 扩展 | 中 |
-| `client/PowerCoreScreen.java` | 画 6 个面按钮 + 模式色 | 中 |
+| `client/PowerCoreScreen.java` | 画 6 个面按钮 + 模式色；显示 `ae_extract` 是否解锁 | 中 |
 | `VoidCoreConfig.java` | **`bandwidthBase` 0.05 → 1.0；`bandwidthPerLevel` 0.05 → 1.0**（见下方注） | 小 |
 | `lang/*.json` | 面模式文案 | 小 |
 
