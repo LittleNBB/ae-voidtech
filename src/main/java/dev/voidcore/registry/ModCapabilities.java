@@ -1,6 +1,7 @@
 package dev.voidcore.registry;
 
 import appeng.api.AECapabilities;
+import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 
 /**
@@ -29,6 +30,19 @@ public final class ModCapabilities {
                 AECapabilities.IN_WORLD_GRID_NODE_HOST,
                 ModBlockEntities.POWER_CORE.get(),
                 (be, side) -> be);
+
+        // Slice 1：把核心的输入槽暴露成标准 IItemHandler，管道/漏斗可以往里推燃料。
+        // 槽容量 = 吞吐上限，每 tick 开头被吞空，所以“能塞多少”天然就是“每秒能喂多少”的节奏限制。
+        // Slice 3 会按面过滤（只有 INPUT 面暴露）；Slice 1 先对所有非空 face 暴露。
+        event.registerBlockEntity(
+                Capabilities.ItemHandler.BLOCK,
+                ModBlockEntities.POWER_CORE.get(),
+                (be, side) -> {
+                    if (side == null) {
+                        return null;   // 无面查询（“任意面”）不暴露，避免和 Slice 3 的分面语义混淆
+                    }
+                    return be.getInputHandler();
+                });
 
         // 注意：**不要**注册 Capabilities.EnergyStorage.BLOCK / ME_STORAGE：
         // 核心不对外提供 AE 存储（PLAN §6.2：只注入、不存储）；FE 能力是 M2 兼容卡的活（§6.5）。

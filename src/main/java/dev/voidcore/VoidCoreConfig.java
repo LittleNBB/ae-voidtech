@@ -5,7 +5,8 @@ import net.neoforged.neoforge.common.ModConfigSpec;
 /**
  * 客户端/服务端共享的 COMMON 配置（生成 {@code run/config/voidcore-common.toml}）。
  *
- * <p>键表机械转录自 PLAN §5.3 常量表，默认值与范围一字不改。分组：generation / feeding /
+ * <p>键表机械转录自 PLAN §5.3 常量表；Slice 1 起带宽整数化（1.0/tick = 20 个/秒，每级 +1），
+ * 并删除已废除的缓冲上限键（核心不存物质，供给缓存在外部）。分组：generation / feeding /
  * economy / link / debug。C 环通过 {@link #PARAMS} 与 {@link Params} 取值，**不得**在逻辑里
  * 硬编码这些常量。</p>
  *
@@ -31,7 +32,6 @@ public final class VoidCoreConfig {
     public static final ModConfigSpec.DoubleValue CONTACT_GAIN_PER_UNIT;
     public static final ModConfigSpec.DoubleValue CONTACT_DECAY_PER_TICK;
     public static final ModConfigSpec.IntValue EMA_WINDOW_TICKS;
-    public static final ModConfigSpec.DoubleValue PENDING_BUFFER_UNITS;
 
     // ---- economy ----------------------------------------------------------------------
     public static final ModConfigSpec.DoubleValue FE_PER_AE;
@@ -64,11 +64,11 @@ public final class VoidCoreConfig {
 
         BUILDER.comment("Feeding speed model (PLAN 5.3 step 1-7).").push("feeding");
         BANDWIDTH_BASE = BUILDER
-                .comment("Base digestion bandwidth, in units per tick (0.05 = 1 item per second).")
-                .defineInRange("bandwidthBase", 0.05D, 0.001D, 100.0D);
+                .comment("Base digestion bandwidth, in items per tick (1.0 = 20 items per second).")
+                .defineInRange("bandwidthBase", 1.0D, 1.0D, 100.0D);
         BANDWIDTH_PER_LEVEL = BUILDER
-                .comment("Bandwidth added per bandwidth upgrade level, in units per tick.")
-                .defineInRange("bandwidthPerLevel", 0.05D, 0.0D, 100.0D);
+                .comment("Bandwidth added per bandwidth upgrade level, in items per tick.")
+                .defineInRange("bandwidthPerLevel", 1.0D, 0.0D, 100.0D);
         CONTACT_GAIN_PER_UNIT = BUILDER
                 .comment("Contact gained per digested unit at full speed.")
                 .defineInRange("contactGainPerUnit", 0.0025D, 0.0D, 1.0D);
@@ -78,9 +78,6 @@ public final class VoidCoreConfig {
         EMA_WINDOW_TICKS = BUILDER
                 .comment("Window of the feeding-speed moving average, in ticks (100 = 5 seconds).")
                 .defineInRange("emaWindowTicks", 100, 5, 1200);
-        PENDING_BUFFER_UNITS = BUILDER
-                .comment("Cap of the pending-units buffer; overflow is discarded and counted as waste.")
-                .defineInRange("pendingBufferUnits", 256.0D, 0.0D, 10000.0D);
         BUILDER.pop();
 
         BUILDER.comment("Energy economy (PLAN 5.6 / 5.7).").push("economy");
@@ -124,8 +121,7 @@ public final class VoidCoreConfig {
             double bandwidthPerLevel,
             double contactGainPerUnit,
             double contactDecayPerTick,
-            int emaWindowTicks,
-            double pendingBufferUnits) {
+            int emaWindowTicks) {
 
         /** 读当前配置值构造快照。只能在配置加载后调用（服务端 tick / 事件里）。 */
         public static Params fromConfig() {
@@ -138,8 +134,7 @@ public final class VoidCoreConfig {
                     BANDWIDTH_PER_LEVEL.get(),
                     CONTACT_GAIN_PER_UNIT.get(),
                     CONTACT_DECAY_PER_TICK.get(),
-                    EMA_WINDOW_TICKS.get(),
-                    PENDING_BUFFER_UNITS.get());
+                    EMA_WINDOW_TICKS.get());
         }
     }
 

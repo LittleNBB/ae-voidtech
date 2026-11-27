@@ -8,8 +8,11 @@ import dev.voidcore.VoidCoreConfig;
  * <p>为什么单独成类：公式是项目的手感中心，纯函数便于 D 环审阅、后续加 JUnit（PLAN 说明 M2 加），
  * 也避免把逻辑埋进 BE 的事件回调里。</p>
  *
- * <p>状态字段与 NBT 键对应（PLAN §7.2）：{@code contact}/{@code emaRate}/{@code pendingUnits}
- * 分别存 {@code "contact"}/{@code "ema"}/{@code "pending"}。</p>
+ * <p><b>核心不存物质</b>（AD 裁决）：本类没有内部缓冲，一 tick 吞多少由调用方
+ * 传入（已受输入槽容量与吞吐上限约束），公式只负责把「本 tick 吞噬量」换算成联系度与发电量。</p>
+ *
+ * <p>状态字段与 NBT 键对应（PLAN §7.2）：{@code contact}/{@code emaRate} 分别存
+ * {@code "contact"}/{@code "ema"}。</p>
  *
  * <p><b>设计说明（同时是玩家可见的原理文本依据，PLAN §5.3）：</b></p>
  * <ul>
@@ -33,16 +36,16 @@ public final class CoreMath {
     }
 
     /** 一个 tick 的输入状态（不可变快照）。 */
-    public record State(double contact, double emaRate, double pendingUnits,
+    public record State(double contact, double emaRate,
                         int bandwidthLevel, int outputLevel) {
 
         public static State initial() {
-            return new State(0.0D, 0.0D, 0.0D, 0, 0);
+            return new State(0.0D, 0.0D, 0, 0);
         }
     }
 
-    /** 一个 tick 的输出结果。{@code waste} 是本 tick 因超出 {@code pendingBufferUnits} 丢弃的量。 */
-    public record Result(double contact, double emaRate, double pendingUnits,
+    /** 一个 tick 的输出结果。{@code waste} 是本 tick 被浪费掉的量（由调用方累加）。 */
+    public record Result(double contact, double emaRate,
                          double speedRatio, double aePerTick, double waste) {
     }
 
@@ -51,7 +54,7 @@ public final class CoreMath {
      *
      * <pre>
      * 1. bandwidth  = bandwidthBase + bandwidthPerLevel * lvl.bandwidth
-     * 2. consumed   = min(pendingUnits, bandwidth); pendingUnits -= consumed
+     * 2. consumed   = 调用方传入的本 tick 真实吞噬量（已受容量限制）
      * 3. k          = 1.0 / emaWindowTicks; emaRate = emaRate*(1-k) + consumed*k
      * 4. speedRatio = clamp(emaRate / max(bandwidth, EPS), 0, 1)
      * 5. gain       = contactGainPerUnit * consumed * speedRatio
@@ -68,25 +71,16 @@ public final class CoreMath {
      * （{@code × 1.5^level}），这里**不能**再乘第二次，否则效果翻倍。
      * 带宽与输出加成的等级项则只在第 1 / 8 步出现（同一分工，勿重复）。</p>
      *
-     * <p>额外做一次缓冲上限夹取（第 2 步之后）：配置在运行期被 {@code /reload} 调小、或旧存档里
-     * {@code pending} 超限时，超出部分记入 {@link Result#waste()} 而不是凭空消失。</p>
+     * @param in               上一 tick 的状态快照
+     * @param consumedThisTick 本 tick 真正吞噬的物品数（调用方已按吞吐上限与槽内数量夹取）
+     * @param params           本 tick 的配置快照（已折算 contact 升级）
      */
-    public static Result tick(State in, VoidCoreConfig.Params params) {
+    public static Result tick(State in, int consumedThisTick, VoidCoreConfig.Params params) {
         // 1. 本 tick 的吞吐上限（升级等级在此折算，见 UpgradeTree 的分工注释）。
         double bandwidthPerTick = bandwidth(params, in.bandwidthLevel());
 
-        // 2. 真正消化多少。
-        double pending = Math.max(0.0D, in.pendingUnits());
-        double consumed = Math.min(pending, bandwidthPerTick);
-        pending -= consumed;
-
-        // 2b. 缓冲上限（PLAN §5.2）：超限部分丢弃并计入 waste。
-        double overflow = 0.0D;
-        double bufferCap = Math.max(0.0D, params.pendingBufferUnits());
-        if (pending > bufferCap) {
-            overflow = pending - bufferCap;
-            pending = bufferCap;
-        }
+        // 2. 真实吞噬量由调用方传入（核心不存物质，没有内部缓冲）。
+        double consumed = Math.max(0, consumedThisTick);
 
         // 3. 投料速度的指数滑动平均（窗口来自 feeding.emaWindowTicks）。
         int window = Math.max(1, params.emaWindowTicks());
@@ -112,7 +106,7 @@ public final class CoreMath {
         double aePerTick = params.baseAePerTick()
                 + (maxAe - params.baseAePerTick()) * Math.pow(contact, params.contactCurveExp());
 
-        return new Result(contact, emaRate, pending, speedRatio, Math.max(0.0D, aePerTick), overflow);
+        return new Result(contact, emaRate, speedRatio, Math.max(0.0D, aePerTick), 0.0D);
     }
 
     /**

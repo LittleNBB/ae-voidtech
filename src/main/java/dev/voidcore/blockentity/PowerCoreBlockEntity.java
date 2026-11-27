@@ -51,20 +51,21 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     // ---- NBT 键（PLAN §7.2，键名固定，M2 迁移依赖它）--------------------------------------
     private static final String NBT_CONTACT = "contact";
     private static final String NBT_EMA = "ema";
-    private static final String NBT_PENDING = "pending";
     private static final String NBT_WASTE = "waste";
     private static final String NBT_LEVELS = "upg";
     private static final String NBT_CARD = "card";
     private static final String NBT_FE = "fe";
+    private static final String NBT_INPUT = "input";
+    // 旧存档里的 "pending" 键已废弃：核心不再存物质，读档时直接忽略（缺失/存在都不影响）。
 
     /** 富矿标签（PLAN §5.2，默认空集，由数据包扩展）。 */
     public static final TagKey<Item> RICH_FUEL =
             TagKey.create(Registries.ITEM, VoidCore.id("rich_fuel"));
 
-    /** 每 1 个普通物品折算的喂食单位（PLAN §5.2 的 {@code fuelUnit}）。 */
+    /** 每 1 个普通物品折算的喂食单位（PLAN §5.2 的 {@code fuelUnit}；Slice 1 起 1 物品 = 1 单位 = 1 次吞噬）。 */
     private static final double FUEL_UNITS_PER_ITEM = 1.0D;
 
-    /** 富矿倍率（PLAN §5.2）。 */
+    /** 富矿倍率（PLAN §5.2）。Slice 1 暂未接入吞噬路径，保留常量给后续分层计价。 */
     private static final double RICH_FUEL_MULTIPLIER = 5.0D;
 
     /** “变化显著”阈值：低于这个量不去刷 {@code setChanged()}（PLAN §7，避免每 tick 落盘）。 */
@@ -73,7 +74,6 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     // ---- §5.3 状态变量（全部只在服务端写）-------------------------------------------------
     private double contact;
     private double emaRate;
-    private double pendingUnits;
     private double wasteAccum;
 
     /** FE 缓冲（§5.7 / M2）。M1 只存档，不参与计算。 */
@@ -91,6 +91,14 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     /** 兼容卡槽（PLAN §6.5）。**不**注册 {@code Capabilities.ItemHandler} → 外部无法自动化塞卡。 */
     private final ItemStackHandler cardHandler;
 
+    /**
+     * 输入槽（Slice 1）：容量 = 当前吞吐上限（整数）。管道推入，核心每 tick 吞掉，物品永久消失。
+     *
+     * <p>核心**不存物质**（AD 裁决）：这里的槽只是“漏斗口”，不是缓冲；每 tick 开头就被取空，
+     * 最多滞留一 tick。塞不进（= 超过吞吐上限）就拒收，由管道改天再来。</p>
+     */
+    private final ItemStackHandler inputHandler;
+
     public PowerCoreBlockEntity(BlockPos pos, BlockState state) {
         // 注意：ModBlockEntities 用的是 2 参构造引用 PowerCoreBlockEntity::new —— 这个签名不要改。
         super(ModBlockEntities.POWER_CORE.get(), pos, state);
@@ -104,6 +112,26 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             @Override
             protected void onContentsChanged(int slot) {
                 PowerCoreBlockEntity.this.onCardChanged();
+            }
+        };
+
+        this.inputHandler = new ItemStackHandler(1) {
+            /** 容量 = 吞吐上限（向下取整，至少 1），所以“槽容量”天然就是每 tick 的最大吞噬量。 */
+            @Override
+            public int getSlotLimit(int slot) {
+                return Math.max(1, (int) throughputPerTick());
+            }
+
+            /** 工具类物品不当燃料（面板、兼容卡）。 */
+            @Override
+            public boolean isItemValid(int slot, ItemStack stack) {
+                return !stack.is(ModItems.VOID_COMPAT_CARD.get())
+                        && !stack.is(ModItems.VOID_CORE_PANEL.get());
+            }
+
+            @Override
+            protected void onContentsChanged(int slot) {
+                PowerCoreBlockEntity.this.setChanged();
             }
         };
 
@@ -135,16 +163,18 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         int bandwidthLevel = UpgradeTree.levelOf(this.levels, UpgradeTree.BANDWIDTH);
         int outputLevel = UpgradeTree.levelOf(this.levels, UpgradeTree.OUTPUT);
 
+        // ---- 先吞噬：从输入槽取 min(吞吐上限, 槽内数量)，物品永久消失（进虚空）。----
+        int consumed = consumeFromInputSlot();
+
         CoreMath.Result out = CoreMath.tick(
-                new CoreMath.State(this.contact, this.emaRate, this.pendingUnits, bandwidthLevel, outputLevel),
+                new CoreMath.State(this.contact, this.emaRate, bandwidthLevel, outputLevel),
+                consumed,
                 params);
 
         double prevContact = this.contact;
-        double prevPending = this.pendingUnits;
 
         this.contact = out.contact();
         this.emaRate = out.emaRate();
-        this.pendingUnits = out.pendingUnits();
         this.wasteAccum += out.waste();
         this.lastAePerTick = out.aePerTick();
         this.lastSpeedRatio = out.speedRatio();
@@ -153,7 +183,9 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // ---- 第 10 步：输出（§5.6 只直出、不缓存；§6.5 装卡后不注入 AE）----
         // 兼容卡模式 = 能量转 FE（§5.7）。M1 不做 FE 缓冲（§6.5 归 M2），所以装卡时既不注入也不记账。
         double ae = out.aePerTick();
-        if (!hasCompatCard() && getMainNode().isActive()) {
+        // AD-0 冷启动修复：只看“有没有接上网格”，不看 isActive()。AE2 自家振动室同款门禁
+        // （VibrationChamberBlockEntity），因为网络里没电时 isActive() 恒 false，会永久死锁。
+        if (!hasCompatCard() && getMainNode().getGrid() != null) {
             IGrid grid = getMainNode().getGrid();
             if (grid != null) {
                 // injectPower 返回“网络吃不下的余量”（javap 实测：double）→ 丢掉并计 waste（§5.6）。
@@ -167,7 +199,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
 
         this.tickCounter++;
         boolean significant = Math.abs(this.contact - prevContact) > SIGNIFICANT
-                || Math.abs(this.pendingUnits - prevPending) > SIGNIFICANT
+                || consumed > 0
                 || out.waste() > SIGNIFICANT;
         // 只在“真的变了”或每 20 tick 刷一次 setChanged()，不做每 tick 落盘（PLAN §7）。
         if (significant || this.tickCounter % 20L == 0L) {
@@ -176,12 +208,38 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
 
         if (VoidCoreConfig.DEBUG_LOG_ENERGY_PER_SECOND.get() && this.tickCounter % 20L == 0L) {
             VoidCore.LOGGER.info(
-                    "[voidcore] power_core at {}: contact={} ema={}/t bw={} speed={} ae={}/t pending={} waste={} mode={}",
+                    "[voidcore] power_core at {}: contact={} ema={}/t bw={} speed={} ae={}/t consumed={} waste={} mode={}",
                     this.getBlockPos(),
                     fmt(this.contact), fmt(this.emaRate), fmt(this.lastBandwidth),
-                    fmt(this.lastSpeedRatio), fmt(this.lastAePerTick), fmt(this.pendingUnits),
+                    fmt(this.lastSpeedRatio), fmt(this.lastAePerTick), consumed,
                     fmt(this.wasteAccum), getModeName());
         }
+    }
+
+    /**
+     * 从输入槽吞噬：取 {@code min(吞吐上限, 槽内数量)} 个，返回实际吞噬量。
+     *
+     * <p>物品**永久消失**（进虚空），不产生掉落、不退还（PLAN §5.2）。</p>
+     */
+    private int consumeFromInputSlot() {
+        ItemStack inSlot = this.inputHandler.getStackInSlot(0);
+        if (inSlot.isEmpty()) {
+            return 0;
+        }
+        int want = Math.min(inSlot.getCount(), (int) Math.floor(throughputPerTick()));
+        if (want <= 0) {
+            return 0;
+        }
+        // 真扣：want 已用 min 夹到不超过槽内数量，extractItem 不会返回多于请求的量。
+        ItemStack extracted = this.inputHandler.extractItem(0, want, false);
+        return extracted.getCount();
+    }
+
+    /** 当前吞吐上限（个/tick），供输入槽容量与吞噬量共用。 */
+    private double throughputPerTick() {
+        return CoreMath.bandwidth(
+                VoidCoreConfig.Params.fromConfig(),
+                UpgradeTree.levelOf(this.levels, UpgradeTree.BANDWIDTH));
     }
 
     private static String fmt(double v) {
@@ -193,13 +251,11 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     /**
      * 投 1 个物品（M1 主通道：手持物品右键发电核心，PLAN §5.2）。
      *
-     * <p>只做“记账”：物品被虚空吞噬，无掉落、无返还。真正扣物品由调用方完成
-     * （{@code PowerCoreBlock#useItemOn} 负责 {@code stack.shrink(1)}，创造模式不扣）。</p>
+     * <p>Slice 1 起改为“塞输入槽”：{@code true} 表示那 1 个物品已经进槽、随后被吞，
+     * 调用方（{@code PowerCoreBlock#useItemOn}）据此 {@code stack.shrink(1)}；塞不下（槽满 = 已到吞吐上限）
+     * 就返回 {@code false}，物品留在玩家手里，不做任何记账、不产生 waste。</p>
      *
-     * <p>缓冲满时**仍然吞掉**物品（PLAN §5.2：超出的投料直接丢弃并计入 {@code wasteAccum}），
-     * 返回 {@code true} 以保持“右键即投”的手感一致，并把浪费量暴露给 GUI/日志。</p>
-     *
-     * @return {@code true} = 物品已被吞噬；{@code false} = 拒收（空栈/客户端调用）
+     * @return {@code true} = 物品已进槽（调用方扣 1 个）；{@code false} = 拒收
      */
     public boolean feed(ItemStack stack, @Nullable Player player) {
         if (stack == null || stack.isEmpty()) {
@@ -214,18 +270,10 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             return false;
         }
 
-        double units = FUEL_UNITS_PER_ITEM * (stack.is(RICH_FUEL) ? RICH_FUEL_MULTIPLIER : 1.0D);
-        double cap = Math.max(0.0D, VoidCoreConfig.PENDING_BUFFER_UNITS.get());
-        double room = Math.max(0.0D, cap - this.pendingUnits);
-
-        if (room <= 0.0D) {
-            this.wasteAccum += units;
-        } else {
-            double accepted = Math.min(units, room);
-            this.pendingUnits += accepted;
-            if (accepted < units) {
-                this.wasteAccum += units - accepted;
-            }
+        // 只塞 1 个：insertItem 返回放不下的余量，空 = 成功。
+        ItemStack remainder = this.inputHandler.insertItem(0, stack.copyWithCount(1), false);
+        if (!remainder.isEmpty()) {
+            return false;   // 塞不下：槽已满（= 本 tick 吞吐上限已满足）
         }
         setChanged();
         return true;
@@ -266,6 +314,12 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             drops.add(card.copy());
             this.cardHandler.setStackInSlot(0, ItemStack.EMPTY);
         }
+        // 输入槽里还没被吞掉的燃料也不能凭空消失（破坏瞬间最多滞留一 tick 的量）。
+        ItemStack input = this.inputHandler.getStackInSlot(0);
+        if (!input.isEmpty()) {
+            drops.add(input.copy());
+            this.inputHandler.setStackInSlot(0, ItemStack.EMPTY);
+        }
     }
 
     // ---- 存档（§7.2）----------------------------------------------------------------------
@@ -281,10 +335,10 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         super.saveAdditional(tag, registries);
         tag.putDouble(NBT_CONTACT, this.contact);
         tag.putDouble(NBT_EMA, this.emaRate);
-        tag.putDouble(NBT_PENDING, this.pendingUnits);
         tag.putDouble(NBT_WASTE, this.wasteAccum);
         tag.putIntArray(NBT_LEVELS, this.levels);
         tag.put(NBT_CARD, this.cardHandler.serializeNBT(registries));
+        tag.put(NBT_INPUT, this.inputHandler.serializeNBT(registries));
         tag.putInt(NBT_FE, this.feStored);
     }
 
@@ -294,7 +348,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 损坏/被改过的存档也不能把 NaN 或负值带进公式（CoreMath 的边界假设）。
         this.contact = CoreMath.clamp01(tag.getDouble(NBT_CONTACT));
         this.emaRate = Math.max(0.0D, tag.getDouble(NBT_EMA));
-        this.pendingUnits = Math.max(0.0D, tag.getDouble(NBT_PENDING));
+        // 旧存档里的 "pending" 键已废弃：不读、不报错（getDouble 缺失即 0，这里根本不碰）。
         this.wasteAccum = Math.max(0.0D, tag.getDouble(NBT_WASTE));
         this.feStored = Math.max(0, tag.getInt(NBT_FE));
 
@@ -306,6 +360,9 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         }
         if (tag.contains(NBT_CARD)) {
             this.cardHandler.deserializeNBT(registries, tag.getCompound(NBT_CARD));
+        }
+        if (tag.contains(NBT_INPUT)) {
+            this.inputHandler.deserializeNBT(registries, tag.getCompound(NBT_INPUT));
         }
     }
 
@@ -319,12 +376,18 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         return this.emaRate;
     }
 
-    public double getPendingUnits() {
-        return this.pendingUnits;
-    }
-
     public double getWasteAccum() {
         return this.wasteAccum;
+    }
+
+    /**
+     * 输入槽处理器（Slice 1 起对外暴露 {@code Capabilities.ItemHandler.BLOCK}）。
+     *
+     * <p>槽容量 = 吞吐上限（{@link ItemStackHandler#getSlotLimit(int)} 重写），所以“能塞多少”
+     * 与“每 tick 吞多少”是同一个数。物品进槽后下一 tick 就被吞噬，不留存。</p>
+     */
+    public ItemStackHandler getInputHandler() {
+        return this.inputHandler;
     }
 
     public int getFeStored() {
@@ -346,9 +409,14 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         return this.lastSpeedRatio;
     }
 
-    /** 是否已接入 ME 网格（未接网时不输出，但仍推进联系度）。 */
+    /**
+     * 是否已接入 ME 网格（未接网时不输出，但仍推进联系度）。
+     *
+     * <p>AD-0：判 {@code getGrid() != null} 而非 {@code isActive()}。后者要求网络里已有电，
+     * 发电设备在空网里永远等不到 → GUI 会显示“离线”假象。</p>
+     */
     public boolean isOnline() {
-        return getMainNode().isActive();
+        return getMainNode().getGrid() != null;
     }
 
     /** 模式名（日志用）：{@code ae} / {@code fe} / {@code offline}。 */

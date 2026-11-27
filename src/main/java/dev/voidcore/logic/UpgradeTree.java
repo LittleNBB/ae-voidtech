@@ -29,6 +29,15 @@ public final class UpgradeTree {
     public static final String IDLE = "idle";
     public static final String MODULE = "module";
 
+    /**
+     * M2 系统级解锁节点：AE 网络主动抽取（PLAN_V2 T2-1 / §1.5 吞吐驱动）。
+     *
+     * <p>它不是 M2 预留的 locked 节点：1 级即可开启「发电核心每 tick 从所在 ME 网络
+     * 直接抽取物品吞噬」这条供给通道，抽到的物品**不经过输入槽**，直接进吞噬结算
+     * （见 {@code PowerCoreBlockEntity#extractFromAe(int)}）。</p>
+     */
+    public static final String AE_EXTRACT = "ae_extract";
+
     /** M1 占位成本物品 id：真实成本表（PLAN §5.5）留到数值阶段再填。 */
     private static final String PLACEHOLDER_COST_ITEM = "minecraft:flint";
 
@@ -175,8 +184,7 @@ public final class UpgradeTree {
                 base.bandwidthPerLevel(),
                 contactGain,
                 base.contactDecayPerTick(),
-                base.emaWindowTicks(),
-                base.pendingBufferUnits());
+                base.emaWindowTicks());
     }
 
     /** 取某节点的当前等级（下标由节点顺序决定，越界返回 0）。 */
