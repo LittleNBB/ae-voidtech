@@ -24,6 +24,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.player.Player;
@@ -83,8 +84,18 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     private double emaRate;
     private double wasteAccum;
 
-    /** FE 缓冲（§5.7 / M2）。M1 只存档，不参与计算。 */
-    private int feStored;
+    /**
+     * FE 缓冲（§5.7 / M2-001-B）。
+     *
+     * <p><b>内部精度必须是 {@code double}</b>（FE_OUTPUT_DESIGN §5.1 不变式 2）：
+     * {@code economy.fePerAe} 可配成 2.5 这类非整数，若用 {@code int} 累加，
+     * 每 tick 的小数部分都会被丢弃，缓冲永远攒不起来（2.5 AE→FE 每 tick 只进账 2）。
+     * 取整只发生在 {@link FeEnergyHandler} 的 {@code int} 接口边界。</p>
+     */
+    private double feStored;
+
+    /** FE 能力门面（懒加载，见 {@link #getFeHandler()}）。不参与存档。 */
+    private FeEnergyHandler feHandler;
 
     /** 升级等级，长度 = {@link UpgradeTree#size()}，下标顺序即节点顺序。 */
     private int[] levels = UpgradeTree.newLevels();
@@ -196,27 +207,39 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         this.lastSpeedRatio = out.speedRatio();
         this.lastBandwidth = CoreMath.bandwidth(params, bandwidthLevel);
 
-        // ---- 第 10 步：输出（§5.6 只直出、不缓存；§6.5 装卡后不注入 AE）----
-        // 兼容卡模式 = 能量转 FE（§5.7）。M1 不做 FE 缓冲（§6.5 归 M2），所以装卡时既不注入也不记账。
+        // ---- 第 10 步：输出（§5.6 / §5.7 / FE_OUTPUT_DESIGN §5.1 互斥矩阵）----
+        // 不变式 1（单一能量源）：`ae` 是 CoreMath 给出的唯一产能量，本 tick **只流向一个出口**。
+        // 三个分支互斥且穷尽，任何时刻都不存在「AE 出一份 + FE 又攒一份」。
         double ae = out.aePerTick();
-        // AD-0 冷启动修复：只看“有没有接上网格”，不看 isActive()。AE2 自家振动室同款门禁
-        // （VibrationChamberBlockEntity），因为网络里没电时 isActive() 恒 false，会永久死锁。
-        if (!hasCompatCard() && getMainNode().getGrid() != null) {
+        double feBefore = this.feStored;
+        if (hasCompatCard()) {
+            // 分支 A：插卡 → FE 出口，AE 出口**关闭**（AD-4 切换语义，不是并行）。
+            // 插卡时无论有没有网格都走这里（AD-2「独立工作」）。
+            accumulateFe(ae);
+            // 注意：此分支绝不调用 injectPower —— 那才是造电。
+        } else {
+            // 分支 B：未插卡 → 只能走 AE 出口。不动 feStored（FE 与 AE 是同一份能量）。
+            // AD-0 冷启动修复：只看"有没有接上网格"，不看 isActive()。AE2 自家振动室同款门禁
+            // （VibrationChamberBlockEntity），因为网络里没电时 isActive() 恒 false，会永久死锁。
             IGrid grid = getMainNode().getGrid();
             if (grid != null) {
-                // injectPower 返回“网络吃不下的余量”（javap 实测：double）→ 丢掉并计 waste（§5.6）。
+                // injectPower 返回"网络吃不下的余量"（javap 实测：double）→ 丢掉并计 waste（§5.6）。
                 double leftover = grid.getEnergyService().injectPower(ae, Actionable.MODULATE);
                 if (leftover > 0.0D) {
                     this.wasteAccum += leftover;
                 }
             }
+            // 分支 B 的 else（未插卡 + 无网格）：不输出、不缓存、**不计 waste**（Q-c 裁决：
+            // 「没有出口」不等于「浪费」，把它计入 waste 会让 GUI 的浪费统计说谎）。
         }
-        // 未接网：不发、不存（核心不缓存 AE）。
 
         this.tickCounter++;
         boolean significant = Math.abs(this.contact - prevContact) > SIGNIFICANT
                 || consumed > 0
-                || out.waste() > SIGNIFICANT;
+                || out.waste() > SIGNIFICANT
+                // 插卡时 feStored 每 tick 都变（也可能被邻居抽走），必须纳入落盘判定，
+                // 否则断电/重载会回档到上一次落盘的缓冲量（玩家看得见的丢电）。
+                || Math.abs(this.feStored - feBefore) > SIGNIFICANT;
         // 只在“真的变了”或每 20 tick 刷一次 setChanged()，不做每 tick 落盘（PLAN §7）。
         if (significant || this.tickCounter % 20L == 0L) {
             setChanged();
@@ -229,6 +252,44 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
                     fmt(this.contact), fmt(this.emaRate), fmt(this.lastBandwidth),
                     fmt(this.lastSpeedRatio), fmt(this.lastAePerTick), consumed,
                     fmt(this.wasteAccum), getModeName());
+        }
+    }
+
+    /**
+     * 分支 A：把本 tick 的 {@code ae} 换算成 FE 存入缓冲（FE_OUTPUT_DESIGN §5.1）。
+     *
+     * <p><b>这是本 tick 该能量的唯一去向</b>：调用本方法的分支里绝不会同时调
+     * {@code injectPower}，所以不存在双重记账。</p>
+     *
+     * <p>缓冲满时的溢出计 {@code wasteAccum}（与 AE 侧「网络吃不下」同一套统计口径，
+     * GUI 可显示）。注意累加的必须是**真正装进去的差额**，不能用
+     * {@code feGain - (cap - oldStored)} 反推：后者在 {@code cap == 0} 或浮点边界上会给出负数。</p>
+     *
+     * @param ae 本 tick 的产能量（AE 单位，{@code >= 0}）
+     */
+    private void accumulateFe(double ae) {
+        if (!(ae > 0.0D)) {
+            return; // 含 NaN 防护：!(ae > 0) 同时挡掉 NaN 与负值
+        }
+        double fePerAe = VoidCoreConfig.FE_PER_AE.get();
+        if (!(fePerAe > 0.0D)) {
+            return; // 配置被改成 0 或非法：本 tick 不产出 FE，也不记账（不当作浪费）
+        }
+        double feGain = ae * fePerAe;
+        if (!(feGain > 0.0D) || Double.isInfinite(feGain)) {
+            return;
+        }
+
+        double capacity = Math.max(0.0D, (double) VoidCoreConfig.FE_BUFFER_CAPACITY.get());
+        double free = Math.max(0.0D, capacity - this.feStored);
+        double accepted = Math.min(feGain, free);
+        if (accepted > 0.0D) {
+            this.feStored += accepted;
+        }
+        // 缓冲满的溢出 = 本可以产出但没地方放的那部分（不计入 AE 侧，两边互斥）。
+        double overflow = feGain - accepted;
+        if (overflow > 0.0D) {
+            this.wasteAccum += overflow;
         }
     }
 
@@ -450,7 +511,8 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         tag.putIntArray(NBT_LEVELS, this.levels);
         tag.put(NBT_CARD, this.cardHandler.serializeNBT(registries));
         tag.put(NBT_INPUT, this.inputHandler.serializeNBT(registries));
-        tag.putInt(NBT_FE, this.feStored);
+        // M2-001-B：FE 缓冲改 double，必须用 putDouble。旧存档里的同键 INT 值在 loadTag 里升级。
+        tag.putDouble(NBT_FE, this.feStored);
     }
 
     @Override
@@ -461,7 +523,20 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         this.emaRate = Math.max(0.0D, tag.getDouble(NBT_EMA));
         // 旧存档里的 "pending" 键已废弃：不读、不报错（getDouble 缺失即 0，这里根本不碰）。
         this.wasteAccum = Math.max(0.0D, tag.getDouble(NBT_WASTE));
-        this.feStored = Math.max(0, tag.getInt(NBT_FE));
+        // M2-001-B：feStored 由 int 升级为 double。旧存档的 "fe" 是 TAG_INT，
+        // 而 CompoundTag.getDouble 读 INT 会返回 0（不是抛错），所以必须先探测类型再取，
+        // 否则所有老存档的 FE 缓冲会被静默清零（对玩家是"凭空丢电"）。
+        double loadedFe = 0.0D;
+        if (tag.contains(NBT_FE, Tag.TAG_DOUBLE)) {
+            loadedFe = tag.getDouble(NBT_FE);       // 新存档
+        } else if (tag.contains(NBT_FE, Tag.TAG_INT)) {
+            loadedFe = tag.getInt(NBT_FE);          // 旧存档，无损升级为 double
+        }
+        // 损坏存档不能把 NaN/负值带进核算（NaN 会污染下面的 min/加法，永远吐不出来）。
+        if (Double.isNaN(loadedFe) || Double.isInfinite(loadedFe)) {
+            loadedFe = 0.0D;
+        }
+        this.feStored = Math.max(0.0D, loadedFe);
 
         // 等级数组按**下标**对应节点表，所以只能前缀兼容、不能整体丢弃：
         // 1.21.1 之前的存档（M1）里 "upg" 长度是 5（bandwidth/contact/output/idle/module），
@@ -511,8 +586,52 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         return UpgradeTree.isUnlocked(this.levels, UpgradeTree.AE_EXTRACT);
     }
 
-    public int getFeStored() {
+    /**
+     * FE 缓冲的**内部精确值**（{@code double}）。只给 {@link FeEnergyHandler} 与核算代码用。
+     *
+     * <p>对外展示/能力接口一律走 {@link FeEnergyHandler#getEnergyStored()} 的向下取整版本，
+     * 不要把 {@code double} 直接暴露给 GUI —— 那会让「显示 2.5 FE」与「实际可抽 2 FE」不一致。</p>
+     */
+    public double getFeStoredExact() {
         return this.feStored;
+    }
+
+    /**
+     * 写入 FE 缓冲（仅供 {@link FeEnergyHandler#extractEnergy} 扣账用）。
+     *
+     * <p>夹到 {@code [0, feBufferCapacity]}：不信任调用方传入的数值，防止 NaN/负数破坏核算。
+     * <b>不要</b>在拔卡时调它清零（不变式 3）。</p>
+     */
+    public void setFeStoredExact(double value) {
+        if (Double.isNaN(value) || value <= 0.0D) {
+            this.feStored = 0.0D;
+        } else {
+            double capacity = Math.max(0.0D, (double) VoidCoreConfig.FE_BUFFER_CAPACITY.get());
+            this.feStored = Math.min(value, capacity);
+        }
+        setChanged();
+    }
+
+    /** 当前 FE 存量（向下取整，GUI/诊断用；与能力接口口径一致）。 */
+    public int getFeStored() {
+        double stored = this.feStored;
+        if (Double.isNaN(stored) || stored <= 0.0D) {
+            return 0;
+        }
+        return (int) Math.floor(Math.min(stored, (double) Integer.MAX_VALUE));
+    }
+
+    /**
+     * FE 能力门面（{@code ModCapabilities} 注册 {@code Capabilities.EnergyStorage.BLOCK} 时返回它）。
+     *
+     * <p>懒加载缓存：能力查询每 tick 可能被多个邻居调用，每次 new 一个只是浪费，
+     * 而且 handler 是无状态转发壳（真值在 BE 字段里），所以单例安全。</p>
+     */
+    public FeEnergyHandler getFeHandler() {
+        if (this.feHandler == null) {
+            this.feHandler = new FeEnergyHandler(this);
+        }
+        return this.feHandler;
     }
 
     /** 本 tick 的输出（AE/tick，含升级加成；CLIENT 侧为最后同步值，M1 不主动同步）。 */
