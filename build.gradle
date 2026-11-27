@@ -23,6 +23,21 @@ dependencies {
     // :api 分类器只含 mekanism/api/**，拿不到它。SIDE_CONFIG_DESIGN §2.4 也允许「或完整 artifact」。
     // 运行期由玩家的整合包提供；本模组绝不打包它，也不在没装时加载任何 mekanism.* 类。
     compileOnly 'mekanism:Mekanism:1.21.1-10.7.19.85'
+
+    // M2-001-D：CoreMath 的纯函数单测。CoreMath 零 Minecraft 依赖，测试同样只碰 JDK + JUnit，
+    // 所以不需要 MC 类，也不引入任何 neoforge/ae2 测试依赖。
+    testImplementation platform('org.junit:junit-bom:5.10.2')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    // Gradle 9 不再自带 launcher，需显式声明才能启动 JUnit Platform。
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test {
+    useJUnitPlatform()
+    testLogging {
+        events 'passed', 'failed', 'skipped'
+        exceptionFormat 'full'
+    }
 }
 
 version = mod_version

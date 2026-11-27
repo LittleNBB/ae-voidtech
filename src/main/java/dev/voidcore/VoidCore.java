@@ -69,6 +69,24 @@ public final class VoidCore {
                     PowerCoreBlockEntity::serverTick);
         });
 
+        // 配置自检（M2-001-D）：commonSetup 时 COMMON 配置已加载，可以安全读值。
+        // 只做诊断、不修改玩家配置 —— 但把"升级其实没生效"这种静默失效变成日志可见。
+        modEventBus.addListener((FMLCommonSetupEvent event) -> {
+            double perLevel = VoidCoreConfig.BANDWIDTH_PER_LEVEL.get();
+            double base = VoidCoreConfig.BANDWIDTH_BASE.get();
+            // 吞吐在 BE 里是 (int) Math.floor(bandwidth)，所以带宽增量 < 1 时升级会被取整吃掉。
+            if (perLevel > 0.0D && perLevel < 1.0D) {
+                LOGGER.warn("[voidcore] feeding.bandwidthPerLevel = {} (< 1) — the core floors bandwidth "
+                        + "to an integer, so each bandwidth upgrade will NOT raise throughput. "
+                        + "This usually means an old voidcore-common.toml predates the item-per-tick model; "
+                        + "delete the file or set bandwidthPerLevel to 1.0 or higher.", perLevel);
+            }
+            if (base > 0.0D && base < 1.0D) {
+                LOGGER.warn("[voidcore] feeding.bandwidthBase = {} (< 1) — floor() makes it 0 items/tick, "
+                        + "so the core will never consume anything. Set it to 1.0 or higher.", base);
+            }
+        });
+
         // S2 仪式监听：GenesisHandler 用 @EventBusSubscriber 自动挂到游戏总线，这里无需注册。
 
         LOGGER.info("{} loaded (modId={})", MOD_NAME, MODID);

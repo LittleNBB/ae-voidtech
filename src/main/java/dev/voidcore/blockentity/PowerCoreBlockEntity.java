@@ -705,9 +705,12 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         super.loadTag(tag, registries);
         // 损坏/被改过的存档也不能把 NaN 或负值带进公式（CoreMath 的边界假设）。
         this.contact = CoreMath.clamp01(tag.getDouble(NBT_CONTACT));
-        this.emaRate = Math.max(0.0D, tag.getDouble(NBT_EMA));
+        // NaN 清洗必须显式判 isNaN：Math.max(0.0, NaN) 返回的是 NaN 而不是 0（IEEE 754），
+        // 单靠 Math.max 挡不住损坏存档。ema 一旦是 NaN 会沿 EMA 递推永久污染，
+        // 表现为「玩家一直投料但联系度永远停在 0」且不自愈。
+        this.emaRate = sanitizeNonNegative(tag.getDouble(NBT_EMA));
+        this.wasteAccum = sanitizeNonNegative(tag.getDouble(NBT_WASTE));
         // 旧存档里的 "pending" 键已废弃：不读、不报错（getDouble 缺失即 0，这里根本不碰）。
-        this.wasteAccum = Math.max(0.0D, tag.getDouble(NBT_WASTE));
         // M2-001-B：feStored 由 int 升级为 double。旧存档的 "fe" 是 TAG_INT，
         // 而 CompoundTag.getDouble 读 INT 会返回 0（不是抛错），所以必须先探测类型再取，
         // 否则所有老存档的 FE 缓冲会被静默清零（对玩家是"凭空丢电"）。
@@ -751,6 +754,25 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             this.sideModes[i] = SideMode.byOrdinal(loadedSides[i]);
         }
         // 多出来的部分（存档比当前面数长）直接丢弃；缺失的尾部保持默认 DISABLED。
+    }
+
+    /**
+     * 把存档里读出的 double 清洗成「有限且非负」。
+     *
+     * <p><b>为什么不能只写 {@code Math.max(0.0D, v)}</b>：按 IEEE 754，{@code Math.max(0.0, NaN)}
+     * 返回的是 <b>NaN</b>（任何与 NaN 的比较都为 false，max 的实现会在比较失败时返回 NaN）。
+     * 所以单靠 max 挡不住损坏存档：{@code emaRate} 一旦变成 NaN，会沿 EMA 递推
+     * {@code ema = ema*(1-k) + consumed*k} 永久传播，表现为「玩家一直投料但联系度永远停在 0」，
+     * 而且存档→读档会原样写回，<b>不会自愈</b>。
+     *
+     * <p>{@code ±Infinity} 同理必须夹掉，否则 {@code speedRatio} 与输出曲线都会失真。
+     * 注意 {@code contact} 不需要走这里 —— {@link CoreMath#clamp01} 内部已显式判 NaN。</p>
+     */
+    private static double sanitizeNonNegative(double value) {
+        if (Double.isNaN(value) || Double.isInfinite(value) || value < 0.0D) {
+            return 0.0D;
+        }
+        return value;
     }
 
     // ---- 读取（GUI / 后续切片）------------------------------------------------------------
