@@ -13,6 +13,7 @@
 | **AD-0** | 冷启动悖论 | ✅ **已确认，待修（1 行）** | 官方源码已核实，bug 成立 |
 | **AD-1** | AE2 依赖级别 | ✅ **已裁决** | **AE2 必须安装**（保持 `required`） |
 | **AD-2** | 无 ME 网络时电力去哪 | ✅ **已裁决** | **核心可独立工作，输出到其他储能** |
+| **AD-2b** | 输出方式 | ✅ **已裁决** | **暴露接口**（实现 `IEnergyStorage` capability 等别人抽），**不主动推送**。详见 `FE_OUTPUT_DESIGN.md` |
 | **AD-3** | `pendingUnits` 缓冲 | ⛔ **待裁决** | 击穿「灌不爆」红线 |
 | **AD-4** | FE 兼容卡形态 | ✅ **已裁决（含自我修正）** | **输出类型解锁卡**（非加速卡）：不插卡→AE 输出；插卡→切换为 FE 输出，不再走 AE。不增产能、不依赖 Mekanism |
 | AD-5 | 供给源范围 | ⛔ 待裁决 | 依赖 AD-3 |
@@ -102,20 +103,28 @@ final double overFlow = energy.injectPower(newPower, Actionable.MODULATE);
 
 > **没有 ME 网络时，核心还能独立工作，可以输出到其他储能的地方。**
 
+### AD-2b 补充裁决（2026-11-27）
+
+> **暴露接口**（用户原话），即**实现 `IEnergyStorage` capability 让别人来抽**，不主动推送。
+
 **结论**：
 - 核心**不依赖** `isActive()` 才能发电（与 AD-0 修复方向一致）。
-- 未接 ME 网格时：**输出到其他储能**（FE 电池、其他模组的 `IEnergyStorage` 方块等）。
-- 也就是说 FE 不是「可选的第二模式」，而是**基础输出能力之一**。
+- 未接 ME 网格时：**通过暴露 FE capability 输出到其他储能**（FE 电池、其他模组的 `IEnergyStorage` 方块）。
+- FE 不是「可选的第二模式」，而是**基础输出能力之一**。
 
-**实现要点**（待设计确认，见 AD-4）：
-- 输出优先级待定：有 ME 网格 → 注入 AE；无 ME 网格 → 输出 FE 到相邻储能。
-- 「输出到其他储能」的具体机制：主动推送相邻 `IEnergyStorage`，还是被动等抽取？**`规划.txt` 未明确，需确认**（见下方 AD-2b）。
-- 与 `规划.txt:218`「FE 兼容从可选插件提升为 1.0 必带」一致 ✅
+**Flux Networks 官方源码实证**（`参考模组/Flux-Networks`，分支 `1.21` @ `ea8b6e0`）：
+- Flux 用的是**主动推送**模型：`ForgeEnergyConnector.java:48-58` 读取**邻居**的 capability 并调其 `receiveEnergy`。
+- 本项目裁决为**暴露接口**（对方来抽），比推送简单：无需维护 6 面 `SideTransfer` 缓存、无邻居断连问题。
+- 完整对比与实现方案见 **`FE_OUTPUT_DESIGN.md`**。
 
-**待确认的子问题（AD-2b）**：输出到相邻储能的方式——
-- ① 主动推送到相邻 FE 方块（每 tick 尝试 insert）
-- ② 自身暴露 `IEnergyStorage` capability，等别人来抽
-- ③ 两者都做
+**注意与 AD-4 的互斥关系**：
+
+| 插 FE 卡 | 接 ME 网格 | 行为 |
+| --- | --- | --- |
+| 否 | 是 | AE 输出（原有行为） |
+| 否 | 否 | 无出口（丢弃或内部缓冲，待 Q-c 确认） |
+| **是** | 是 | **FE 输出**（AE 停止，AD-4 切换语义） |
+| **是** | 否 | **FE 输出** ✅ 这就是 AD-2 要的"独立工作" |
 
 ---
 
@@ -306,7 +315,9 @@ return converter.convertToAsInt(extracted);
 ```
 ✅ AD-1（AE2 必须安装）—— 已裁决；类加载隔离/软依赖工作全部作废
         ↓
-✅ AD-2（无 ME 网格时输出到其他储能）—— 已裁决；待设计细节 AD-2b
+✅ AD-2（无 ME 网格时输出到其他储能）—— 已裁决
+        ↓
+✅ AD-2b（暴露接口 = 实现 IEnergyStorage capability）—— 已裁决，设计见 FE_OUTPUT_DESIGN.md
         ↓
 ✅ AD-4（FE 卡 = 输出类型解锁卡）—— 已裁决（含自我修正）；必须配 AD-4c 能量核算
         ↓
@@ -318,10 +329,11 @@ return converter.convertToAsInt(extracted);
         ↓
 ⛔ AD-5（供给源范围）—— 仍待裁决
 
-❓ AD-2b / AD-4b / AD-6 / AD-7 / AD-9 / AD-10 —— 待确认，不阻塞 AD-0
+❓ AD-6 / AD-7 / AD-9 / AD-10 —— 待确认，不阻塞 AD-0
+❓ Q-a / Q-b / Q-c（FE 池形态等）—— 见 FE_OUTPUT_DESIGN.md §5
 ```
 
-**当前可开工**：AD-0 修复（bug fix）+ AD-2b/AD-4b 设计。
+**当前可开工**：AD-0 修复（bug fix）+ FE 输出实装（AD-2b/AD-4/AD-4c 均已明确）。
 **仍阻塞**：AD-3 / AD-5 未决前，核心机制重构（吞吐驱动改造）不应开工。
 
 ---
@@ -334,6 +346,6 @@ return converter.convertToAsInt(extracted);
 | ✅ **已做**：`.gitignore` | 已完成（`run/`、`build/` 已排除） | 无 |
 | ✅ **已做**：AD-1/AD-2/AD-4 裁决入档 | 已完成 | 无 |
 | **修 AD-0 冷启动**（1 行） | bug fix；官方源码已确认；不修则接网功能完全不可用 | 极低 |
-| **设计 AD-2b / AD-4b** | 裁决已下，需要具体机制设计 | 无（只写设计） |
+| **实装 FE 输出** | AD-2b/AD-4/AD-4c 均已裁决，设计已定（`FE_OUTPUT_DESIGN.md`） | 中（新代码，不动核心公式） |
 | 补 `CoreMath` JUnit | 纯函数，与所有决策无关 | 极低 |
 | 跑 `VERIFICATION.md` 快速冒烟步 1–9 | 摸清现状，不改代码 | 无 |
