@@ -187,13 +187,42 @@ consumedThisTick = min(throughputPerTick, 管道推入量 + AE抽取量)
 
 > 用户原话：「什么都抽，玩家肯定会搭建 ae 子网进行供给的。前期只能输入物品，流体、化学品、mek 的核废料这些，在天赋树点出对应节点才能输入，**不支持输入电力，避免产生永动机**。」
 
-### 三层输入解锁
+### 四层输入解锁
 
 | 层 | 解锁内容 | 前期可用 | 需要节点 |
 | --- | --- | --- | --- |
 | **第 1 层** | **物品**（`IItemHandler`） | ✅ 可用 | 不需要 |
 | **第 2 层** | **流体**（`IFluidHandler`） | ❌ | ✅ 需要 `fluid_input` 节点 |
-| **第 3 层** | **化学品 / 核废料**（Mekanism `IChemicalHandler`） | ❌ | ✅ 需要 `chemical_input` 节点 |
+| **第 3 层** | **普通化学品**（Mekanism `IChemicalHandler`） | ❌ | ✅ 需要 `chemical_input` 节点 |
+| **第 4 层** | **辐射化学品 / 核废料** | ❌ | ✅ 需要 `nuclear_input` 节点（**且** `chemical_input`） |
+
+#### 第 4 层的用户裁决与实现口径
+
+> 用户原话（2026-11-27）：「**核废料前期无法处理，依旧是点了相应升级可以处理**」。
+
+裁决要点：
+- 核废料**不是永久禁止**，而是**进度门禁**。前期处理不了，点了节点就能处理。
+- 这与 TrashCans 那种「辐射品默认拒收 + 配置项开关」的做法**不同**：后者没有进度系统，只能靠配置兜底；void-core 有升级树，门禁应在进度上。
+- **不采用**配置开关（`allowVoidingNuclearWaste` 式的 `boolean`），否则 `nuclear_input` 节点失去意义。
+
+**两级闸门的分工（实现上必须分清）**：
+
+| 闸门 | 位置 | 未解锁时的效果 |
+| --- | --- | --- |
+| `chemical_input` | **能力注册**（`MekanismCapabilityRegistrar`） | 化学品 capability **根本不注册**，管道查不到，从源头进不来 |
+| `nuclear_input` | **栈内容校验**（`MekanismChemicalHandler#isValid`） | capability 已注册，普通化学品能进，**辐射品被拒** |
+
+**为什么第 4 层不能也用「不注册能力」表达**：`chemical_input` 一旦点开，普通化学品就必须能进；辐射品是**同一个 capability 内的更严一档**，只能在 `isValid` 里按栈内容拦。
+
+**辐射判断的正确 API**（源码实证，`ChemicalStack.java:514-516`）：
+```java
+public boolean isRadioactive() {
+    return getChemical().isRadioactive();
+}
+```
+**禁止**使用 `ChemicalAttributes.Radiation` —— 它在 Mekanism 10.7.11 起已 `@Deprecated(forRemoval = true)`（`ChemicalAttributes.java:26-28`），本项目本地版本是 10.7.19.85。
+
+**过滤必须放在 `isValid` 而不是 `insertChemical`**：`isValid` 是能力契约中给自动化预检的那一半（Mekanism 管道插入前会先调），放在那里管道不会白跑一趟；`insertChemical` 只负责收。这是 Item / Fluid / Chemical 三个能力族的通用语义。
 
 **绝对不支持：电力（FE/AE）作为输入**——原因（用户原话）：「避免产生永动机」。
 
