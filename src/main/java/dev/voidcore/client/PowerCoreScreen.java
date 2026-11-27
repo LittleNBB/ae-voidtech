@@ -1,6 +1,7 @@
 package dev.voidcore.client;
 
 import dev.voidcore.VoidCore;
+import dev.voidcore.compat.mekanism.MekanismCompat;
 import dev.voidcore.logic.SideMode;
 import dev.voidcore.logic.Upgrade;
 import dev.voidcore.logic.UpgradeTree;
@@ -56,14 +57,40 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     private static final int STATUS_Y = 22;
     private static final int STATUS_STEP = 12;
     /**
-     * 升级行几何：起点 60、步距 22（每行「名称 + Lv」两行文字共 20 px，留 2 px 间隙）。
-     * 4 行 = 60 / 82 / 104 / 126，末行文字底边 126+19 = 145，按钮底边 125+16 = 141，
-     * 面板高 166（边框在 165）→ 底部仍有 20 px 余量，**无需压缩行距**。
-     * 相比原来的 {@code ROW_Y = 64} 提前 4 px，正好给第 4 行腾出空间。
+     * 升级行几何（**M2-001-C2 重新排版**）。
+     *
+     * <p>节点表涨到 8 个，其中可升级 6 个（{@code bandwidth} / {@code contact} / {@code output} /
+     * {@code ae_extract} / {@code fluid_input} / {@code chemical_input}）；未装 Mekanism 时
+     * {@code chemical_input} 被过滤掉 → 5 行。原布局（{@code ROW_Y=60}、{@code ROW_STEP=22}、
+     * {@code MAX_ROWS=4}）只放得下 4 行，第 5/6 行会被 {@link #MAX_ROWS} 静默截断 —— 那正是
+     * 之前修过的「节点不可达」bug，绝不能复现。</p>
+     *
+     * <p><b>为什么把行距压到 16</b>：每行内容是「节点名（y+0，8 px 高）+ Lv（y+10，8 px 高）」，
+     * 两行文字占 18 px。行距 16 时相邻行的 <b>名称</b>与上一行的 <b>Lv</b> 会重叠 2 px。
+     * 解决方式不是继续压行距，而是把单行内部的两段文字改成<b>同一行并排</b>：
+     * 名称在 {@code COL_X=34} 起，Lv 右对齐到 {@code LV_RIGHT=104}（都在按钮左侧的
+     * 104 px 空白里），于是每行只占 8 px，行距 16 还剩 8 px 呼吸空间。</p>
+     *
+     * <p><b>纵向核算（6 行，全部不越界）</b>：{@code ROW_Y=60}、{@code ROW_STEP=14} →
+     * 行首 60 / 74 / 88 / 102 / 116 / 130。每行文字只占 8 px（名称与 Lv 并排，见下），
+     * 末行文字底边 {@code 130+8=138}；按钮从 {@code rowY-1} 起、16 px 高 → 末行底边
+     * {@code 129+16=145}。底部留给联系度 + 面按钮的带子在 {@code 151..163}，**不重叠**。
+     * 分隔线仍在 {@code 56}，首行底色从 {@code rowY-2=58} 起，也不会盖住它。</p>
+     *
+     * <p><b>为什么把行距压到 14</b>：每行内容是「节点名 + Lv」，如果沿用原来的「名称一行、
+     * Lv 下一行」（占 18 px），6 行需要 {@code 6*18=108} px，面板放不下。改成<b>同一行并排</b>后
+     * 每行只占 8 px，行距 14 还剩 6 px 呼吸空间，6 行共 {@code 5*14+8=78} px，绰绰有余。</p>
      */
     private static final int ROW_Y = 60;
-    private static final int ROW_STEP = 22;
+    private static final int ROW_STEP = 14;
     private static final int ROW_BG = 0xFFB8B8B8;
+    /** 行内 Lv 文字的右对齐基线：让「名称 ……… Lv 1/3」在同一行内读得顺，且不压按钮（按钮在 110）。 */
+    private static final int LV_RIGHT = 104;
+    /** 名称与 Lv 之间的最小间隔（px）：至少留 2 px，否则两个词会视觉上粘在一起。 */
+    private static final int NAME_LV_GAP = 2;
+    /** 截断省略号（原版字体里 "..." 宽 6 px，用它算可用宽度）。 */
+    private static final String ELLIPSIS = "...";
+    private static final int ELLIPSIS_WIDTH = 6;
     /**
      * 联系度百分比文字的 y 偏移。
      *
@@ -76,12 +103,15 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
      * 底部只有 y=145..164 这 20 px，所以两列并排：左侧联系度（x=8，英文最坏约 76 px），
      * 右侧 6 个面按钮（x=90 起 77 px）。y=152 让 9 px 高的文字与 12 px 高的按钮纵向居中。</p>
      */
-    private static final int CONTACT_LABEL_Y = 152;
+    private static final int CONTACT_LABEL_Y = 155;
     /**
-     * 几何上最多容纳的可见行数：{@code ROW_Y + (MAX_ROWS-1)*ROW_STEP + 19 <= 165} → 4。
-     * 行数由「非锁定节点数」动态决定，此值只是防未来节点继续增加时画到面板外的上限。
+     * 几何上最多容纳的可见行数：{@code ROW_Y + (MAX_ROWS-1)*ROW_STEP + 8 <= 151} → 6。
+     *
+     * <p>M2-001-C2 从 4 提到 6：可升级节点数是 6（装 Mekanism）/ 5（未装）。
+     * 行数由「非锁定节点数」动态决定，此值只是防未来节点继续增加时画到面板外的上限；
+     * 真被截断时 {@code init()} 里的 {@code LOGGER.warn} 会留痕，不会静默丢节点。</p>
      */
-    private static final int MAX_ROWS = 4;
+    private static final int MAX_ROWS = 6;
 
     // ---- 面配置按钮行（M2-001-C1 / SIDE_CONFIG_DESIGN §4.1 / §4.2）----------------------------
     //
@@ -285,12 +315,19 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     /**
      * 收集「当前可升级」的节点：过滤掉 {@link UpgradeTree#isLocked} 的 M2+ 预留节点。
      *
-     * <p>当前结果 = {@code [bandwidth, contact, output, ae_extract]}（4 行）；
-     * {@code idle} / {@code module} 被排除。</p>
+     * <p><b>M2-001-C2</b>：结果最多 6 行 —— {@code [bandwidth, contact, output, ae_extract,
+     * fluid_input, chemical_input]}，{@code idle} / {@code module} 被排除。</p>
+     *
+     * <p><b>未装 Mekanism 时额外过滤 {@code chemical_input}</b>（SIDE_CONFIG_DESIGN §2.4 裁决表：
+     * 「没装 Mekanism → 化学品输入节点不出现（或置灰）」）。这里选「不出现」而不是「置灰」：
+     * 点了也永远不会有化学品（这个概念本身不存在于该环境），置灰只会给玩家一个无法完成的目标。
+     * 判定走 {@link MekanismCompat#isAvailable()}（只查 {@code ModList}，不加载任何 Mekanism 类）。</p>
      */
     private static List<Upgrade> collectVisibleNodes() {
+        boolean hasMekanism = MekanismCompat.isAvailable();
         return UpgradeTree.all().stream()
                 .filter(node -> !UpgradeTree.isLocked(node))
+                .filter(node -> hasMekanism || !UpgradeTree.CHEMICAL_INPUT.equals(node.id()))
                 .toList();
     }
 
@@ -399,18 +436,32 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
                         String.format(Locale.ROOT, "%.3f", emaMilli / 1000.0)),
                 x + COL_X, y + STATUS_Y + STATUS_STEP * 2, TEXT_COLOR, false);
 
-        // 升级列表：节点名 + Lv x/max（按钮自己在 refreshButtons 里维护）。
+        // 升级列表：节点名 + Lv x/max **并排**在同一行（M2-001-C2 的 6 行布局）。
         // 行号 i 只用于排版；等级必须按**真实节点下标**取 ContainerData。
+        //
+        // 防重叠：Lv 右对齐到 LV_RIGHT，名称可用宽度 = (LV_RIGHT - lvWidth - GAP) - COL_X。
+        // 中文名最长到 5 字（"化学品灌注" ≈ 50 px），若原样画会钻到 Lv 下面，
+        // 所以超宽时用 plainSubstrByWidth 截断并补 "…"。不这么做的话，
+        // 加了节点之后某些语言（含中文）就会文字叠字 —— 属于「静默显示错误」，必须挡住。
         int rows = Math.min(MAX_ROWS, this.visibleNodes.size());
         for (int i = 0; i < rows; i++) {
             Upgrade node = this.visibleNodes.get(i);
             int level = this.menu.getData(PowerCoreMenu.DATA_LEVEL_0 + UpgradeTree.indexOf(node.id()));
             int rowY = y + ROW_Y + i * ROW_STEP;
-            guiGraphics.drawString(this.font, Component.translatable(node.nameKey() + ".name"),
-                    x + COL_X, rowY, TEXT_COLOR, false);
-            guiGraphics.drawString(this.font, Component.translatable("gui.voidcore.upgrade.lv",
-                            level, node.maxLevel()),
-                    x + COL_X, rowY + 10, TEXT_DIM, false);
+
+            Component lv = Component.translatable("gui.voidcore.upgrade.lv", level, node.maxLevel());
+            int lvWidth = this.font.width(lv);
+            int lvX = LV_RIGHT - lvWidth;
+
+            Component name = Component.translatable(node.nameKey() + ".name");
+            int nameMaxWidth = lvX - NAME_LV_GAP - COL_X;
+            String nameText = name.getString();
+            if (nameMaxWidth > 0 && this.font.width(nameText) > nameMaxWidth) {
+                nameText = this.font.plainSubstrByWidth(nameText, Math.max(0, nameMaxWidth - ELLIPSIS_WIDTH))
+                        + ELLIPSIS;
+            }
+            guiGraphics.drawString(this.font, nameText, x + COL_X, rowY, TEXT_COLOR, false);
+            guiGraphics.drawString(this.font, lv, x + lvX, rowY, TEXT_DIM, false);
         }
     }
 

@@ -1,7 +1,9 @@
 package dev.voidcore.registry;
 
 import appeng.api.AECapabilities;
+import dev.voidcore.compat.mekanism.MekanismCompat;
 import dev.voidcore.logic.SideMode;
+import dev.voidcore.logic.UpgradeTree;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 
@@ -69,5 +71,35 @@ public final class ModCapabilities {
                 (be, side) -> side != null && be.getSideMode(side) == SideMode.FE_OUTPUT
                         ? be.getFeHandler()
                         : null);
+
+        // M2-001-C2（SIDE_CONFIG_DESIGN §2.4 第 2 层）：流体输入。NeoForge 内置能力，无额外依赖。
+        //
+        // 三道门禁 AND（与物品同一套，见 §2.1 / §2.4）：
+        //   ① side != null（无面查询不暴露，避免被一个「任意面」查询重复计数）；
+        //   ② 该面是 INPUT（DISABLED / FE_OUTPUT 都不收物质）；
+        //   ③ fluid_input 已解锁（**解锁项是硬门禁**，不是「有没有暴露」的附加条件 ——
+        //      未解锁时连槽都不该被邻居看到）。
+        //
+        // 注意这里**不**判 hasCompatCard()：卡管的是能量出口（AE↔FE），与物质输入无关。
+        event.registerBlockEntity(
+                Capabilities.FluidHandler.BLOCK,
+                ModBlockEntities.POWER_CORE.get(),
+                (be, side) -> side != null
+                        && be.getSideMode(side) == SideMode.INPUT
+                        && be.isUnlocked(UpgradeTree.FLUID_INPUT)
+                        ? be.getFluidHandler()
+                        : null);
+
+        // M2-001-C2（§2.4 第 3 层）：化学品 / 核废料输入 —— **Mekanism 软依赖**（AD-7）。
+        //
+        // 能力本身由 Mekanism 提供（mekanism.common.capabilities.Capabilities.CHEMICAL），
+        // 属于 compileOnly：运行期可能整个不存在。所以注册被推进 MekanismCompat 门面里，
+        // 由它在**运行期**判断 ModList.isLoaded("mekanism")，为真才去触碰 Mekanism 的类。
+        //
+        // 本方法所在的主代码因此**零 import mekanism.***：上面这行只出现 NeoForge 的
+        // RegisterCapabilitiesEvent 与我们自己的 BlockEntityType，方法签名也零 Mekanism 类型。
+        // ⛔ 不要把 anything mekanism 的类名写进本文件 —— 那会让没装 Mekanism 的整合包
+        //    在 VoidCore 构造期就 NoClassDefFoundError（整个模组加载失败）。
+        MekanismCompat.registerChemical(event, ModBlockEntities.POWER_CORE.get());
     }
 }

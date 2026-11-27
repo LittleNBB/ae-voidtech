@@ -38,6 +38,26 @@ public final class UpgradeTree {
      */
     public static final String AE_EXTRACT = "ae_extract";
 
+    /**
+     * M2-001-C2 第 2 层输入解锁：流体输入（{@code IFluidHandler}，NeoForge 内置）。
+     *
+     * <p>1 级一次性解锁（{@code maxLevel = 1}）：解锁后 INPUT 面额外暴露
+     * {@code Capabilities.FluidHandler.BLOCK}，管道可把流体灌进核心，与物品共用同一份吞吐额度
+     * （{@code 1 物品当量 = 100 mB}，见 {@code PowerCoreBlockEntity} 的结算注释）。</p>
+     *
+     * <p><b>不可升级</b>的是数值节点（bandwidth/contact/output），这两个是「系统级解锁」，
+     * 所以<b>不</b>进 {@link #isLocked}。</p>
+     */
+    public static final String FLUID_INPUT = "fluid_input";
+
+    /**
+     * M2-001-C2 第 3 层输入解锁：化学品 / 核废料输入（Mekanism 的 {@code IChemicalHandler}）。
+     *
+     * <p>与 {@link #FLUID_INPUT} 同构，但药水能力由 <b>Mekanism</b> 提供，属软依赖：
+     * 未安装 Mekanism 时该节点在 GUI 里不出现、能力也永不注册（见 {@code compat.mekanism}）。</p>
+     */
+    public static final String CHEMICAL_INPUT = "chemical_input";
+
     /** M1 占位成本物品 id：真实成本表（PLAN §5.5）留到数值阶段再填。 */
     private static final String PLACEHOLDER_COST_ITEM = "minecraft:flint";
 
@@ -68,7 +88,12 @@ public final class UpgradeTree {
                 new Upgrade(MODULE, 1, placeholderCosts(1)),
                 // M2 系统级解锁（**可升级**，不在 isLocked 里）：1 级开启 AE 网络主动抽取。
                 // 只能**追加在末尾**：levels[] 的下标即节点顺序，插在中间会错位旧存档的等级。
-                new Upgrade(AE_EXTRACT, 1, placeholderCosts(1)));
+                new Upgrade(AE_EXTRACT, 1, placeholderCosts(1)),
+                // M2-001-C2：三层输入解锁的第 2 / 3 层（SIDE_CONFIG_DESIGN §2.4）。
+                // 同样**只能追加在末尾**：下标 6 / 7，前 6 个节点的下标与语义一律不动。
+                // 这两个也是「系统级解锁」（maxLevel = 1），所以不在 isLocked 里，可正常升级。
+                new Upgrade(FLUID_INPUT, 1, placeholderCosts(1)),
+                new Upgrade(CHEMICAL_INPUT, 1, placeholderCosts(1)));
     }
 
     /**
@@ -150,6 +175,11 @@ public final class UpgradeTree {
      *
      * <p><b>{@code ae_extract} 故意不在这里</b>：它是可升级的系统解锁节点，
      * 而不是等实现的占位节点。</p>
+     *
+     * <p><b>{@code fluid_input} / {@code chemical_input} 同样不在这里</b>（M2-001-C2）：
+     * 它们是三层输入解锁的第 2 / 3 层，点出来就该生效，不是占位。是否真能出现化学品节点
+     * 取决于运行期有没有装 Mekanism（见 {@code compat.mekanism.MekanismCompat#isAvailable()}），
+     * 那是「能力是否注册」的判断，不是「节点是否锁定」。</p>
      */
     public static boolean isLocked(Upgrade upgrade) {
         if (upgrade == null) {

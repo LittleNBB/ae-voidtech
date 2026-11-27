@@ -22,13 +22,14 @@ import org.jetbrains.annotations.Nullable;
 /**
  * 发电核心 GUI 容器（PLAN §7.3 / §7.5）。
  *
- * <p>M1 没有实际 {@code Slot}：只靠 {@link ContainerData} 的 8 个 int 同步显示值
- * （联系度、投料速度、AE/t、输出模式、前 4 个升级等级），升级按钮走
+ * <p>M1 没有实际 {@code Slot}：只靠 {@link ContainerData} 的同步值显示
+ * （联系度、投料速度、AE/t、输出模式、全部升级等级、六面模式），升级按钮走
  * {@link #clickMenuButton}（vanilla 自带 {@code ServerboundContainerButtonClickPacket}，
  * **不需要**自定义网络包）。</p>
  *
- * <p>数据槽布局（下标 = {@link #DATA_*} 常量）：
- * {@code [contactPermille, emaRateMilli, aePerTickX100, aeMode, level0..level3]}。</p>
+ * <p>数据槽布局（下标 = {@link #DATA_*} 常量，M2-001-C2 起共 {@value #DATA_COUNT} 个）：
+ * {@code [contactPermille, emaRateMilli, aePerTickX100, aeMode,
+ * level0..level7, side0..side5]}。</p>
  */
 public class PowerCoreMenu extends AbstractContainerMenu {
 
@@ -40,11 +41,14 @@ public class PowerCoreMenu extends AbstractContainerMenu {
     /**
      * 0..3 + 升级等级槽 + 6 个面模式槽。
      *
-     * <p>M2 追加 {@code ae_extract} 后节点数为 6 → 等级槽占 4..9；
-     * M2-001-C1 追加六面模式（{@link #DATA_SIDE_0} 起 6 槽）→ 总数 16。
-     * 原 10 槽会让 index 10+ 的面同步越界。</p>
+     * <p><b>M2-001-C2 重新排布</b>：节点表从 6 个涨到 8 个（追加 {@code fluid_input} /
+     * {@code chemical_input}），等级槽占 4..11 共 8 个。原来 {@code DATA_SIDE_0 = 10} 会让
+     * 第 7、8 个节点的等级**撞进面槽**（玩家的 {@code chemical_input} 等级会被当成某个面的模式
+     * 画出来，且等级本身读不到）。所以面槽整体后移到 12，总数 16 → 18。</p>
+     *
+     * <p>排布：{@code [0..3 状态][4..11 节点等级 ×8][12..17 面模式 ×6]}。</p>
      */
-    public static final int DATA_COUNT = 16;
+    public static final int DATA_COUNT = 18;
 
     /**
      * 六面模式的首个数据下标（M2-001-C1 / SIDE_CONFIG_DESIGN §4.2）。
@@ -52,8 +56,12 @@ public class PowerCoreMenu extends AbstractContainerMenu {
      * <p>下标排布：{@code DATA_SIDE_0 + Direction.ordinal()}，值 = {@link SideMode#ordinal()}。
      * <b>不是</b> N/S/E/W/U/D 的书写顺序 —— {@code Direction.values()} 的实际顺序是
      * {@code DOWN, UP, NORTH, SOUTH, WEST, EAST}（0..5），屏幕按钮必须按同一顺序发 id。</p>
+     *
+     * <p><b>M2-001-C2：10 → 12</b>。{@code DATA_LEVEL_0 = 4} 起要放 8 个节点等级（4..11），
+     * 面槽必须让到 12 之后。改动是纯下标位移：{@code Direction.ordinal()} 的顺序、
+     * NBT 的 {@code "sides"} 数组、{@code cycleSideMode} 三者都不受影响。</p>
      */
-    public static final int DATA_SIDE_0 = 10;
+    public static final int DATA_SIDE_0 = 12;
 
     /**
      * 面配置按钮的 id 基址（M2-001-C1 / §4.1）。

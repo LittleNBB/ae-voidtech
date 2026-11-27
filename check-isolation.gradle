@@ -1,0 +1,70 @@
+// Mekanism 类隔离校验（M2-001-C2 的守门人）
+//
+// 为什么需要它：Mekanism 是**软依赖**（AD-7）。主代码一旦出现 mekanism 类型——
+// 哪怕只是方法签名、字段类型或泛型参数里的一个引用——没装 Mekanism 的整合包
+// 就会在 VoidCore 构造期 NoClassDefFoundError，整个模组加载失败。
+//
+// grep "import mekanism" 不够：字节码里的方法签名/字段/泛型引用即使没有 import
+// 也会触发类加载。所以这里扫 .class 的常量池。
+//
+// 用法：gradlew checkMekanismIsolation
+// 挂到 check 上：见 build.gradle 末尾的 dependsOn
+
+tasks.register('checkMekanismIsolation') {
+    group = 'verification'
+    description = 'Fails if any compiled class outside dev/voidcore/compat/mekanism references mekanism types.'
+
+    dependsOn 'classes'
+
+    doLast {
+        def classesDir = layout.buildDirectory.dir('classes/java/main').get().asFile
+        if (!classesDir.exists()) {
+            println 'ISOLATION: no compiled classes, skipping'
+            return
+        }
+
+        def violations = []
+        def scanned = 0
+
+        // 只匹配**真正的 Mekanism 类型**引用，即常量池里的 "mekanism/xxx" 与 "Lmekanism/xxx;"。
+        // 不能简单 grep 'mekanism/'：我们自己的门面包叫 dev/voidcore/compat/mekanism/，
+        // 主代码合法地引用 MekanismCompat.java（它的签名零 Mekanism 类型），
+        // 那种引用的常量池形式是 "dev/voidcore/compat/mekanism/MekanismCompat"，
+        // 用 "Lmekanism/" 或 "mekanism/" 开头锚定即可排除。
+        //
+        // 三种真实形态（都见过）：
+        //   mekanism/api/Action                     ← 类名条目
+        //   Lmekanism/api/chemical/ChemicalStack;   ← 描述符条目
+        //   appeng/... 里的无关引用不会命中
+        def patterns = [
+                ~/(?:^|[^\/\w])mekanism\//,
+                ~/Lmekanism\//
+        ]
+
+        classesDir.eachFileRecurse { f ->
+            if (!f.name.endsWith('.class')) return
+            def rel = classesDir.toPath().relativize(f.toPath()).toString().replace('\\', '/')
+            // compat/mekanism 包内允许引用 Mekanism
+            if (rel.startsWith('dev/voidcore/compat/mekanism/')) return
+
+            scanned++
+            def text = new String(f.bytes, 'ISO-8859-1')
+            // 我们的门面包名 dev/voidcore/compat/mekanism/ 要先"抹掉"再判，
+            // 否则主代码对 MekanismCompat 的合法引用会被误判。
+            def probe = text.replace('dev/voidcore/compat/mekanism/', 'dev/voidcore/compat/__facade__/')
+            if (patterns.any { probe =~ it }) {
+                violations << rel
+            }
+        }
+
+        println "ISOLATION scanned=${scanned} violations=${violations.size()}"
+        if (!violations.isEmpty()) {
+            violations.each { println "  VIOLATION: ${it}" }
+            throw new GradleException(
+                "Mekanism isolation broken: ${violations.size()} class(es) outside " +
+                "dev/voidcore/compat/mekanism reference mekanism types. " +
+                "A missing Mekanism install would then NoClassDefFoundError at mod construction.")
+        }
+        println 'ISOLATION OK: no mekanism reference outside compat/mekanism'
+    }
+}

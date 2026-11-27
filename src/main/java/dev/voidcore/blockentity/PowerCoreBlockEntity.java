@@ -80,6 +80,26 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     /** 富矿倍率（PLAN §5.2）。Slice 1 暂未接入吞噬路径，保留常量给后续分层计价。 */
     private static final double RICH_FUEL_MULTIPLIER = 5.0D;
 
+    /**
+     * 流体 / 化学品的换算比例（M2-001-C2，SIDE_CONFIG_DESIGN §2.4 三层输入解锁的结算口径）。
+     *
+     * <p><b>1 个物品当量 = 100 mB 流体 = 100 化学品单位</b>。选 100 的理由：</p>
+     * <ul>
+     *   <li>100 mB 是 1/10 桶，与 {@code 1 物品 = 1 单位} 一起凑成十进制整数比，
+     *       吞吐上限（个/tick）乘 100 就是 mB/tick，**全程不需要除法取整**，
+     *       不会出现「灌进去的流体因为浮点误差永远吞不完」；</li>
+     *   <li>Mekanism 的化学品单位也以 100 为常用粒度（1 个富集物品常换 100~200 单位），
+     *       100 与流体同数，三者可以用同一张兑换表审查；</li>
+     *   <li>初始吞吐 1 个/tick 时，流体槽容量 = 100 mB、化学品槽 = 100 单位，都是很小的口径，
+     *       管道灌满即停（§2.5「核心 = 容量等于吞吐上限的箱子」直接复用）。</li>
+     * </ul>
+     *
+     * <p><b>为什么必须共用一份额度</b>：{@code consumed} 是 {@link CoreMath} 唯一的输入口径，
+     * 若三条通道各自拿满吞吐，实际消耗就是吞吐的 3 倍，「灌不爆」与
+     * 「同吞吐同联系输出一致」（{@code 规划.txt:296}）同时被破坏。</p>
+     */
+    public static final int MB_PER_ITEM = 100;
+
     /** “变化显著”阈值：低于这个量不去刷 {@code setChanged()}（PLAN §7，避免每 tick 落盘）。 */
     private static final double SIGNIFICANT = 1.0E-6D;
 
@@ -132,6 +152,19 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 也能被用来刷物品（喂→涨联系度→吸回来）。核心自身的吞噬走本体，不受此限制。</p>
      */
     private final net.neoforged.neoforge.items.IItemHandler inputView;
+
+    /**
+     * 流体输入槽（M2-001-C2 / §2.4 第 2 层）。懒加载：只有 {@code fluid_input} 解锁后
+     * 才会被能力 provider 访问；未解锁时连对象都不必建。
+     */
+    private FluidInputHandler fluidHandler;
+
+    /**
+     * 化学品输入槽（M2-001-C2 / §2.4 第 3 层）。类型是**中立端口** {@link ChemicalInputPort}，
+     * 真实实现住在 {@code compat.mekanism} 包里，且只有装了 Mekanism 才会被赋值 ——
+     * 主代码因此永远不引用 Mekanism 的类（AD-7 类隔离红线）。
+     */
+    private ChemicalInputPort chemicalPort;
 
     /**
      * 六面 I/O 配置（M2-001-C1 / SIDE_CONFIG_DESIGN §1.2）：索引 = {@link Direction#ordinal()}，
@@ -230,17 +263,22 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         int bandwidthLevel = UpgradeTree.levelOf(this.levels, UpgradeTree.BANDWIDTH);
         int outputLevel = UpgradeTree.levelOf(this.levels, UpgradeTree.OUTPUT);
 
-        // ---- 统一吞噬结算（防双倍消耗）：两条供给通道共用**同一个**吞吐额度。----
+        // ---- 统一吞噬结算（防双倍消耗）：所有供给通道共用**同一个**吞吐额度。----
         // ① 本 tick 吞吐额度（个/tick，向下取整）。
         int throughput = (int) Math.floor(CoreMath.bandwidth(params, bandwidthLevel));
         // ② 先从输入槽吞噬（外部管道推送 + 玩家右键进来的）。
         int fromInput = consumeFromInputSlot(throughput);
-        // ③ 剩余额度才给 AE 抽取 —— 这是「不超吞吐」的核心：
-        //    remaining 已经扣掉了输入槽用量，所以两条路径不会各自占满整个额度。
-        int remaining = Math.max(0, throughput - fromInput);
-        int fromAe = extractFromAe(remaining);
-        // ④ 合并结算：fromAe <= remaining = throughput - fromInput ⇒ 总量 <= throughput。
-        int consumed = fromInput + fromAe;
+        // ③ M2-001-C2：流体与化学品各自排队领取**剩余**额度，按固定优先级串行扣减：
+        //    物品 → 流体 → 化学品 → AE。阶梯式扣减保证 Σ 用量 <= throughput（见各方法注释）。
+        int afterItems = Math.max(0, throughput - fromInput);
+        int fromFluid = consumeFromFluid(afterItems);
+        int afterFluid = Math.max(0, afterItems - fromFluid);
+        int fromChemical = consumeFromChemical(afterFluid);
+        int afterChemical = Math.max(0, afterFluid - fromChemical);
+        int fromAe = extractFromAe(afterChemical);
+        // ④ 合并结算：每条通道拿到的额度都是「前面扣完的剩余量」，
+        //    所以 consumed <= throughput 恒成立（递推，无需再夹一次）。
+        int consumed = fromInput + fromFluid + fromChemical + fromAe;
 
         CoreMath.Result out = CoreMath.tick(
                 new CoreMath.State(this.contact, this.emaRate, bandwidthLevel, outputLevel),
@@ -364,6 +402,93 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 真扣：want 已用 min 夹到不超过槽内数量，extractItem 不会返回多于请求的量。
         ItemStack extracted = this.inputHandler.extractItem(0, want, false);
         return extracted.getCount();
+    }
+
+    /**
+     * 从流体槽吞噬（M2-001-C2，§2.4 第 2 层）。
+     *
+     * <p><b>换算与取整</b>：{@value #MB_PER_ITEM} mB = 1 个物品当量。先按当前额度算「最多能吞
+     * 多少 mB = 额度 × 100」，再向下取整到 100 的倍数，得出**整当量个数**；不足 100 mB 的余量
+     * 留在槽里等下一 tick 凑整（不做跨 tick 累积变量，避免 AD-3 禁止的缓冲）。
+     * 真正的 mB 扣减用 {@code units * MB_PER_ITEM}，所以「扣掉的 mB」与「结算的当量数」
+     * 严格成正比，不会出现「账上吞了 1 个但只扣了 30 mB」。</p>
+     *
+     * <p>未解锁 {@code fluid_input} 时直接返回 0：即便存档/调试把能力塞进来也不会被吞
+     * （解锁项是硬门禁，不只是「有没有暴露 capability」）。</p>
+     *
+     * @param budget 本 tick 分给流体槽的吞吐额度（当量个数，已扣掉物品用量）
+     * @return 实际吞噬的当量个数（{@code 0 <= 返回值 <= max(0, budget)}）
+     */
+    private int consumeFromFluid(int budget) {
+        if (budget <= 0) {
+            return 0;
+        }
+        if (!UpgradeTree.isUnlocked(this.levels, UpgradeTree.FLUID_INPUT)) {
+            return 0;   // 未解锁：连槽都不碰
+        }
+        FluidInputHandler handler = this.fluidHandler;
+        if (handler == null || handler.amountMb() < MB_PER_ITEM) {
+            return 0;   // 空槽或不足 1 个当量（余量留待下一 tick）
+        }
+        int maxUnits = Math.min(budget, handler.amountMb() / MB_PER_ITEM);
+        if (maxUnits <= 0) {
+            return 0;
+        }
+        int consumedMb = handler.consumeInternal(maxUnits * MB_PER_ITEM);
+        // 兜底：consumeInternal 已被上限夹过，这里再取整一次，保证两种记账口径永远一致。
+        int units = consumedMb / MB_PER_ITEM;
+        if (consumedMb > 0 && units > 0) {
+            setChanged();
+        }
+        return units;
+    }
+
+    /**
+     * 从化学品槽吞噬（M2-001-C2，§2.4 第 3 层）。与 {@link #consumeFromFluid} 完全同构，
+     * 只是单位从 mB 换成 Mekanism 的化学品单位（同样是 100 = 1 个物品当量）。
+     *
+     * <p>两道门禁缺一不可：① {@code chemical_input} 已解锁；② 运行期真的装了 Mekanism
+     * （否则 {@link #chemicalPort} 永远是 {@code null}，连实现类都不会被加载）。</p>
+     *
+     * @param budget 本 tick 分给化学品槽的吞吐额度（当量个数，已扣掉物品 + 流体用量）
+     * @return 实际吞噬的当量个数（{@code 0 <= 返回值 <= max(0, budget)}）
+     */
+    private int consumeFromChemical(int budget) {
+        if (budget <= 0) {
+            return 0;
+        }
+        if (!UpgradeTree.isUnlocked(this.levels, UpgradeTree.CHEMICAL_INPUT)) {
+            return 0;
+        }
+        ChemicalInputPort port = this.chemicalPort;
+        if (port == null) {
+            // 兜底：端口只会在「邻居查询过能力」之后才挂上（provider 里 setChemicalPort）。
+            // 若管道缓存了 capability、之后再没重查，这里的 cache 仍然是同一实例，
+            // 强转成本接口即可继续结算 —— 关键是不引用任何 Mekanism 类型。
+            if (this.chemicalHandlerCache instanceof ChemicalInputPort cached) {
+                this.chemicalPort = cached;
+                port = cached;
+            }
+        }
+        if (port == null) {
+            return 0;   // 没装 Mekanism（或端口未建）：什么也不做
+        }
+        long perItem = ChemicalInputPort.UNITS_PER_ITEM;
+        long stored = port.amountUnits();
+        if (stored < perItem) {
+            return 0;   // 不足 1 个当量：余量留待下一 tick
+        }
+        // long → int 前夹取：budget 本来就 <= 吞吐上限（config 上限 100/tick），不会溢出。
+        long maxUnits = Math.min((long) budget, stored / perItem);
+        if (maxUnits <= 0L) {
+            return 0;
+        }
+        long consumedUnits = port.consumeInternal(maxUnits * perItem);
+        int units = (int) Math.min(consumedUnits / perItem, (long) budget);
+        if (units > 0) {
+            setChanged();
+        }
+        return units;
     }
 
     /**
@@ -651,6 +776,114 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     public net.neoforged.neoforge.items.IItemHandler getInputHandler() {
         // 对外返回只进门面（不可 extractItem），见 inputView 的说明。
         return this.inputView;
+    }
+
+    // ---- 流体 / 化学品输入槽（M2-001-C2 / SIDE_CONFIG_DESIGN §2.4）--------------------------
+
+    /**
+     * 流体输入槽（懒加载）。
+     *
+     * <p>只有 {@code fluid_input} 已解锁、且该面是 INPUT 时，{@code ModCapabilities} 才会把它
+     * 交给邻居；未解锁时既没有能力也不会有对象，物理上不存在「偷偷灌流体」的路径。</p>
+     */
+    public FluidInputHandler getFluidHandler() {
+        if (this.fluidHandler == null) {
+            this.fluidHandler = new FluidInputHandler(this);
+        }
+        return this.fluidHandler;
+    }
+
+    /**
+     * 流体槽容量（mB）= 吞吐上限 × {@value #MB_PER_ITEM}。
+     *
+     * <p>与 {@code inputHandler.getSlotLimit()} 同一口径：容量就是「每 tick 最多吞多少」，
+     * 所以「能灌多少」天然等于「能喂多快」（§2.5 的模型直接复用，无需额外限流）。</p>
+     */
+    public int fluidCapacityMb() {
+        double throughput = throughputPerTick();
+        if (!(throughput > 0.0D)) {
+            return 0;
+        }
+        // 吞吐上限的 config 范围是 [1, 100+]，×100 后远小于 Integer.MAX_VALUE，不会溢出。
+        long mb = (long) Math.floor(throughput) * (long) MB_PER_ITEM;
+        return (int) Math.min(mb, (long) Integer.MAX_VALUE);
+    }
+
+    /**
+     * 化学品输入端口（{@code null} = 没装 Mekanism）。
+     *
+     * <p>主代码**只认这个中立接口**：返回值的真实类型是
+     * {@code compat.mekanism.MekanismChemicalHandler}，但那是运行期才可能存在的类，
+     * 所以这里绝不把它写进签名（AD-7 类隔离）。端口由 {@code MekanismCompat} 在能力注册
+     * 通过反射/门面钩子挂上，见 {@link #setChemicalPort(ChemicalInputPort)}。</p>
+     */
+    @Nullable
+    public ChemicalInputPort getChemicalPort() {
+        return this.chemicalPort;
+    }
+
+    /**
+     * 挂上化学品端口（只由 {@code dev.voidcore.compat.mekanism.MekanismCompat} 在确认
+     * Mekanism 已加载后调用）。
+     *
+     * <p>接受 {@code null} 是刻意的：Mekanism 被移除/降级后调用方可以顺手把端口清掉，
+     * 这时 {@link #consumeFromChemical} 会因为端口为 {@code null} 而自然停摆。</p>
+     */
+    public void setChemicalPort(@Nullable ChemicalInputPort port) {
+        this.chemicalPort = port;
+    }
+
+    /**
+     * 化学品槽的**能力实例缓存**（M2-001-C2）。
+     *
+     * <p>类型是 {@link Object} 而不是 {@code IChemicalHandler}：主代码绝不能出现 Mekanism 类型。
+     * 真正的强类型实例由 {@code compat.mekanism.MekanismCapabilityRegistrar} 创建后塞进来，
+     * 之后每次 provider 被调用都复用它 —— 否则每次重查都会 new 一个空槽，
+     * 灌进去的化学品立刻丢失，表现就是「管道灌不进去」。</p>
+     */
+    @Nullable
+    private Object chemicalHandlerCache;
+
+    /**
+     * 取化学品能力实例（{@code null} = 还没建 / 没装 Mekanism）。
+     *
+     * <p><b>这个方法的调用者只能是 {@code compat.mekanism} 包里的代码。</b>
+     * 返回 {@link Object} 是刻意的：把返回值强类型化成 {@code IChemicalHandler} 会把 Mekanism
+     * 的类型写进<b>本类（主代码）</b>的常量池，没装 Mekanism 时会 NoClassDefFoundError。
+     * 真实实例由 {@link #setChemicalHandler(Object)} 从兼容包里挂进来。</p>
+     */
+    @Nullable
+    public Object getChemicalHandler() {
+        return this.chemicalHandlerCache;
+    }
+
+    /**
+     * 挂上化学品能力实例（只由 {@code compat.mekanism.MekanismCapabilityRegistrar} 调用）。
+     *
+     * <p>缓存而不是每次新建：capability provider 每 tick 可能被多个邻居调用，
+     * 每次 new 一个空槽就等于把玩家刚灌进去的化学品丢掉（表现是「管道灌不进去」）。</p>
+     */
+    public void setChemicalHandler(@Nullable Object handler) {
+        this.chemicalHandlerCache = handler;
+    }
+
+    /**
+     * 化学品槽容量（化学品单位）= 吞吐上限 × {@link ChemicalInputPort#UNITS_PER_ITEM}。
+     *
+     * <p>没装 Mekanism 时端口不存在，容量报 0：GUI/诊断据此显示「不可用」，
+     * 而不是显示一个永远装不进去的数字。</p>
+     */
+    public long chemicalCapacityUnits() {
+        double throughput = throughputPerTick();
+        if (!(throughput > 0.0D)) {
+            return 0L;
+        }
+        return (long) Math.floor(throughput) * ChemicalInputPort.UNITS_PER_ITEM;
+    }
+
+    /** 某一项输入资源类型在当前存档里是否已解锁（GUI / 能力 provider 共用）。 */
+    public boolean isUnlocked(String nodeId) {
+        return UpgradeTree.isUnlocked(this.levels, nodeId);
     }
 
     // ---- 六面 I/O 配置（M2-001-C1 / SIDE_CONFIG_DESIGN §1.2 / §3.1 / §4）-------------------

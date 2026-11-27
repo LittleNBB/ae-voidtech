@@ -39,3 +39,15 @@ type = "required"
 versionRange = "[19.2.0,20.0.0)"
 ordering = "NONE"
 side = "BOTH"
+
+# M2-001-C2（SIDE_CONFIG_DESIGN §2.4 / AD-7）：Mekanism 是**软依赖**。
+# 化学品输入只在装了 Mekanism 时才有意义（没有它「化学品」这个概念不存在），
+# 但缺了它本模组的物品/流体/发电功能完全正常，所以 type = "optional" 而不是 required。
+# ordering = "AFTER"：让 Mekanism 先完成自己的 capability 注册，我们再往它的
+# Capabilities.CHEMICAL 上挂 provider（运行期判定见 MekanismCompat#isAvailable()）。
+[[dependencies.${mod_id}]]
+modId = "mekanism"
+type = "optional"
+versionRange = "[10.7.0,)"
+ordering = "AFTER"
+side = "BOTH"

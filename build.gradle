@@ -10,11 +10,19 @@ repositories {
     mavenCentral()
     // NeoForge / NeoForm 构件由 moddev 插件自动加入；这里显式列出便于排错。
     maven { name = 'NeoForged'; url = 'https://maven.neoforged.net/releases' }
+    // M2-001-C2：Mekanism 的官方 maven（化学品 capability 只在编译期需要）。
+    maven { name = 'ModMaven'; url = 'https://modmaven.dev' }
 }
 
 dependencies {
     // AE2：只取完整主构件（勿用 :api classifier）。compileOnly —— 运行期由 run/mods 提供，绝不打包进 jar。
     compileOnly 'org.appliedenergistics:appliedenergistics2:19.2.20'
+    // M2-001-C2（SIDE_CONFIG_DESIGN §2.4 第 3 层）：Mekanism 是**软依赖**（AD-7）。
+    // 必须用**完整构件**而不是 :api classifier —— 化学品 capability 的注册入口
+    // `mekanism.common.capabilities.Capabilities.CHEMICAL` 位于主 source set，
+    // :api 分类器只含 mekanism/api/**，拿不到它。SIDE_CONFIG_DESIGN §2.4 也允许「或完整 artifact」。
+    // 运行期由玩家的整合包提供；本模组绝不打包它，也不在没装时加载任何 mekanism.* 类。
+    compileOnly 'mekanism:Mekanism:1.21.1-10.7.19.85'
 }
 
 version = mod_version
@@ -30,6 +38,10 @@ java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
+
+// M2-001-C2 的 Mekanism 类隔离自检（工具的源码在 tools/，只在需要复验时启用）：
+//   ./gradlew -I check-isolation.gradle checkMekanismIsolation
+// 平时不挂载，避免给正常构建增加一个不相关的任务。
 
 neoForge {
     version = project.neo_version
@@ -78,4 +90,11 @@ jar {
                 "Implementation-Timestamp": new Date().format("yyyy-MM-dd'T'HH:mm:ssZ")
         ])
     }
+}
+
+// Mekanism 类隔离校验（M2-001-C2）：防止主代码误引用 mekanism 类型导致软依赖失效。
+// 挂在 check 上，build 时自动跑；也可单独执行 gradlew checkMekanismIsolation。
+apply from: 'check-isolation.gradle'
+tasks.named('check') {
+    dependsOn 'checkMekanismIsolation'
 }
