@@ -58,6 +58,25 @@ public final class UpgradeTree {
      */
     public static final String CHEMICAL_INPUT = "chemical_input";
 
+    /**
+     * M2 第 4 层输入解锁：<b>辐射化学品 / 核废料</b>输入（Mekanism 的 {@code IChemicalHandler}）。
+     *
+     * <p><b>为什么单独一层</b>（用户裁决 2026-11-27，「核废料前期无法处理，依旧是点了相应升级可以处理」）：
+     * {@link #CHEMICAL_INPUT} 解锁的是<b>普通化学品</b>；核废料（放射性化学品）另有门槛，
+     * 必须再点这一级才收。所以化学品能力在 {@code chemical_input} 就注册了，
+     * 辐射品的拒绝<b>不能</b>靠「不注册能力」表达（那会把普通化学品一起挡掉），
+     * 只能落在 {@code IChemicalHandler#isValid} 上 —— 见
+     * {@code compat.mekanism.MekanismChemicalHandler}。</p>
+     *
+     * <p>为什么过滤放 {@code isValid} 而不是 {@code insertChemical}：
+     * {@code isValid} 是能力契约里「给自动化预检用」的那一半，Mekanism 管道/机器在插入前会先调它，
+     * 放在这里管道不会白跑一趟；{@code insertChemical} 只管收。</p>
+     *
+     * <p><b>{@code maxLevel = 1}</b>：一次性开关，与 {@link #FLUID_INPUT} / {@link #CHEMICAL_INPUT}
+     * 同构，所以<b>不在</b> {@link #isLocked} 里。</p>
+     */
+    public static final String NUCLEAR_INPUT = "nuclear_input";
+
     /** M1 占位成本物品 id：真实成本表（PLAN §5.5）留到数值阶段再填。 */
     private static final String PLACEHOLDER_COST_ITEM = "minecraft:flint";
 
@@ -93,7 +112,13 @@ public final class UpgradeTree {
                 // 同样**只能追加在末尾**：下标 6 / 7，前 6 个节点的下标与语义一律不动。
                 // 这两个也是「系统级解锁」（maxLevel = 1），所以不在 isLocked 里，可正常升级。
                 new Upgrade(FLUID_INPUT, 1, placeholderCosts(1)),
-                new Upgrade(CHEMICAL_INPUT, 1, placeholderCosts(1)));
+                // M2-001-C2 的第 4 层：辐射化学品（下标 7 是普通化学品，这里再加一档核废料）。
+                // 用户裁决：核废料前期无法处理，点了相应升级才能处理。
+                new Upgrade(CHEMICAL_INPUT, 1, placeholderCosts(1)),
+                // 下标 **8**：核废料闸门。**只能追加在末尾** —— levels[] 的下标即节点顺序，
+                // 插在 CHEMICAL_INPUT 之前会把所有旧存档的 chemical_input 等级错位到 nuclear_input 上。
+                // 同样 maxLevel = 1 系统级解锁，不在 isLocked 里。
+                new Upgrade(NUCLEAR_INPUT, 1, placeholderCosts(1)));
     }
 
     /**
@@ -176,10 +201,15 @@ public final class UpgradeTree {
      * <p><b>{@code ae_extract} 故意不在这里</b>：它是可升级的系统解锁节点，
      * 而不是等实现的占位节点。</p>
      *
-     * <p><b>{@code fluid_input} / {@code chemical_input} 同样不在这里</b>（M2-001-C2）：
-     * 它们是三层输入解锁的第 2 / 3 层，点出来就该生效，不是占位。是否真能出现化学品节点
-     * 取决于运行期有没有装 Mekanism（见 {@code compat.mekanism.MekanismCompat#isAvailable()}），
-     * 那是「能力是否注册」的判断，不是「节点是否锁定」。</p>
+     * <p><b>{@code fluid_input} / {@code chemical_input} / {@code nuclear_input} 同样不在这里</b>
+     * （M2-001-C2）：它们是四层输入解锁的第 2 / 3 / 4 层，点出来就该生效，不是占位。是否真能出现
+     * 化学品节点（含 {@code nuclear_input}）取决于运行期有没有装 Mekanism
+     * （见 {@code compat.mekanism.MekanismCompat#isAvailable()}），那是「能力是否注册 + 节点是否显示」
+     * 的判断，不是「节点是否锁定」。</p>
+     *
+     * <p><b>{@code nuclear_input} 与 {@code chemical_input} 的分工</b>：前者只是<b>收不收辐射品</b>的
+     * 运行期闸门（判在 {@code IChemicalHandler#isValid} 里），不是能力注册的开关——
+     * 化学品能力由 {@code chemical_input} 决定，两者不能互相替代。</p>
      */
     public static boolean isLocked(Upgrade upgrade) {
         if (upgrade == null) {

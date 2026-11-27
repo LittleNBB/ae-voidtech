@@ -38,6 +38,7 @@
   "voidcore.upgrade.ae_extract": "虚空汲取",
   "voidcore.upgrade.fluid_input": "流体灌注",
   "voidcore.upgrade.chemical_input": "化学品灌注",
+  "voidcore.upgrade.nuclear_input": "核废料侵蚀",
 
   "voidcore.upgrade.bandwidth.name": "虚空吞吐",
   "voidcore.upgrade.contact.name": "联系深度",
@@ -47,6 +48,7 @@
   "voidcore.upgrade.ae_extract.name": "虚空汲取",
   "voidcore.upgrade.fluid_input.name": "流体灌注",
   "voidcore.upgrade.chemical_input.name": "化学品灌注",
+  "voidcore.upgrade.nuclear_input.name": "核废料侵蚀",
 
   "voidcore.upgrade.bandwidth.1": "占位文本",
   "voidcore.upgrade.bandwidth.2": "占位文本",
@@ -63,6 +65,7 @@
   "voidcore.upgrade.ae_extract.1": "占位文本",
   "voidcore.upgrade.fluid_input.1": "占位文本",
   "voidcore.upgrade.chemical_input.1": "占位文本",
+  "voidcore.upgrade.nuclear_input.1": "占位文本",
 
   "voidcore.msg.genesis.ok": "黑曜石凹陷下去，虚空从裂缝里回望你。",
   "voidcore.msg.genesis.missing": "条件不成立：基岩上方两格放黑曜石，中间那格放六种材料，再左键黑曜石压缩。",

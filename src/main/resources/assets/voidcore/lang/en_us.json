@@ -38,6 +38,7 @@
   "voidcore.upgrade.ae_extract": "Void Siphoning",
   "voidcore.upgrade.fluid_input": "Fluid Infusion",
   "voidcore.upgrade.chemical_input": "Chemical Infusion",
+  "voidcore.upgrade.nuclear_input": "Nuclear Corrosion",
 
   "voidcore.upgrade.bandwidth.name": "Void Throughput",
   "voidcore.upgrade.contact.name": "Contact Depth",
@@ -47,6 +48,7 @@
   "voidcore.upgrade.ae_extract.name": "Void Siphoning",
   "voidcore.upgrade.fluid_input.name": "Fluid Infusion",
   "voidcore.upgrade.chemical_input.name": "Chemical Infusion",
+  "voidcore.upgrade.nuclear_input.name": "Nuclear Corrosion",
 
   "voidcore.upgrade.bandwidth.1": "Placeholder text",
   "voidcore.upgrade.bandwidth.2": "Placeholder text",
@@ -63,6 +65,7 @@
   "voidcore.upgrade.ae_extract.1": "Placeholder text",
   "voidcore.upgrade.fluid_input.1": "Placeholder text",
   "voidcore.upgrade.chemical_input.1": "Placeholder text",
+  "voidcore.upgrade.nuclear_input.1": "Placeholder text",
 
   "voidcore.msg.genesis.ok": "The obsidian sinks, and the void looks back through the crack.",
   "voidcore.msg.genesis.missing": "Conditions unmet: bedrock below, six materials in the middle block, obsidian two blocks above; then left-click the obsidian to compress.",

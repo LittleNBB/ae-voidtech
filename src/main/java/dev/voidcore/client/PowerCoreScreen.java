@@ -59,30 +59,39 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     /**
      * 升级行几何（**M2-001-C2 重新排版**）。
      *
-     * <p>节点表涨到 8 个，其中可升级 6 个（{@code bandwidth} / {@code contact} / {@code output} /
-     * {@code ae_extract} / {@code fluid_input} / {@code chemical_input}）；未装 Mekanism 时
-     * {@code chemical_input} 被过滤掉 → 5 行。原布局（{@code ROW_Y=60}、{@code ROW_STEP=22}、
-     * {@code MAX_ROWS=4}）只放得下 4 行，第 5/6 行会被 {@link #MAX_ROWS} 静默截断 —— 那正是
+     * <p>节点表涨到 <b>9</b> 个（追加 {@code nuclear_input}），其中可升级 <b>7</b> 个
+     * （{@code bandwidth} / {@code contact} / {@code output} / {@code ae_extract} /
+     * {@code fluid_input} / {@code chemical_input} / {@code nuclear_input}；
+     * {@code idle} / {@code module} 被 {@link UpgradeTree#isLocked} 过滤掉）；未装 Mekanism 时
+     * 化学品节点被过滤掉 → 5 行。原布局（{@code ROW_Y=60}、{@code ROW_STEP=22}、
+     * {@code MAX_ROWS=4}）只放得下 4 行，第 5~7 行会被 {@link #MAX_ROWS} 静默截断 —— 那正是
      * 之前修过的「节点不可达」bug，绝不能复现。</p>
      *
-     * <p><b>为什么把行距压到 16</b>：每行内容是「节点名（y+0，8 px 高）+ Lv（y+10，8 px 高）」，
-     * 两行文字占 18 px。行距 16 时相邻行的 <b>名称</b>与上一行的 <b>Lv</b> 会重叠 2 px。
-     * 解决方式不是继续压行距，而是把单行内部的两段文字改成<b>同一行并排</b>：
-     * 名称在 {@code COL_X=34} 起，Lv 右对齐到 {@code LV_RIGHT=104}（都在按钮左侧的
-     * 104 px 空白里），于是每行只占 8 px，行距 16 还剩 8 px 呼吸空间。</p>
+     * <p><b>单行只占 8 px</b>：节点名与 Lv <b>同一行并排</b>（名称在 {@code COL_X=34} 起，
+     * Lv 右对齐到 {@code LV_RIGHT=104}，都在按钮左侧的空白里），所以行距不需要让出 18 px。</p>
      *
-     * <p><b>纵向核算（6 行，全部不越界）</b>：{@code ROW_Y=60}、{@code ROW_STEP=14} →
-     * 行首 60 / 74 / 88 / 102 / 116 / 130。每行文字只占 8 px（名称与 Lv 并排，见下），
-     * 末行文字底边 {@code 130+8=138}；按钮从 {@code rowY-1} 起、16 px 高 → 末行底边
-     * {@code 129+16=145}。底部留给联系度 + 面按钮的带子在 {@code 151..163}，**不重叠**。
-     * 分隔线仍在 {@code 56}，首行底色从 {@code rowY-2=58} 起，也不会盖住它。</p>
+     * <p><b>为什么行距从 14 压到 12（7 行的硬约束核算）</b>：面板 176×166，下边框在 y=165；
+     * 底部要先让出「面按钮带」{@code [SIDE_BTN_Y, SIDE_BTN_Y+12)} = {@code [149,161)}，
+     * 所以升级按钮的底边必须 {@code <= 148}。单行按钮占 {@code [rowY-1, rowY-1+BTN_H)}，
+     * 即底边 {@code rowY+15}（{@code BTN_H=16}）。末行 {@code rowY = ROW_Y + 6*ROW_STEP}：</p>
+     * <ul>
+     *   <li>{@code ROW_STEP=14}（旧值，6 行时够用）→ 末行 144、按钮底边 <b>159</b>，压进面按钮带；</li>
+     *   <li>{@code ROW_STEP=13} → 末行 138、按钮底边 <b>153</b>，仍然越过 148；</li>
+     *   <li>{@code ROW_STEP=12} → 末行 132、按钮底边 <b>147</b> ≤ 148 ✓（唯一可行值）。</li>
+     * </ul>
+     * <p>行首：60 / 72 / 84 / 96 / 108 / 120 / 132，共 {@code 6*12+8 = 80} px（文字），
+     * 末行文字底边 {@code 132+8 = 140}，末行按钮 / 行底底边 <b>147</b>；
+     * 面按钮带起点 {@code SIDE_BTN_Y=149}，两者**不重叠**（中间留 2 px）；
+     * 面按钮占 {@code 149..160}，面板下边框在 {@code 165}，仍有 4 px 余量。分隔线仍在 {@code 56}，
+     * 首行底色从 {@code rowY-2=58} 起，也不会盖住它。</p>
      *
-     * <p><b>为什么把行距压到 14</b>：每行内容是「节点名 + Lv」，如果沿用原来的「名称一行、
-     * Lv 下一行」（占 18 px），6 行需要 {@code 6*18=108} px，面板放不下。改成<b>同一行并排</b>后
-     * 每行只占 8 px，行距 14 还剩 6 px 呼吸空间，6 行共 {@code 5*14+8=78} px，绰绰有余。</p>
+     * <p><b>已知取舍</b>：{@code BTN_H=16 > ROW_STEP=12}，相邻行按钮纵向重叠 4 px
+     * （旧的 14 行距也重叠 2 px，属既有行为）。重叠区最上层（后添加的控件）接收点击，
+     * 所以点击仍落在<b>正确那一行</b>的按钮上；想彻底消除需要把 {@code BTN_H} 压到 12
+     * 或把面板加高，两者都超出本次改动的范围。</p>
      */
     private static final int ROW_Y = 60;
-    private static final int ROW_STEP = 14;
+    private static final int ROW_STEP = 12;
     private static final int ROW_BG = 0xFFB8B8B8;
     /** 行内 Lv 文字的右对齐基线：让「名称 ……… Lv 1/3」在同一行内读得顺，且不压按钮（按钮在 110）。 */
     private static final int LV_RIGHT = 104;
@@ -95,38 +104,52 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
      * 联系度百分比文字的 y 偏移。
      *
      * <p>原值是 {@code BAR_Y + BAR_H + 6 = 126}（竖条正下方），在 3 行布局时没问题。
-     * 但 4 行升级列表把 y=60..144 的 x≥34 区域占满，而该文字从 x=8 起、宽约 56 px，
-     * 会横向伸进升级列 —— 正好和第 4 行的节点名（同为 y=126）撞在一起。
-     * 所以下移到全部升级行之下（末行 Lv 文字底边约 144），作为面板左下角的状态行。</p>
+     * 但升级列表把 y=60..147 的 x≥34 区域占满（7 行），而该文字从 x=8 起、宽约 56 px，
+     * 会横向伸进升级列 —— 正好和第 N 行的节点名撞在一起。
+     * 所以下移到全部升级行之下（末行 Lv 文字底边 140 / 按钮底边 147），作为面板左下角的状态行。</p>
      *
      * <p><b>M2-001-C1 再次调整</b>：面配置按钮行（见 {@link #SIDE_BTN_Y}）也落在同一条底部带里。
-     * 底部只有 y=145..164 这 20 px，所以两列并排：左侧联系度（x=8，英文最坏约 76 px），
-     * 右侧 6 个面按钮（x=90 起 77 px）。y=152 让 9 px 高的文字与 12 px 高的按钮纵向居中。</p>
-     */
-    private static final int CONTACT_LABEL_Y = 155;
-    /**
-     * 几何上最多容纳的可见行数：{@code ROW_Y + (MAX_ROWS-1)*ROW_STEP + 8 <= 151} → 6。
+     * 底部只有 y=149..164 这 16 px，所以两列并排：左侧联系度（x=8，英文最坏约 76 px），
+     * 右侧 6 个面按钮（x=90 起 77 px）。</p>
      *
-     * <p>M2-001-C2 从 4 提到 6：可升级节点数是 6（装 Mekanism）/ 5（未装）。
+     * <p><b>M2-001-C2 第 4 层（7 行）</b>：升级区涨到 7 行、末行按钮底边 147，按钮带起点下移到
+     * {@code SIDE_BTN_Y=149}（12 px 高 → 占 149..160，距下边框 165 还有 4 px 余量）。
+     * 于是本常量也跟着重算（{@code 155 → 150}）：8 px 高的文字要与 12 px 高的按钮纵向居中，
+     * 偏移 = {@code 149 + (12-8)/2 = 151}，取 <b>150</b> 让文字上沿与按钮上沿对齐、底部留 1 px
+     * （原值 155 是旧按钮带 y=151 的居中值，直接用会让文字底边 163 贴住下边框）。</p>
+     */
+    private static final int CONTACT_LABEL_Y = 150;
+    /**
+     * 几何上最多容纳的可见行数：{@code ROW_Y + (MAX_ROWS-1)*ROW_STEP + BTN_H - 1 <= SIDE_BTN_Y-1}
+     * → {@code 60 + 6*12 + 15 = 147 <= 148} → <b>7</b>（8 行会是 {@code 144+15=159}，压进面按钮带）。
+     *
+     * <p>M2-001-C2 从 4 提到 6，第 4 层（{@code nuclear_input}）再提到 <b>7</b>：
+     * 可升级节点数是 7（装 Mekanism）/ 5（未装，两个化学品节点都被过滤）。
      * 行数由「非锁定节点数」动态决定，此值只是防未来节点继续增加时画到面板外的上限；
      * 真被截断时 {@code init()} 里的 {@code LOGGER.warn} 会留痕，不会静默丢节点。</p>
      */
-    private static final int MAX_ROWS = 6;
+    private static final int MAX_ROWS = 7;
 
     // ---- 面配置按钮行（M2-001-C1 / SIDE_CONFIG_DESIGN §4.1 / §4.2）----------------------------
     //
-    // 几何：面板 176×166，边框在 x=175 / y=165。4 行升级列表吃掉 y=60..144
-    // （末行 Lv 文字底边 145），底部只剩 y=145..164（20 px）。所以只能两列并排：
+    // 几何：面板 176×166，边框在 x=175 / y=165。升级列表吃掉 y=60..147（7 行、行距 12，
+    // 末行按钮底边 147），底部剩 y=148..164。所以两列并排：
     //   左：联系度文字 x=8 起。原版字体最坏情况 "Contact: 100.0%" ≈ 76 px → 止于 x≈84。
     //   右：6 个面按钮 x=90 起，每格 12 宽 + 1 间隙 = 77 px → 90..167，右侧留 8 px 边距。
-    // 高度 12（y=151..163，距下边框 2 px）；文字 y=152，与按钮纵向居中。
+    // 高度 12（y=149..160，距下边框 165 共 4 px 余量）；文字 y=150，与按钮纵向居中。
     //
     // 为什么不放中间那条「状态区与升级区之间」的空档：那条带子被分隔线（y=56..57）
     // 与首行升级行底（y=58）夹住，实际只剩 8 px，塞不下可点击高度的按钮。
     /** 按钮行左边界（第一格）。90 起是为了让开左侧联系度文字（英文最坏约 76 px，止于 84）。 */
     private static final int SIDE_BTN_X = 90;
-    /** 按钮行上边界。 */
-    private static final int SIDE_BTN_Y = 151;
+    /**
+     * 按钮行上边界。
+     *
+     * <p><b>M2-001-C2 第 4 层：151 → 149</b>。7 行升级列表的末行按钮底边是
+     * {@code ROW_Y + 6*ROW_STEP - 1 + BTN_H = 60+72-1+16 = 147}，所以按钮带必须从 148 之后起；
+     * 取 149 留 1 px 间隙，同时 {@code 149+12=161} 仍在下边框 165 之内（4 px 余量）。</p>
+     */
+    private static final int SIDE_BTN_Y = 149;
     /** 单格宽：12 px 容下单字母（约 6 px）并留 3 px 左右内边距，6 格共 77 px。 */
     private static final int SIDE_BTN_W = 12;
     private static final int SIDE_BTN_H = 12;
@@ -315,12 +338,14 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     /**
      * 收集「当前可升级」的节点：过滤掉 {@link UpgradeTree#isLocked} 的 M2+ 预留节点。
      *
-     * <p><b>M2-001-C2</b>：结果最多 6 行 —— {@code [bandwidth, contact, output, ae_extract,
-     * fluid_input, chemical_input]}，{@code idle} / {@code module} 被排除。</p>
+     * <p><b>M2-001-C2</b>：结果最多 7 行 —— {@code [bandwidth, contact, output, ae_extract,
+     * fluid_input, chemical_input, nuclear_input]}，{@code idle} / {@code module} 被排除。</p>
      *
-     * <p><b>未装 Mekanism 时额外过滤 {@code chemical_input}</b>（SIDE_CONFIG_DESIGN §2.4 裁决表：
-     * 「没装 Mekanism → 化学品输入节点不出现（或置灰）」）。这里选「不出现」而不是「置灰」：
-     * 点了也永远不会有化学品（这个概念本身不存在于该环境），置灰只会给玩家一个无法完成的目标。
+     * <p><b>未装 Mekanism 时额外过滤 {@code chemical_input} 与 {@code nuclear_input}</b>
+     * （SIDE_CONFIG_DESIGN §2.4 裁决表：「没装 Mekanism → 化学品输入节点不出现（或置灰）」）。
+     * 这里选「不出现」而不是「置灰」：点了也永远不会有化学品（这个概念本身不存在于该环境），
+     * 置灰只会给玩家一个无法完成的目标。{@code nuclear_input} 是化学品这一族的子闸门，
+     * 没有化学品时它更没有意义，所以一并过滤（否则会出现「点了核废料节点、却一个化学品都进不来」）。
      * 判定走 {@link MekanismCompat#isAvailable()}（只查 {@code ModList}，不加载任何 Mekanism 类）。</p>
      */
     private static List<Upgrade> collectVisibleNodes() {
@@ -328,6 +353,7 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
         return UpgradeTree.all().stream()
                 .filter(node -> !UpgradeTree.isLocked(node))
                 .filter(node -> hasMekanism || !UpgradeTree.CHEMICAL_INPUT.equals(node.id()))
+                .filter(node -> hasMekanism || !UpgradeTree.NUCLEAR_INPUT.equals(node.id()))
                 .toList();
     }
 
@@ -436,7 +462,7 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
                         String.format(Locale.ROOT, "%.3f", emaMilli / 1000.0)),
                 x + COL_X, y + STATUS_Y + STATUS_STEP * 2, TEXT_COLOR, false);
 
-        // 升级列表：节点名 + Lv x/max **并排**在同一行（M2-001-C2 的 6 行布局）。
+        // 升级列表：节点名 + Lv x/max **并排**在同一行（M2-001-C2 第 4 层的 7 行布局、行距 12）。
         // 行号 i 只用于排版；等级必须按**真实节点下标**取 ContainerData。
         //
         // 防重叠：Lv 右对齐到 LV_RIGHT，名称可用宽度 = (LV_RIGHT - lvWidth - GAP) - COL_X。

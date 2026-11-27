@@ -2,6 +2,7 @@ package dev.voidcore.compat.mekanism;
 
 import dev.voidcore.blockentity.ChemicalInputPort;
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
+import dev.voidcore.logic.UpgradeTree;
 import mekanism.api.Action;
 import mekanism.api.chemical.ChemicalStack;
 import mekanism.api.chemical.IChemicalHandler;
@@ -30,6 +31,19 @@ import mekanism.api.chemical.IChemicalHandler;
  *
  * <p><b>容量与换算</b>：容量 = 吞吐上限（个/tick）× {@link ChemicalInputPort#UNITS_PER_ITEM}，
  * 每 tick 只吞整数个当量，余量留到下一 tick 凑整（与流体槽完全同构）。</p>
+ *
+ * <p><b>两级输入闸门（M2-001-C2 第 4 层，用户裁决）</b>：</p>
+ * <ol>
+ *   <li><b>能力注册层</b>：未点 {@code chemical_input} 时本 provider 根本不注册，化学品连门都没有
+ *       （见 {@link MekanismCapabilityRegistrar}）。这是最彻底的一档 —— 管道压根查不到能力。</li>
+ *   <li><b>栈内容层</b>：点了 {@code chemical_input} 之后，普通化学品能进，但<b>放射性化学品
+ *       （核废料）</b>还要再过 {@code nuclear_input} 这道闸。这一档<b>不能</b>用「不注册能力」表达
+ *       （会连普通化学品一起挡掉），所以落在 {@link #isValid(int, ChemicalStack)} 里。</li>
+ * </ol>
+ *
+ * <p>也就是说：{@code chemical_input} 解锁能力，{@code nuclear_input} 解锁辐射品的<b>可接受性</b>；
+ * 未点 {@code nuclear_input} 时管道对辐射品得到 {@code isValid == false}，连模拟插入都不会发生
+ * （不是先灌进去再退回）。</p>
  */
 public final class MekanismChemicalHandler implements IChemicalHandler, ChemicalInputPort {
 
@@ -125,10 +139,29 @@ public final class MekanismChemicalHandler implements IChemicalHandler, Chemical
         return tank == TANK ? capacityUnits() : 0L;
     }
 
-    /** 任意非空化学品都收（§2.4「什么都抽」，无白名单）；槽里已有别的类型则拒收。 */
+    /**
+     * 收不收这一栈：先判<b>槽语义</b>，再判<b>核废料闸门</b>。
+     *
+     * <p><b>闸门为什么在这里而不是 {@link #insertChemical}</b>：{@code isValid} 是能力契约里给
+     * 自动化预检用的那一半（Mekanism 的管道/机器插入前先问它），把过滤放在这里管道不会白跑一趟；
+     * {@code insertChemical} 只管收。这是 Item/Fluid/Chemical 三个能力族的通用语义。</p>
+     *
+     * <p><b>为什么辐射品不能靠「不注册能力」实现</b>：{@code chemical_input} 一旦点开，
+     * 普通化学品就要能进；辐射品是<b>同一个能力</b>里的更严一档，只能在这里按栈的内容拦。
+     * 判断用 {@link ChemicalStack#isRadioactive()}（内部走 {@code Chemical#isRadioactive()}），
+     * <b>不要</b>用 {@code ChemicalAttributes.Radiation} —— 后者自 Mekanism 10.7.11 起已
+     * {@code @Deprecated(forRemoval = true)}，本地就是 10.7.19.85。</p>
+     *
+     * <p>未点 {@code nuclear_input} 时辐射品被拒（返回 {@code false} = 不合法），
+     * 两个节点都点过则照常放行；普通化学品不受此闸门影响。</p>
+     */
     @Override
     public boolean isValid(int tank, ChemicalStack stack) {
         if (tank != TANK || stack == null || stack.isEmpty()) {
+            return false;
+        }
+        // 核废料闸门：辐射品需要额外解锁（用户裁决「核废料前期无法处理」）。
+        if (stack.isRadioactive() && !this.core.isUnlocked(UpgradeTree.NUCLEAR_INPUT)) {
             return false;
         }
         if (this.tank.isEmpty()) {
