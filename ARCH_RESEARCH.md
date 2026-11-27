@@ -30,7 +30,106 @@ ROOT 复核了 `规划.txt` 全部 15 处提及 AE2 / ME 网络 / 依赖的原�
 
 ---
 
-## 0. 结论摘要
+## ⚠️ ROOT 追加：冷启动悖论（2026-11-27 实测确认，严重度 P0）
+
+> 本条由 ROOT 独立用 `javap -c` 反编译 AE2 19.2.20 字节码核实，**是本次架构研究最重要的发现**，高于原报告 §5 的各项风险。
+
+### 现象
+
+**接上 ME 网络后，核心可能永远不发电。** 测试员会误判成「接网失败」，实际是逻辑死锁。
+
+### 证据链（全部为字节码实测）
+
+**1. `isActive()` 的构成** —— `appeng.api.networking.IGridNode:`
+
+```
+isActive() = isPowered() && hasGridBooted() && meetsChannelRequirements()
+isOnline() = isPowered() && meetsChannelRequirements()
+```
+
+**2. `isPowered()` 的来源** —— `appeng.me.GridNode:`
+
+```
+isPowered() → myGrid == null ? false : myGrid.getEnergyService().isNetworkPowered()
+```
+
+**3. `isNetworkPowered()` 的来源** —— `appeng.me.service.EnergyService:`
+
+```
+isNetworkPowered() → return publicHasPower;      // 纯读缓存字段
+```
+
+**4. `publicHasPower` 何时被置 true** —— 唯一调用点在 `onServerEndTick()`：
+
+```
+if (drainPerTick > 1e-4) {
+    hasPower = extractAEPower(idlePowerUsage, MODULATE, CONFIG) >= drainPerTick - 0.001;
+} else {
+    hasPower = extractAEPower(0.1, SIMULATE, CONFIG) > 0;      // ← 我们走这条
+}
+if (hasPower && ticksSinceHasPowerChange > 30)  publicPowerState(true,  grid);
+if (!hasPower)                                  publicPowerState(false, grid);
+```
+
+**5. 我们核心的参数** —— `PowerCoreBlockEntity:112`：
+
+```
+getMainNode().setIdlePowerUsage(0.0D)     // drainPerTick = 0 → 走 else 分支
+```
+
+### 死锁闭环
+
+```
+核心想发电
+  → 必须 injectPower()
+  → 但代码要求 isActive() 为真才注入        ← 门禁（PowerCoreBlockEntity:156）
+  → isActive() 要求 isPowered()
+  → isPowered() 要求 publicHasPower
+  → publicHasPower 要求能从网络抽出 0.1 AE
+  → 空网络里没有电 → 抽不出 → false
+  → isActive() = false
+  → 永不注入 → 网络永远没电 → 永远 false
+```
+
+**换言之：核心无法给自己的网络"点火"。**
+
+### 决定性对照：AE2 自家振动室怎么做的
+
+`appeng.blockentity.misc.VibrationChamberBlockEntity.tickingRequest()` 字节码（行 126–220）：
+
+```
+IGrid grid = node.getGrid();                              // 只判 grid 是否为空
+if (grid == null) { ... }
+IEnergyService energy = grid.getEnergyService();
+...
+energy.injectPower(power, Actionable.MODULATE);            // 直接注入，全程无 isActive()
+```
+
+**振动室在注入前只判 `grid != null`，从不检查 `isActive()`。** 这正是它能给空网络点火的原因 —— 这是 AE2 官方发电设备的既定模式。
+
+### 修复方案（1 行，无需决策）
+
+```java
+// 现状（死锁）
+if (!hasCompatCard() && getMainNode().isActive()) {
+
+// 修复（对齐 AE2 振动室）
+if (!hasCompatCard() && getMainNode().getGrid() != null) {
+```
+
+`isActive()` 的正确用途是**对外声明的运行状态**（GUI 显示"在线/离线"、节流判断），**不是注入的前置条件**。
+
+### 附带影响
+
+- `isOnline()`（`PowerCoreBlockEntity:351`）同样依赖 `isPowered()` → 未点火时 GUI 会显示"离线"，即使线缆已物理连上。**这是用户看到"接网失败"假象的直接原因。**
+- `Payments.payFromMe()` 首行 `if (!core.isOnline()) return false;` → 空网络时 ME 支付也会静默回退背包（行为可接受，但需知悉）。
+- 修复后仍需验证 `hasGridBooted()` 与 `meetsChannelRequirements()`（核心 `setFlags()` 无参 → 不占频道，`meetsChannelRequirements` 应为 true，但 `hasGridBooted` 有 tick 延迟）。
+
+### 对测试清单的影响
+
+`VERIFICATION.md` 的 T-NET-01 / T-AE-01 必须补充前置条件：**先用创造模式能量元件给网络预充电**，否则即使代码正确也可能因 30 tick 判定延迟 + 空网络而短暂"离线"。修复后此约束可去掉。
+
+---
 
 ### 0.0 前提修正声明（优先级最高，覆盖任务书的原题 3 / 4）
 

@@ -20,6 +20,40 @@
 
 ---
 
+## AD-0 【最高优先级·非决策·确认即可】冷启动悖论 ⛔
+
+> **这严格来说不是一个决策，而是一个必须修的 bug。列在此处因为它比 AD-1 更紧急，且修复只需 1 行。**
+
+**问题**：接上 ME 网络后，核心可能**永远不发电**。
+
+**根因**（ROOT 用 `javap -c` 反编译 AE2 19.2.20 实测确认，完整证据链见 `ARCH_RESEARCH.md` 顶部 ROOT 追加章节）：
+
+```
+isActive() = isPowered() && hasGridBooted() && meetsChannelRequirements()
+isPowered() = EnergyService.isNetworkPowered() = 读字段 publicHasPower
+publicHasPower 需要 extractAEPower(0.1, SIMULATE) > 0（因我们 setIdlePowerUsage(0)）
+```
+
+我们的代码要求 `isActive()` 为真才调用 `injectPower()` → **空网络永远不满足 → 永远不注入 → 网络永远空**。
+
+**决定性对照**：AE2 自家振动室 `VibrationChamberBlockEntity.tickingRequest()` 在注入前**只判 `grid != null`，从不检查 `isActive()`**。
+
+**修复**（1 行）：
+
+```java
+// PowerCoreBlockEntity.java:156
+- if (!hasCompatCard() && getMainNode().isActive()) {
++ if (!hasCompatCard() && getMainNode().getGrid() != null) {
+```
+
+**影响**：
+- 不修 → ME 接网发电功能**完全不可用**，且表现为"接上了但不发电"，极易被误判为环境问题。
+- 修复后 `isOnline()`（GUI 状态显示）仍受 `isPowered()` 影响，需一并考虑是改用 `grid != null` 还是保留"是否有点火"的语义区分。
+
+**建议**：这是 bug fix 不是新功能，不违反 M1.5「禁止大规模改代码」。建议**立即修**，或至少在跑 T-NET-01 前修，否则测试结论无意义。
+
+---
+
 ## AD-1 【阻塞】AE2 的依赖级别 ⛔
 
 **这是最高优先级决策，它决定架构方向。**
@@ -113,8 +147,6 @@
 ---
 
 ## AD-4 FE 兼容卡：完整实装前的保护 ⛔（建议立即处理）
-
-**现状**：`if (!hasCompatCard() && getMainNode().isActive())` → 装卡即断 AE 输出；而 `feStored` 不参与计算、无 FE capability、玩家也无法装卡（无槽位）。
 
 **这是"幸运的死锁"**：因为装不进去，所以还没爆炸。**一旦有人加了卡槽 UI，立刻变成断电事故。**
 

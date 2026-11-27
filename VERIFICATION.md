@@ -7,7 +7,8 @@
 ## 使用须知
 
 - 所有配置键名、默认值、NBT 键名**均从代码核对**（`VoidCoreConfig.java` / `PowerCoreBlockEntity.java`），非记忆。
-- 配置文件：`run/config/voidcore-common.toml`。**改配置后必须重启客户端/服务器**（NeoForge 1.21.1 无内置配置热重载命令）。
+- 配置文件：`run/config/voidcore-common.toml`。
+- ⚠️ **1.21.1 没有 `/config` 命令**（neoforge 未提供）。改配置的正确方式：① 直接编辑 `run/config/voidcore-common.toml`；② NeoForge 用 `FileWatcher` 监听 TOML，**保存后自动热重载，无需重启**（前提是游戏处于运行中且该 config 已被加载）。若自动重载未生效，再重启客户端/服务器。`/reload` 只重载数据包（recipe/loot_table/tags），**不重载 config**。
 - 默认值速查（`VoidCoreConfig.java:50-108` [实测]）：
 
 | 配置键 | 默认 | 范围 |
@@ -169,6 +170,16 @@
 | 判定 | GUI `当前模式` 文本；`/ae2` 相关调试或能量元件读数 |
 | 状态 | ❌ **从未验证**（存档 stats 无任何 AE2 物品使用记录） |
 | 风险 | 若连不上，优先查 `ModCapabilities` 的 `IN_WORLD_GRID_NODE_HOST` 注册是否生效（`ModCapabilities.java:28-31`） |
+
+> 🔴 **重要前置警告（2026-11-27 ROOT 实测追加）**：本条测试存在**冷启动死锁**，裸网络可能永远不通电。
+>
+> 实测证据（`javap -c` 反编译 AE2 19.2.20）：`isActive()` = `isPowered() && hasGridBooted() && meetsChannelRequirements()`；`isPowered()` → `EnergyService.isNetworkPowered()` → 读字段 `publicHasPower`；而 `publicHasPower` 需要 `extractAEPower(0.1, SIMULATE) > 0`（因为核心 `setIdlePowerUsage(0)`）。
+>
+> 我们的代码 `if (... && getMainNode().isActive())` 才注入 → **空网络永远不满足 → 永不注入 → 永远空网**。
+>
+> **执行本条测试前必须**：先放一个**创造模式能量元件并预充电**（或用 `ae2:creative_energy_cell`），让网络有初始电量，核心才能通过 `isActive()` 点亮并开始注入。否则测试员会误判成"接网功能坏了"。
+>
+> 修复方案见 `ARCH_DECISIONS.md` AD-0（1 行改动）。修复后此警告可删除。
 
 ### T-NET-02 未接网时不崩溃
 | 字段 | 内容 |
