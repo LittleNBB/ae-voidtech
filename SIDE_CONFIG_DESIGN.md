@@ -71,74 +71,126 @@ private final SideMode[] sideModes = new SideMode[6];   // 索引 = Direction.or
 
 ---
 
-## 2. 输入面：核心主动抽取
+## 2. 输入面：暴露 `IItemHandler` 接收推送（不是核心去拉）
 
-### 2.1 抽取逻辑（每 tick）
+> ⚠️ 本节曾写成「核心每 tick 主动读邻居容器并 `extractItem`」，**已被用户裁决推翻**。
+> 正确模型：**管道/漏斗负责推送，核心只暴露接口 + 容量限制**。完整模型见 §2.3。
 
-```
-for each direction where sideModes[d] == INPUT:
-    target = level.getBlockEntity(pos.relative(d))
-    if (target == null) continue
-    
-    // ① 先问容器
-    IItemHandler inv = level.getCapability(Capabilities.ItemHandler.BLOCK, targetPos, d.getOpposite())
-    if (inv != null):
-        // 按吞吐上限抽取（AD-3 裁决：无内部缓冲）
-        want = ceil(throughputPerTick)          // 见 §2.3
-        for slot in inv:
-            extracted = inv.extractItem(slot, want, true)   // SIMULATE
-            if (extracted > 0):
-                inv.extractItem(slot, extracted, false)     // MODULATE
-                consumed += extracted
-                break
-    
-    // ② 若无容器，问 AE 网络（若此面朝向 AE 线缆）
-    //    —— 实际上 AE 走网格注入，不走物理面，见 §2.2
-```
-
-### 2.2 AE 网络作为供给源：走网线，不走面
-
-**重要**：AE 的能量和物品都通过 ME 网格，不通过物理面。
-
-- **能量输出**：`grid.getEnergyService().injectPower(...)` —— 线缆贴任意面都行
-- **物品抽取**：`grid.getStorageService().getInventory().extract(...)` —— 核心作为网格节点，只要接网就能抽取网络物品
-
-**所以「输入面」只对非 AE 容器有意义**：
-
-| 供给源 | 走什么 | 需要面配置吗 |
-| --- | --- | --- |
-| 箱子/漏斗/管道（`IItemHandler`） | 物理面 | ✅ 需要 |
-| ME 网络物品 | 网格（自动，接网即可） | ❌ 不需要 |
-| 玩家手动投料（右键） | `useItemOn` | ❌ 不需要 |
-
-**结论**：输入面配置 = 「从哪几个相邻容器拉物品」。AE 抽取是独立能力，接网即生效。
-
-### 2.3 吞吐上限如何作用于抽取（AD-3 裁决的落地）
-
-**AD-3 结论：删除 `pendingUnits` 缓冲**（用户裁决：「缓存是外包的」）。
-
-```
-CoreMath.tick():
-  consumed = min(throughputPerTick, 实际从供给源取到的量)
-  // 没有 pending 缓冲，取多少算多少
-```
-
-`bandwidth`（现 0.05 单位/tick = 1 个/秒）→ 改为**每 tick 最多取多少个物品**。
-
-**取整处理**：`0.05 个/tick` 意味着 20 tick 取 1 个。实现上需要**累积小数**：
+### 2.1 核心暴露的 `IItemHandler`
 
 ```java
-private double extractAccumulator;   // 跨 tick 累积的抽取预算
-
-每 tick:
-  extractAccumulator += throughputPerTick;        // 0.05
-  int wantWhole = (int) Math.floor(extractAccumulator);
-  if (wantWhole > 0):
-      int got = extractUpTo(wantWhole);
-      extractAccumulator -= got;                  // 只扣实际取到的
+// 只有配置为 INPUT 的面才暴露
+event.registerBlockEntity(
+    Capabilities.ItemHandler.BLOCK,
+    ModBlockEntities.POWER_CORE.get(),
+    (be, side) -> {
+        if (side == null) return null;                          // 无面查询：不暴露
+        if (be.getSideMode(side) != SideMode.INPUT) return null; // 非输入面：不暴露
+        return be.getInputHandler();                            // 见 §2.3 的容量实现
+    });
 ```
 
-这样 `0.05/tick` 就是每秒 1 个，不会因为取整而变成 0 或 20/秒。
+**为什么必须暴露接口而不是主动去拉**（用户原话：「东西从箱子输入到核心。抽取行为由管道、漏斗这些完成」）：
+
+| | 核心主动拉 | 核心暴露接口 ✅ |
+| --- | --- | --- |
+| 管道能对接吗 | ❌ 推不进来（核心没接口） | ✅ 标准对接 |
+| 漏斗能对接吗 | ❌ 同上 | ✅ 同上 |
+| 视角 | 核心是"小偷" | 核心是"容器" |
+| 玩家认知 | 反直觉 | 符合 MC 惯例（所有机器都这样） |
+
+### 2.2 AE 网络作为供给源：走网格，不走面
+
+**重要**：AE 的物品和能量都通过 ME 网格，不通过物理面。
+
+- **能量输出**：`grid.getEnergyService().injectPower(...)` —— 线缆贴任意面都行
+- **物品抽取**：`grid.getStorageService().getInventory().extract(...)` —— 核心作为网格节点，接网即可抽
+
+**AE 无法「推送」到核心**（网络不是容器），所以这条路必然是核心主动 `extract`。这与管道推送形成两条不同实现，但**结算口径必须一致**（都按真实吞噬量 `consumed` 算），以满足 `规划.txt:296`「三种供给方式同吞吐同联系输出一致」。
+
+| 供给源 | 机制 | 谁发起 | 受容量限制 |
+| --- | --- | --- | --- |
+| 箱子/管道/漏斗 | `IItemHandler.insertItem` | **管道推送** | ✅ 容量 = 吞吐上限 |
+| ME 网络 | `MEStorage.extract` | **核心主动** | ❌ 直接按吞吐上限取 |
+| 玩家右键 | `useItemOn` → `feed` | 玩家 | ✅ 同样受容量约束 |
+
+### 2.3 核心 = 一个容量等于吞吐上限的箱子（最终模型）
+
+**用户裁决**（2026-11-27）：
+
+> 1. 「核心表现是抽取，但玩家在使用管道、漏斗时，核心对准的是输入面，也就是东西从箱子输入到核心。抽取行为由管道、漏斗这些完成，核心的抽取只是一种表现」
+> 2. 「把核心当成只有对应容量的箱子，多了的进不来，管道也就不会抽那么多」
+> 3. 「吞吐初始是 1 不就好了吗？1s 20 tick，1 秒消耗 20 个物品」
+
+**最终模型：核心不主动抽取，而是暴露 `IItemHandler` 接收推送；容量 = 吞吐上限。**
+
+```
+箱子 ──(管道/漏斗主动抽)──> 核心的输入面 ──(核心按吞吐吞噬)──> 虚空
+         ↑ 管道自己干活              ↑ 核心只是接口            ↑ 瞬时，无剩余
+```
+
+#### 关键机制
+
+| 环节 | 谁负责 | 说明 |
+| --- | --- | --- |
+| 从箱子取物品 | **管道/漏斗** | 标准 `IItemHandler` 行为，核心不参与 |
+| 推入核心 | **管道/漏斗** 调核心的 `insertItem` | 核心暴露 `IItemHandler` capability |
+| 容量限制 | **核心** | `getSlotLimit()` = 当前吞吐上限；满了 `insertItem` 返回剩余量，管道自然停止抽取 |
+| 吞噬物品 | **核心** | 每 tick 从输入槽取走 `min(吞吐, 槽内数量)`，物品**立即消失**（进虚空） |
+
+**「抽取只是一种表现」**：核心内部**没有任何存储**——推进来的物品在同一 tick 就被吞掉。玩家看到的「东西被抽走了」实际是管道在推 + 核心在吞，不是核心去偷邻居的东西。
+
+#### 容量计算（无小数，整数模型）
+
+**吞吐单位改为「个/tick」，初始值 = 1**（即每秒 20 个）。
+
+```
+slotLimit = max(1, throughputPerTick)        // 整数，初始 1
+```
+
+| 吞吐等级 | `bandwidth` 值 | 容量 | 每秒吞噬 |
+| --- | --- | --- | --- |
+| 初始 | **1.0 个/tick** | 1 个 | 20 个/秒 |
+| +1 级 | 2.0 个/tick | 2 个 | 40 个/秒 |
+| +2 级 | 3.0 个/tick | 3 个 | 60 个/秒 |
+
+**为什么这样最优**：
+- **无小数累积**——不需要 `extractAccumulator` 之类的取整 hack
+- **管道行为天然一致**——管道每 tick 推满容量，核心每 tick 吞空容量，两边速率自动匹配
+- **「灌不爆」自动成立**——容量只有 1，物理上塞不进更多
+- **初期手感可接受**——用户明确认为「1 秒 20 个」初期没问题
+
+#### 消化逻辑（每 tick）
+
+```java
+// 无小数、无缓冲、无 pendingUnits
+int inSlot = inputSlot.getStackInSlot(0).getCount();
+int consumed = Math.min(inSlot, (int) throughputPerTick);
+if (consumed > 0) {
+    inputSlot.extractItem(0, consumed, false);   // 立即消失（进虚空）
+    // 结算：这份 consumed 就是本 tick 的实际吞噬量
+    // 联系度/发电全部基于它计算
+}
+```
+
+**注意**：`consumed` 直接进 `CoreMath`，**没有 `pendingUnits` 这个中间态**。AD-3 的「删除缓冲」在此彻底落地。
+
+#### 管道满了会怎样（行为验证）
+
+1. 核心容量 1，槽空 → 管道推入 1 个 → 槽满
+2. 同 tick 核心吞掉这 1 个 → 槽空
+3. 下 tick 管道又推入 1 个 → 循环
+
+**净效果**：每秒 20 个，箱子每秒减少 20 个。管道不会「一次抽 64 个堆在核心门口」，因为 `insertItem` 每次只能塞进 1 个（容量限制），管道的行为是「推不动就不再抽」。
+
+#### 与 AE 网络的对照
+
+| 供给源 | 机制 | 是否受容量限制 |
+| --- | --- | --- |
+| 管道/漏斗 + 箱子 | 推入 `IItemHandler` | ✅ 受容量限制 |
+| ME 网络 | 核心主动 `extract`（网络不是容器，无法被"推"） | ❌ 按吞吐上限直接取，无需容量 |
+
+**注意**：AE 网络没法「推」——它是核心作为网格节点主动 `extract`。所以两条路径实现不同，但**结算口径一致**（都按 `consumed` 真实吞噬量算），满足 `规划.txt:296`「三种供给方式下同吞吐同联系输出一致」。
 
 ---
 
@@ -255,8 +307,27 @@ if (id >= SIDE_BUTTON_BASE) {                    // 100+
 | `registry/ModCapabilities.java` | 注册 `Capabilities.EnergyStorage.BLOCK` | 小 |
 | `menu/PowerCoreMenu.java` | `clickMenuButton` 处理面按钮；`DATA_COUNT` 扩展 | 中 |
 | `client/PowerCoreScreen.java` | 画 6 个面按钮 + 模式色 | 中 |
-| `VoidCoreConfig.java` | 可能新增 `sides.defaultMode`（可选） | 小 |
+| `VoidCoreConfig.java` | **`bandwidthBase` 0.05 → 1.0；`bandwidthPerLevel` 0.05 → 1.0**（见下方注） | 小 |
 | `lang/*.json` | 面模式文案 | 小 |
+
+### ⚠️ 配置默认值必须同步修改
+
+用户裁决「吞吐初始是 1」（个/tick）。当前 `VoidCoreConfig.java` 的实际值是：
+
+| 键 | 现值 | 应改为 | 含义 |
+| --- | --- | --- | --- |
+| `feeding.bandwidthBase` | `0.05` | **`1.0`** | 初始每 tick 吞 1 个 = 每秒 20 个 |
+| `feeding.bandwidthPerLevel` | `0.05` | **`1.0`** | 每级 +1 个/tick = +20 个/秒 |
+
+**其他相关数值也需要重新审视**（因为吞吐量级从 `0.05` 提到 `1.0`，是 20 倍变化）：
+
+| 键 | 现值 | 影响 | 建议 |
+| --- | --- | --- | --- |
+| `feeding.contactGainPerUnit` | `0.0025` | 满速下每单位涨 0.25%。现在每秒吞 20 个 → 每秒涨 5% → **20 秒到 100%** | 太快。建议降到 `0.000125` 左右（恢复约 400 秒满） |
+| `feeding.pendingBufferUnits` | `256` | **该键废弃**（pendingUnits 已删除） | 删除或改名为 `inputSlotCapacity` |
+| `generation.maxAePerTick` | `256` | 联系度上限未变，输出不变 | 保持 |
+
+**注**：数值调优不是本阶段任务（M1.5 明确不做平衡）。上述建议仅记录，实际数值待专门调参阶段决定。但 `bandwidthBase` 从 0.05 改 1.0 是**机制性改动**（整数模型的前提），必须随本次实装一起改。
 
 **注**：`CoreMath` 与 `PowerCoreBlockEntity` 是核心改动，需与 AD-0 修复一起做（都在 tick 路径上）。
 
