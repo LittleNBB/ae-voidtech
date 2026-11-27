@@ -24,9 +24,21 @@ import net.neoforged.neoforge.fluids.capability.IFluidHandler;
  * 本类已 implements 该接口，所以可以直接写 {@code FluidAction}，无需 import
  * （写成 {@code import net.neoforged.neoforge.fluids.FluidAction} 会编译失败）。</p>
  *
- * <p><b>不落盘</b>：槽内容量最多一 tick（初始 100 mB = 1/10 桶），存档里不带它。
- * 这样也就不必碰 {@code FluidStack} 的 NBT 编解码 API（1.20.5+ 版本间差异大），
- * 代价是区块卸载/破坏瞬间槽里的那点流体蒸发 —— 与「投入即献祭」的语义一致。</p>
+ * <p><b>不落盘</b>：槽内容量最多 {@code floor(吞吐) × }{@value PowerCoreBlockEntity#MB_PER_ITEM} mB
+ * （带宽满级 4 → 400 mB），与「投入即献祭」的语义一致。这样也就不必碰 {@code FluidStack} 的 NBT
+ * 编解码 API（1.20.5+ 版本间差异大），代价是区块卸载/破坏瞬间槽里的那点流体蒸发。</p>
+ *
+ * <p><b>⚠️ 订正（M2-003）：槽内容<b>不是</b>「最多存活一 tick」</b>。旧的注释这么写，是因为
+ * 假设流体每 tick 都能领到额度；但 {@code tickServer} 的阶梯是
+ * <b>物品 → 流体 → 化学品 → AE</b>（{@code PowerCoreBlockEntity.java:278-286}），
+ * 物品通道吃满吞吐后，流体拿到的 {@code afterItems} 恒为 0
+ * （{@code afterItems = max(0, throughput - fromInput)}）。所以只要输入槽持续满料，
+ * 流体槽就会<b>无限期滞留</b>，而不是一 tick。</p>
+ *
+ * <p>这<b>不改变</b>「不落盘」的结论：判断的支柱是<b>存量上限</b>（最多 400 mB = 4 个物品当量），
+ * 与时长无关。为这点量引入会随版本漂移的 codec 仍然不划算。但保留错误前提会误导后来者，
+ * 所以在此订正。玩家可观察到的后果：把流体灌进 INPUT 面、同时往物品槽塞满料，
+ * 流体就一直躺着不动 —— 这是设计内的优先级行为，不是 bug。</p>
  */
 public final class FluidInputHandler implements IFluidHandler {
 
