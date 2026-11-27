@@ -14,7 +14,7 @@
 | **AD-1** | AE2 依赖级别 | ✅ **已裁决** | **AE2 必须安装**（保持 `required`） |
 | **AD-2** | 无 ME 网络时电力去哪 | ✅ **已裁决** | **核心可独立工作，输出到其他储能** |
 | **AD-3** | `pendingUnits` 缓冲 | ⛔ **待裁决** | 击穿「灌不爆」红线 |
-| **AD-4** | FE 兼容卡形态 | ✅ **已裁决** | **类似 AE 加速卡，可插入机器** |
+| **AD-4** | FE 兼容卡形态 | ✅ **已裁决（含自我修正）** | **输出类型解锁卡**（非加速卡）：不插卡→AE 输出；插卡→切换为 FE 输出，不再走 AE。不增产能、不依赖 Mekanism |
 | AD-5 | 供给源范围 | ⛔ 待裁决 | 依赖 AD-3 |
 | AD-6~10 | 次要项 | ❓ 待裁决 | 不阻塞 |
 
@@ -119,42 +119,24 @@ final double overFlow = energy.injectPower(newPower, Actionable.MODULATE);
 
 ---
 
-## AD-4 【已裁决】FE 兼容卡 = 类似 AE 加速卡 ✅
+## AD-4（旧章节，已被上方修正版取代）
 
-### 项目负责人裁决（2026-11-27）
+> ⚠️ **本节记录的是负责人自我修正前的旧理解**（「FE 卡类似 AE 加速卡」）。负责人在 2026-11-27 明确更正为「**输出类型解锁卡**」。**以此前上方 AD-4 为准**，本节仅作历史留存。
 
-> **FE 兼容卡类似于 AE 中的加速卡，可以插入机器。**
+~~FE 兼容卡 = 类似 AE 加速卡，可插入机器~~
 
-**结论**：
-- FE 兼容卡不是「装了切换模式的开关」，而是**可插拔的升级卡**。
-- 语义对齐 AE2 的 `Upgrades` 系统：插进机器 → 提供某种加成/能力 → 可取出。
+旧推理（已废弃）：
+- ~~FE 卡不是「装了切换模式的开关」，而是可插拔的升级卡~~
+- ~~语义对齐 AE2 的 `Upgrades` 系统~~
+- ~~若 FE 卡是插进核心的升级卡 → 用 `IUpgradeableObject` + `UpgradeInventories.forMachine`~~
+- ~~当前 `if (!hasCompatCard() && ...)` 把卡当作「停止 AE 输出」的开关，这个语义与"加速卡"矛盾~~
 
-**权威参考（官方源码，非二手资料）**：`参考模组/参考资料与实现要点/04-AppliedEnergistics2-官方源码-AE2附属开发参考.md` §5「升级卡系统」：
+旧推测选项（已废弃）：
+- ~~① 提升 FE 输出倍率~~
+- ~~② 解锁/增强 FE 输出能力~~ ← 实际裁决的正是这个方向的**最简形式**
+- ~~③ 提升 AE→FE 转换效率~~
 
-| 项 | 内容 |
-| --- | --- |
-| 注册 | `Upgrades.add(ItemLike upgradeCard, ItemLike upgradableObject, int maxSupported)` |
-| 宿主接口 | `IUpgradeableObject`（`getUpgrades()` / `getInstalledUpgrades()` / `isUpgradedWith()`） |
-| 库存工厂 | `UpgradeInventories.forMachine(machineType, maxUpgrades, changeCallback)` — 机器用；`forItem(...)` — 物品用 |
-| 自定义卡 | `Upgrades.createUpgradeCardItem(Item.Properties)`，自动带「能插进哪些机器」的 tooltip |
-| 运行时判断 | `isUpgradedWith(...)` / `getInstalledUpgrades(...)` |
-
-**关键设计选择（需确认，AD-4b）**：文档 §5.3 末尾明确警告——
-
-> 「`Upgrades.add` 注册的是"这张卡能插进哪台机器"，**不是**"机器认哪张卡"。若 void-core 的升级是"消耗 AE 物品来提升等级"而不是"插卡"，那 `Upgrades` 系统**不适用** —— 该用 `MEStorage` 事务。**这两套机制是独立的。**」
-
-因此：
-- 若 FE 卡是**插进核心的升级卡** → 用 `IUpgradeableObject` + `UpgradeInventories.forMachine`
-- 若 FE 卡是**一次性消耗品** → 用 `MEStorage` 事务
-- **当前 `VoidCompatCardItem` 是 `stacksTo(1)` 的持久物品** → 倾向「插卡」语义
-
-**与 AD-0 修复的联动**：当前 `if (!hasCompatCard() && ...)` 把卡当作「停止 AE 输出」的开关，**这个语义与"加速卡"矛盾**。加速卡应当是**增强**（例如提升 FE 输出、提升吞吐），而不是**切断**主功能。这条需要改写。
-
-**待确认的子问题（AD-4b）**：FE 兼容卡装上后具体提供什么？
-- ① 提升 FE 输出倍率（类似加速卡提升速度）
-- ② 解锁/增强 FE 输出能力（没卡不输出 FE，有卡才输出）
-- ③ 提升 AE→FE 转换效率
-- ④ 其它
+**保留的有用信息**（仍然有效）：AE2 `Upgrades` 系统的注册/宿主/工厂方法签名见 `04-AppliedEnergistics2-官方源码-AE2附属开发参考.md` §5。但由于本卡是「输出类型解锁」而非 AE 升级体系的一部分，**不必强行套 `IUpgradeableObject`**——一个普通卡槽 + `hasCompatCard()` 判定即可。
 
 ---
 
@@ -183,22 +165,114 @@ final double overFlow = energy.injectPower(newPower, Actionable.MODULATE);
 
 ---
 
-## AD-4（旧章节，已被上方 AD-4 裁决取代）
+## AD-4 【已裁决 · 修正】FE 兼容卡 = 输出类型解锁卡 ✅
 
-> ⚠️ 本节是裁决前的旧分析，**结论已被 2026-11-27 的 AD-4 裁决取代**。保留仅为记录历史推理。
-> 新裁决：FE 兼容卡 = 类似 AE 加速卡，可插入机器（见上方 AD-4）。
+### 项目负责人裁决（2026-11-27，含一次自我修正）
 
-~~FE 兼容卡：完整实装前的保护~~
+> **FE 卡不是加速卡，而是「输出类型解锁卡」**（负责人原话：'之前我把它理解成类似 AE 加速卡，是我理解错了'）。
 
-~~**这是"幸运的死锁"**：因为装不进去，所以还没爆炸。**一旦有人加了卡槽 UI，立刻变成断电事故。**~~
+| 状态 | 行为 |
+| --- | --- |
+| **不插 FE 卡** | 按原设计向 AE 网络输出 **AE 能量** |
+| **插入 FE 卡** | **解锁 FE 输出能力**，核心可通过 NeoForge `IEnergyStorage` 与其他模组的 FE 储能交互 |
+| **插卡副作用** | **不增加产能、不提高吞吐、不改变成长速度** |
+| **依赖** | **不依赖 Mekanism**。FE 是 NeoForge 内置 API（`net.neoforged.neoforge.energy.IEnergyStorage` + `Capabilities.EnergyStorage`），与任何模组无关 |
 
-| 选项 | 做法 | 成本 | 状态 |
-| --- | --- | --- | --- |
-| **A** | 把 `hasCompatCard()` 从输出分支摘掉，1 行 | 极低 | ✅ 该方案仍正确，理由更新为「加速卡不应切断主功能」 |
-| B. 禁止装卡 | `isItemValid` 恒 false | 低 | ❌ 与 AD-4 裁决冲突（卡必须能插入） |
-| C. 装卡时警告 | 发消息"尚未实装" | 低 | ❌ 与 AD-4 裁决冲突 |
+**AD-4b 裁决：选项 ②——FE 卡解锁 FE 输出能力，无卡不输出 FE。**
+
+### 输出切换语义（负责人确认）
+
+> 插入 FE 卡后**切换输出**——改为 FE 输出，**不再向 AE 网络输出**。
+
+即：**AE 输出与 FE 输出是互斥的**，由「是否插卡」决定当前出口。不是双出口并行。
+
+### 对现有代码的影响
+
+当前实现 `if (!hasCompatCard() && getMainNode().isActive())` 的**方向是对的**（插卡 → 停 AE 输出），符合「切换」语义。但它缺另一半：**插卡后没有任何 FE 产出**。所以问题是「只有一半」，不是「语义反了」。
+
+> 修正：我此前在 VERIFICATION.md 中判定的「违反加速卡语义」**不成立**——既然卡是「输出类型解锁卡」而非加速卡，「插卡停止 AE 输出」是正确的设计。真正缺的是 FE 输出侧实装。
 
 ---
+
+## AD-4c 【关键·必须遵守】AE ↔ FE 能量核算（防止造电/丢电）
+
+### 用户明确指出的实现细节
+
+> AE 和 FE 是两种不同的能量体系。核心不能因为同时支持两种输出，就凭空产生两份能量。
+
+**统一能量核算机制**（负责人要求）：
+
+1. 核心计算**实际产生的能量**（唯一能量源）。
+2. AE 输出和 FE 输出**都从同一个受控能量池扣除**。
+3. FE 与 AE 的**转换比例由配置决定**。
+4. FE 的**模拟提取与实际提取必须正确处理小数、部分提取和取整**，防止造电或丢电。
+
+### 权威参考：Mekanism 的往返取整机制
+
+来源：`参考资料与实现要点/05-Mekanism-FE接入机制.md`（MC 1.21.1 / Mekanism 10.7.19 官方源码）。
+
+**核心原则（原文档 L205 原话）**：
+
+> **永远向下取整到调用方能实际收到的最小单位，宁可少给，绝不白送。**
+
+**问题场景**（L186-190）：设换算率 2.5（1 FE = 2.5 J），调用方请求插入 1 FE：
+
+1. `toInsert = 1 × 2.5 = 2.5` → 截断为 **2 J**
+2. 容器只剩 1 J 空间，`SIMULATE` 告知只能插 1 J
+3. 若不处理，返回 `1 / 2.5 = 0.4 → 0 FE`。但容器实际多了 1 J → **凭空造电**
+4. 正确做法：`convertToAndBack(1)` → `1 J → 0.4 FE → 0 FE → 0 J` → **返回 0，放弃这次操作**
+
+**Mekanism 的往返取整实现**（L194-203）：
+
+```java
+private long convertToAndBack(long joules) {
+    int fe = converter.convertToAsInt(joules);       // J → FE（截断）
+    long result = converter.convertFrom(fe);         // FE → J
+    if (converter.getConversion() >= 1 && result % converter.getConversion() > 0) {
+        return converter.convertFrom(fe - 1);        // 有余数就再降一档
+    }
+    return result;
+}
+```
+
+**提取方向的镜像**（L211-221）：
+
+```java
+long simulatedExtracted = handler.extractEnergy(toExtract, Action.SIMULATE);
+toExtract = convertToAndBack(simulatedExtracted);    // ← 关键：往返夹取
+if (toExtract == 0L) return 0;
+long extracted = handler.extractEnergy(toExtract, action);
+return converter.convertToAsInt(extracted);
+```
+
+官方注释点明后果：不做这步，**「会减少 1.5 FE 但调用方只收到 1 FE」** → 0.5 FE 被凭空销毁。
+
+### 对 void-core 的落地要求
+
+| 要求 | 说明 |
+| --- | --- |
+| 单一能量源 | 核心每 tick 算出 `aePerTick`（唯一产能量），AE/FE 出口都从它扣除 |
+| 互斥出口 | 插卡 → 走 FE；未插卡 → 走 AE。**不并行**，因此不存在「双份能量」 |
+| 换算可配 | 复用现有 `economy.fePerAe`（默认 2.0） |
+| **往返取整必做** | FE 的 `extractEnergy(n, simulate)` 必须先 SIMULATE，再经 `convertToAndBack` 夹取，最后 MODULATE |
+| 亚单位处理 | 当 `fePerAe` 非整数比时（如 2.5），必须按 Mekanism 方式处理余数，否则造电/丢电 |
+| 不引入 Mekanism | 只借用**机制**，FE 侧用 NeoForge 原生 `IEnergyStorage` |
+
+### Mekanism 的 24 个验收用例可复用
+
+原文档 L500-526 给出完整规格表（换算率 2.5、Joules 容量 1000 → FE 容量 400），覆盖：亚单位、部分插入、向下取整、溢出、1:1 快路径、反向换算率。**建议直接作为 void-core FE 输出的单测蓝本。**
+
+关键边界样例：
+
+| 场景 | 调用 | 期望 |
+| --- | --- | --- |
+| 空容器抽 | `extractEnergy(1000)` | **0 FE**（2.5:1 下不足 1 FE） |
+| 空容器推 3 | `receiveEnergy(3)` | **2 FE**（3 FE=7.5J→7J，7J/2.5=2 FE） |
+| 2 J 容器推 | `receiveEnergy(1000)` | **0 FE**（装不下 1 FE=2.5J） |
+
+---
+
+## AD-4（旧章节，已被上方裁决取代）
 
 ## AD-5 供给源的实现范围
 
@@ -232,9 +306,11 @@ final double overFlow = energy.injectPower(newPower, Actionable.MODULATE);
 ```
 ✅ AD-1（AE2 必须安装）—— 已裁决；类加载隔离/软依赖工作全部作废
         ↓
-✅ AD-2（无 ME 网络时输出到其他储能）—— 已裁决；待设计细节 AD-2b
+✅ AD-2（无 ME 网格时输出到其他储能）—— 已裁决；待设计细节 AD-2b
         ↓
-✅ AD-4（FE 卡 = 加速卡，可插入）—— 已裁决；待设计细节 AD-4b
+✅ AD-4（FE 卡 = 输出类型解锁卡）—— 已裁决（含自我修正）；必须配 AD-4c 能量核算
+        ↓
+🔧 AD-4c（AE↔FE 往返取整防造电）—— 机制已明确，待实装（Mekanism 范式）
         ↓
 🔧 AD-0（冷启动悖论）—— 必须修，1 行，与 AD-2 方向一致，不冲突
 

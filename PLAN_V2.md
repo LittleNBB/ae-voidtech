@@ -625,7 +625,7 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 | 4 | `BlockItem` | `voidcore:power_core` | — | 物品形态 |
 | 5 | `BlockEntityType` | `voidcore:power_core` | `blockentity/PowerCoreBlockEntity` | 网格节点、投料、联系度、能量输出、卡槽 |
 | 6 | `Item` | `voidcore:void_core_panel` | `item/VoidCorePanelItem` | 可合成、随身打开 GUI、存 `CoreLink` 组件 |
-| 7 | `Item` | `voidcore:void_compat_card` | `item/VoidCompatCardItem` | **FE 兼容卡 = 类似 AE 加速卡，可插入机器**（已裁决；当前仅 tooltip，见 C7/AD-4） |
+| 7 | `Item` | `voidcore:void_compat_card` | `item/VoidCompatCardItem` | **FE 输出类型解锁卡**（已裁决 AD-4）：不插卡→AE 输出；插卡→切换为 FE 输出。不增产能、不依赖 Mekanism。当前仅 tooltip |
 | 8 | `MenuType` | `voidcore:power_core` | `menu/PowerCoreMenu` | 面板 GUI 容器（无 Slot，只有 `ContainerData`） |
 | 9 | `DataComponentType` | `voidcore:core_link` | `logic/CoreLink` | 面板 ↔ 核心绑定（维度 + 坐标） |
 | 10 | `CreativeModeTab` | `voidcore:main` | `registry/ModCreativeTabs` | 创造标签页，4 项，图标 = `power_core` |
