@@ -1,44 +1,68 @@
-# ARCH_DECISIONS.md — 架构决策清单（需项目负责人裁决）
+# ARCH_DECISIONS.md — 架构决策清单
 
-> M1.5-001 · ROOT 汇总 · 2026-11-27
+> M1.5-001 · ROOT 汇总 · 2026-11-27（2026-11-27 晚更新：AD-1/AD-2/AD-4 已由项目负责人裁决）
 > **性质：只列选项与影响，不替负责人裁决。**
 > 来源：`CONFLICTS.md`（产品分析 Agent）、`ARCH_RESEARCH.md`（架构 Agent）、`VERIFICATION.md`、`PROJECT_AUDIT.md` + ROOT 独立核实的原文证据。
 
 ---
 
-## 0. 为什么需要这份文件
+## 0. 裁决状态总览
 
-任务 B 与任务 C 的两个 Agent 在**同一个问题上给出了相反结论**，且都声称依据 `规划.txt`：
-
-| 问题 | 产品分析 Agent 结论 | 架构 Agent 结论 |
-| --- | --- | --- |
-| AE2 是硬依赖还是软依赖 | **应改为可选**（`规划.txt:243` 要求"无 ME 网络也能运行"） | **保持硬依赖**（`:243` 的"无 ME 网络"指无网格，不是无 AE2；且 `:15` 定位是"AE2 附属"） |
-
-**ROOT 核实结果**：`规划.txt` 全文 15 处提及 AE2 / ME 网络 / 依赖，**从未明确表态 AE2 是否必须安装**。两种解读都能从原文找到支撑，这是真实的语义歧义。
-
-按 M1.5 约束第 3 条「不得擅自决定尚未确认的产品问题」，此处**不可由 Agent 或 ROOT 裁决**，必须由项目负责人决定。
+| # | 决策项 | 状态 | 结论 |
+| --- | --- | --- | --- |
+| **AD-0** | 冷启动悖论 | ✅ **已确认，待修（1 行）** | 官方源码已核实，bug 成立 |
+| **AD-1** | AE2 依赖级别 | ✅ **已裁决** | **AE2 必须安装**（保持 `required`） |
+| **AD-2** | 无 ME 网络时电力去哪 | ✅ **已裁决** | **核心可独立工作，输出到其他储能** |
+| **AD-3** | `pendingUnits` 缓冲 | ⛔ **待裁决** | 击穿「灌不爆」红线 |
+| **AD-4** | FE 兼容卡形态 | ✅ **已裁决** | **类似 AE 加速卡，可插入机器** |
+| AD-5 | 供给源范围 | ⛔ 待裁决 | 依赖 AD-3 |
+| AD-6~10 | 次要项 | ❓ 待裁决 | 不阻塞 |
 
 ---
 
-## AD-0 【最高优先级·非决策·确认即可】冷启动悖论 ⛔
-
-> **这严格来说不是一个决策，而是一个必须修的 bug。列在此处因为它比 AD-1 更紧急，且修复只需 1 行。**
+## AD-0 【必须修】冷启动悖论 ✅ 已用官方源码确认
 
 **问题**：接上 ME 网络后，核心可能**永远不发电**。
 
-**根因**（ROOT 用 `javap -c` 反编译 AE2 19.2.20 实测确认，完整证据链见 `ARCH_RESEARCH.md` 顶部 ROOT 追加章节）：
+**证据链（改用官方源码核实，版本 `neoforge/v19.2.20-2-g67d2a9b08` / 分支 `1.21.1`，与项目的 `19.2.20` 完全一致）**：
 
+`参考模组/Applied-Energistics-2/src/main/java/appeng/me/service/EnergyService.java`：
+
+```java
+// L243-249
+if (this.drainPerTick > 0.0001) {
+    final double drained = this.extractAEPower(this.getIdlePowerUsage(), Actionable.MODULATE, PowerMultiplier.CONFIG);
+    currentlyHasPower = drained >= this.drainPerTick - 0.001;
+} else {
+    currentlyHasPower = this.extractAEPower(0.1, Actionable.SIMULATE, PowerMultiplier.CONFIG) > 0;
+}
+
+// L262-263  必须连续 30 tick 有电才对外公布
+if (this.hasPower && this.ticksSinceHasPowerChange > 30) {
+    this.publicPowerState(true, this.grid);
+}
+
+// L423  isNetworkPowered() 只读缓存字段
+public boolean isNetworkPowered() { return this.publicHasPower; }
 ```
-isActive() = isPowered() && hasGridBooted() && meetsChannelRequirements()
-isPowered() = EnergyService.isNetworkPowered() = 读字段 publicHasPower
-publicHasPower 需要 extractAEPower(0.1, SIMULATE) > 0（因我们 setIdlePowerUsage(0)）
+
+而 `isActive()` = `isPowered() && hasGridBooted() && meetsChannelRequirements()`，`isPowered()` 最终读 `isNetworkPowered()`。
+
+**我们的核心** `setIdlePowerUsage(0)` → `drainPerTick = 0` → 走 else 分支 → 需要能从网络抽出 0.1 AE。空网络抽不出 → `publicHasPower` 永远 false → `isActive()` 永远 false → 我们的 `injectPower` 门禁永远不通过。
+
+**官方对照（`appeng/blockentity/misc/VibrationChamberBlockEntity.java` L247-261）**：
+
+```java
+var grid = node.getGrid();
+var energy = grid.getEnergyService();
+...
+if (energy.injectPower(1, Actionable.SIMULATE) == 0) { ... }   // 只判能注入，不判 isActive
+final double overFlow = energy.injectPower(newPower, Actionable.MODULATE);
 ```
 
-我们的代码要求 `isActive()` 为真才调用 `injectPower()` → **空网络永远不满足 → 永远不注入 → 网络永远空**。
+**振动室全程没有 `isActive()` 门禁**，这就是它能给空网络点火的官方做法。
 
-**决定性对照**：AE2 自家振动室 `VibrationChamberBlockEntity.tickingRequest()` 在注入前**只判 `grid != null`，从不检查 `isActive()`**。
-
-**修复**（1 行）：
+**修复（1 行）**：
 
 ```java
 // PowerCoreBlockEntity.java:156
@@ -46,82 +70,95 @@ publicHasPower 需要 extractAEPower(0.1, SIMULATE) > 0（因我们 setIdlePower
 + if (!hasCompatCard() && getMainNode().getGrid() != null) {
 ```
 
-**影响**：
-- 不修 → ME 接网发电功能**完全不可用**，且表现为"接上了但不发电"，极易被误判为环境问题。
-- 修复后 `isOnline()`（GUI 状态显示）仍受 `isPowered()` 影响，需一并考虑是改用 `grid != null` 还是保留"是否有点火"的语义区分。
-
-**建议**：这是 bug fix 不是新功能，不违反 M1.5「禁止大规模改代码」。建议**立即修**，或至少在跑 T-NET-01 前修，否则测试结论无意义。
+**附带**：`isOnline()`（GUI 状态显示）同样受 `isPowered()` 影响，需一并改为基于 `getGrid() != null`，否则玩家看到「离线」的假象。
 
 ---
 
-## AD-1 【阻塞】AE2 的依赖级别 ⛔
+## AD-1 【已裁决】AE2 依赖级别 ✅
 
-**这是最高优先级决策，它决定架构方向。**
+### 项目负责人裁决（2026-11-27）
 
-### 原文证据（ROOT 逐条核实）
+> **AE2 必须安装。**
 
-| 位置 | 原文 | 倾向 |
-| --- | --- | --- |
-| `规划.txt:15` | 「明确模组定位：**AE2 附属**、虚空发电」 | 硬依赖 |
-| `规划.txt:106` | 「完整测试：安装、存档、升级、多人/单人、**可选依赖**、配置重置」 | 中立（此"可选依赖"指其它兼容模组） |
-| `规划.txt:218` | 「开局可获取，且**无 ME 网络时也能运行**」 | 中立偏软 |
-| `规划.txt:243` | 「**AE 是增强，不是门槛**：无 ME 网络时核心必须可运行，AE 联动负责"自动化与抽取升级"，不负责"能不能开机"」 | **歧义核心** |
+**结论**：
+- `neoforge.mods.toml` 保持 `type = "required"`，**当前正确，不改**。
+- 产品分析 Agent 的「改为软依赖」方案**否决**。
+- 架构 Agent 的解释（「无 ME 网络」指无网格，不是无 AE2）**被采纳为正确解读**。
+- `规划.txt:243`「AE 是增强，不是门槛」的正确含义：**核心可以脱离 ME 网格独立工作**（这是 AD-2），不是「可以不装 AE2」。
 
-### 方案 A：AE2 保持硬依赖（架构 Agent 主张）
+**据此作废的工作**：
+- 类加载隔离（`compat/ae2/` 包 + `GridBridge` 抽象）**不需要做**
+- `ModList.get().isLoaded("ae2")` 判空体系**不需要做**
+- 构建期 `import appeng.*` 校验**不需要做**
+- 现有 `PowerCoreBlockEntity extends AENetworkedBlockEntity` / `PowerCoreBlock extends AEBaseEntityBlock` **保持继承，不改组合**
 
-**解释**：「无 ME 网络」= 玩家没有连接 ME 网格，而不是没有安装 AE2 模组。「AE 是增强」指核心能主动从 ME 抽取物品，这是功能增强；「不是门槛」指网格不是开机前提。
+**保留的低风险优化**：给 `ae2` 依赖加 `ordering = "AFTER"`，确保 AE2 先初始化。
+
+---
+
+## AD-2 【已裁决】无 ME 网络时的输出 ✅
+
+### 项目负责人裁决（2026-11-27）
+
+> **没有 ME 网络时，核心还能独立工作，可以输出到其他储能的地方。**
+
+**结论**：
+- 核心**不依赖** `isActive()` 才能发电（与 AD-0 修复方向一致）。
+- 未接 ME 网格时：**输出到其他储能**（FE 电池、其他模组的 `IEnergyStorage` 方块等）。
+- 也就是说 FE 不是「可选的第二模式」，而是**基础输出能力之一**。
+
+**实现要点**（待设计确认，见 AD-4）：
+- 输出优先级待定：有 ME 网格 → 注入 AE；无 ME 网格 → 输出 FE 到相邻储能。
+- 「输出到其他储能」的具体机制：主动推送相邻 `IEnergyStorage`，还是被动等抽取？**`规划.txt` 未明确，需确认**（见下方 AD-2b）。
+- 与 `规划.txt:218`「FE 兼容从可选插件提升为 1.0 必带」一致 ✅
+
+**待确认的子问题（AD-2b）**：输出到相邻储能的方式——
+- ① 主动推送到相邻 FE 方块（每 tick 尝试 insert）
+- ② 自身暴露 `IEnergyStorage` capability，等别人来抽
+- ③ 两者都做
+
+---
+
+## AD-4 【已裁决】FE 兼容卡 = 类似 AE 加速卡 ✅
+
+### 项目负责人裁决（2026-11-27）
+
+> **FE 兼容卡类似于 AE 中的加速卡，可以插入机器。**
+
+**结论**：
+- FE 兼容卡不是「装了切换模式的开关」，而是**可插拔的升级卡**。
+- 语义对齐 AE2 的 `Upgrades` 系统：插进机器 → 提供某种加成/能力 → 可取出。
+
+**权威参考（官方源码，非二手资料）**：`参考模组/参考资料与实现要点/04-AppliedEnergistics2-官方源码-AE2附属开发参考.md` §5「升级卡系统」：
 
 | 项 | 内容 |
 | --- | --- |
-| 改动 | `toml` 保持 `type="required"`，**零改动**（仅建议加 `ordering="AFTER"`） |
-| 工作量 | 极小 |
-| 风险 | 低。但如果用户原意是软依赖，则全部 AE2 解耦工作要重做 |
-| 对齐 ``:15`` | ✅ 完全对齐「AE2 附属」定位 |
-| 对齐 `:243` | ⚠️ 需要对"门槛"做窄解释 |
-| 待修 | 「无网格时零输出」的问题仍需解决（见 AD-2） |
+| 注册 | `Upgrades.add(ItemLike upgradeCard, ItemLike upgradableObject, int maxSupported)` |
+| 宿主接口 | `IUpgradeableObject`（`getUpgrades()` / `getInstalledUpgrades()` / `isUpgradedWith()`） |
+| 库存工厂 | `UpgradeInventories.forMachine(machineType, maxUpgrades, changeCallback)` — 机器用；`forItem(...)` — 物品用 |
+| 自定义卡 | `Upgrades.createUpgradeCardItem(Item.Properties)`，自动带「能插进哪些机器」的 tooltip |
+| 运行时判断 | `isUpgradedWith(...)` / `getInstalledUpgrades(...)` |
 
-### 方案 B：AE2 改为软依赖（产品分析 Agent 主张）
+**关键设计选择（需确认，AD-4b）**：文档 §5.3 末尾明确警告——
 
-**解释**：「AE 是增强，不是门槛」= 玩家可以不装 AE2 也能玩本模组；「无 ME 网络时核心必须可运行」= 无 AE2 时退化为独立运行。
+> 「`Upgrades.add` 注册的是"这张卡能插进哪台机器"，**不是**"机器认哪张卡"。若 void-core 的升级是"消耗 AE 物品来提升等级"而不是"插卡"，那 `Upgrades` 系统**不适用** —— 该用 `MEStorage` 事务。**这两套机制是独立的。**」
 
-| 项 | 内容 |
-| --- | --- |
-| 改动 | `toml` 改 `type="optional"`；**必须**做类加载隔离（组合替代继承 + `compat/ae2/` 包） |
-| 工作量 | 大（`ARCH_RESEARCH.md` §3.6 估算：2 大类重构 + 新增 4–5 类 + 双环境验证） |
-| 风险 | 中高。`newBlockEntity`/`getTicker` 是最易引入 NPE 的地方 |
-| 对齐 ``:15`` | ⚠️ 「AE2 附属」通常隐含需本体 |
-| 对齐 `:243` | ✅ 字面完全对齐 |
-| 附带收益 | 玩家群体更大（不装 AE2 也能用）；符合"替代所有发电"的通用性目标 |
+因此：
+- 若 FE 卡是**插进核心的升级卡** → 用 `IUpgradeableObject` + `UpgradeInventories.forMachine`
+- 若 FE 卡是**一次性消耗品** → 用 `MEStorage` 事务
+- **当前 `VoidCompatCardItem` 是 `stacksTo(1)` 的持久物品** → 倾向「插卡」语义
 
-### ROOT 的技术判断（仅供参考，不构成裁决）
+**与 AD-0 修复的联动**：当前 `if (!hasCompatCard() && ...)` 把卡当作「停止 AE 输出」的开关，**这个语义与"加速卡"矛盾**。加速卡应当是**增强**（例如提升 FE 输出、提升吞吐），而不是**切断**主功能。这条需要改写。
 
-- **技术上两者都可行**。方案 B 我已经用 javap 验证了关键前提：`GridHelper.createManagedNode(T, IGridNodeListener<T>)` 接受**任意泛型 T**，不需要继承 `AENetworkedBlockEntity` → 组合方案成立。
-- **成本差异显著**：方案 A 约 0 人日，方案 B 约 3–5 人日（含双环境验证）。
-- **产品一致性**：`规划.txt:218` 说「FE 兼容从可选插件提升为 1.0 必带——否则"替代其他发电"这句话不成立」。同样的逻辑，若目标是"替代所有发电"，AE2 也该是增强而非门槛。**这条论证支持方案 B**。
-- 但 `:15` 的「AE2 附属」标签支持方案 A。
-
-**结论：证据两边都有，必须你定。**
+**待确认的子问题（AD-4b）**：FE 兼容卡装上后具体提供什么？
+- ① 提升 FE 输出倍率（类似加速卡提升速度）
+- ② 解锁/增强 FE 输出能力（没卡不输出 FE，有卡才输出）
+- ③ 提升 AE→FE 转换效率
+- ④ 其它
 
 ---
 
-## AD-2 【阻塞】无 ME 网格时，电力去哪 ⛔
-
-**前提：无论 AD-1 怎么定，「核心不接 ME 网格时必须能产出点什么」都成立**（`:243` 明确要求"无 ME 网络时核心必须可运行"，当前实现是"可运行但零产出"，不达标）。
-
-| 选项 | 描述 | 优点 | 缺点 |
-| --- | --- | --- | --- |
-| **A. 内部能量缓冲** | 核心自存能量，GUI 显示存量；接网络或装 FE 卡才输出 | 符合"核心内部积累"叙事；实现干净 | 满即浪费；需设计溢出处理 |
-| **B. 无网格时输出 FE** | FE 为基础输出，AE 是高效出口 | 最实用；能直接喂别的机器 | 削弱 FE 卡的独立意义 |
-| **C. 只成长不发电** | 联系度照涨，发电需接网/装卡 | 最简单 | 「可运行」退化为「能转但不发电」，语义存疑 |
-| **D. 推送到相邻 FE 方块** | 自动 insert 邻居 `IEnergyStorage` | 实现最简 | 违背"不主动推送"既有决策 |
-
-**与 `:218` 的关系**：`:218` 说 FE「从可选插件提升为 1.0 必带」，暗示 FE 是重要出口 → 倾向 A 或 B。
-
-**架构 Agent 的倾向**：A + B 组合。**产品分析 Agent 未表态。**
-
----
-
-## AD-3 `pendingUnits` 缓冲的处置 ⛔
+## AD-3 【待裁决】`pendingUnits` 缓冲 ⛔
 
 **这是机制级缺陷，两个 Agent 独立发现同一问题。**
 
@@ -146,17 +183,20 @@ publicHasPower 需要 extractAEPower(0.1, SIMULATE) > 0（因我们 setIdlePower
 
 ---
 
-## AD-4 FE 兼容卡：完整实装前的保护 ⛔（建议立即处理）
+## AD-4（旧章节，已被上方 AD-4 裁决取代）
 
-**这是"幸运的死锁"**：因为装不进去，所以还没爆炸。**一旦有人加了卡槽 UI，立刻变成断电事故。**
+> ⚠️ 本节是裁决前的旧分析，**结论已被 2026-11-27 的 AD-4 裁决取代**。保留仅为记录历史推理。
+> 新裁决：FE 兼容卡 = 类似 AE 加速卡，可插入机器（见上方 AD-4）。
 
-| 选项 | 做法 | 成本 | 评价 |
+~~FE 兼容卡：完整实装前的保护~~
+
+~~**这是"幸运的死锁"**：因为装不进去，所以还没爆炸。**一旦有人加了卡槽 UI，立刻变成断电事故。**~~
+
+| 选项 | 做法 | 成本 | 状态 |
 | --- | --- | --- | --- |
-| **A（两个 Agent 都推荐）** | 把 `hasCompatCard()` 从输出分支摘掉，1 行；AE 输出无条件走 | 极低 | ✅ 覆盖所有绕过路径（NBT 注入、未来 UI、他模组注入） |
-| B. 禁止装卡 | `isItemValid` 恒 false | 低 | 安全但是"安全假象"，未解决根本问题 |
-| C. 装卡时警告 | 发消息"尚未实装" | 低 | 仍会断电 |
-
-**建议**：采纳 A。这属于"故障保护"而非"新功能"，不与 M1.5 的「禁止大规模改代码」冲突（1 行）。
+| **A** | 把 `hasCompatCard()` 从输出分支摘掉，1 行 | 极低 | ✅ 该方案仍正确，理由更新为「加速卡不应切断主功能」 |
+| B. 禁止装卡 | `isItemValid` 恒 false | 低 | ❌ 与 AD-4 裁决冲突（卡必须能插入） |
+| C. 装卡时警告 | 发消息"尚未实装" | 低 | ❌ 与 AD-4 裁决冲突 |
 
 ---
 
@@ -181,40 +221,43 @@ publicHasPower 需要 extractAEPower(0.1, SIMULATE) > 0（因我们 setIdlePower
 | --- | --- | --- | --- |
 | AD-6 | `mod_id` 是否从 `voidcore` 改 | 改 / 不改 | 不可逆，越早越便宜。`规划.txt:148` 中文名「AE虚空科技」，英文建议「AE2 Void Tech」 |
 | AD-7 | 吞吐参数是否可配置 | 是 / 否 | 关系 `规划.txt` 阶段3「作者不改代码就能 retune」；`ARCH_RESEARCH.md` 与 `CONFLICTS.md` 都提到 |
-| AD-8 | 是否加构建期 import 校验 | 是 / 否 | 防止 `import appeng.*` 解耦随时间腐化（仅 AD-1 选 B 时需要） |
+| ~~AD-8~~ | ~~构建期 import 校验~~ | **已作废** | AD-1 裁决 AE2 必须安装 → 无需类加载隔离 → 无需此校验 |
 | AD-9 | `CoreMath` 是否补 JUnit | 是 / 否 | 纯函数、零 MC 依赖，单测成本极低（`VERIFICATION.md` 43 条用例中 6 条是公式） |
 | AD-10 | 原理文本（`principleKey`）位置 | GUI 内 / tooltip / 暂不做 | 原构想明确要求，当前零调用 |
 
 ---
 
-## 决策依赖图
+## 决策依赖图（2026-11-27 晚更新，已反映裁决）
 
 ```
-AD-1（AE2 依赖级别）⛔
-  ├─ 选 A（硬依赖）→ AD-8 作废；AD-2 仍须解决
-  └─ 选 B（软依赖）→ 必须先做类加载隔离，AD-8 建议开
+✅ AD-1（AE2 必须安装）—— 已裁决；类加载隔离/软依赖工作全部作废
         ↓
-AD-2（无网格输出）⛔ ──→ 决定 FE 是否成为基础输出
+✅ AD-2（无 ME 网络时输出到其他储能）—— 已裁决；待设计细节 AD-2b
         ↓
-AD-3（pendingUnits 缓冲）⛔ ──→ 必须与「供给适配器」同时做
+✅ AD-4（FE 卡 = 加速卡，可插入）—— 已裁决；待设计细节 AD-4b
         ↓
-AD-5（供给源范围）──→ 决定 AD-3 的实现规模
-        ↓
-AD-4（FE 卡保护）── 独立，可立即做（1 行）
+🔧 AD-0（冷启动悖论）—— 必须修，1 行，与 AD-2 方向一致，不冲突
 
-AD-6 / AD-7 / AD-9 / AD-10 ── 与上述解耦，可并行或后置
+⛔ AD-3（pendingUnits 缓冲）—— 仍待裁决
+        ↓
+⛔ AD-5（供给源范围）—— 仍待裁决
+
+❓ AD-2b / AD-4b / AD-6 / AD-7 / AD-9 / AD-10 —— 待确认，不阻塞 AD-0
 ```
 
-**阻塞链**：AD-1 → AD-2 → AD-3 → AD-5。**这四项未决前，任何核心机制改动都不应开工。**
+**当前可开工**：AD-0 修复（bug fix）+ AD-2b/AD-4b 设计。
+**仍阻塞**：AD-3 / AD-5 未决前，核心机制重构（吞吐驱动改造）不应开工。
 
 ---
 
-## 可以立即做的事（不依赖任何裁决）
+## 可以立即做的事
 
 | 事项 | 理由 | 风险 |
 | --- | --- | --- |
 | ✅ **已做**：Git 基线（`e9b78f7`） | 已完成 | 无 |
 | ✅ **已做**：`.gitignore` | 已完成（`run/`、`build/` 已排除） | 无 |
-| 补 `CoreMath` JUnit | 纯函数，与所有决策无关；43 条验证用例中 6 条公式类可自动化 | 极低 |
-| 跑 `VERIFICATION.md` 的快速冒烟路径（步 1–9，不需 AE2） | 摸清现状，不改代码 | 无 |
-| 实现 AD-4 的 1 行保护 | 故障保护，非新功能 | 极低 |
+| ✅ **已做**：AD-1/AD-2/AD-4 裁决入档 | 已完成 | 无 |
+| **修 AD-0 冷启动**（1 行） | bug fix；官方源码已确认；不修则接网功能完全不可用 | 极低 |
+| **设计 AD-2b / AD-4b** | 裁决已下，需要具体机制设计 | 无（只写设计） |
+| 补 `CoreMath` JUnit | 纯函数，与所有决策无关 | 极低 |
+| 跑 `VERIFICATION.md` 快速冒烟步 1–9 | 摸清现状，不改代码 | 无 |

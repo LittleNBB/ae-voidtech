@@ -625,7 +625,7 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 | 4 | `BlockItem` | `voidcore:power_core` | — | 物品形态 |
 | 5 | `BlockEntityType` | `voidcore:power_core` | `blockentity/PowerCoreBlockEntity` | 网格节点、投料、联系度、能量输出、卡槽 |
 | 6 | `Item` | `voidcore:void_core_panel` | `item/VoidCorePanelItem` | 可合成、随身打开 GUI、存 `CoreLink` 组件 |
-| 7 | `Item` | `voidcore:void_compat_card` | `item/VoidCompatCardItem` | AE→FE 兼容卡（当前仅 tooltip，见 C7） |
+| 7 | `Item` | `voidcore:void_compat_card` | `item/VoidCompatCardItem` | **FE 兼容卡 = 类似 AE 加速卡，可插入机器**（已裁决；当前仅 tooltip，见 C7/AD-4） |
 | 8 | `MenuType` | `voidcore:power_core` | `menu/PowerCoreMenu` | 面板 GUI 容器（无 Slot，只有 `ContainerData`） |
 | 9 | `DataComponentType` | `voidcore:core_link` | `logic/CoreLink` | 面板 ↔ 核心绑定（维度 + 坐标） |
 | 10 | `CreativeModeTab` | `voidcore:main` | `registry/ModCreativeTabs` | 创造标签页，4 项，图标 = `power_core` |
@@ -892,7 +892,9 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 | 15 | 资源完整性 | ✅ | 19 个资源文件，零 PNG，模型引用原版贴图 `[静态]` |
 | 16 | 文档基础 | ✅ | `PROJECT_AUDIT.md` / `RISKS.md` / `STATUS.md` / `NOTES.md` / `README.md` / `CONFLICTS.md` / 本文档 |
 
-**框架骨架的判定（诚实结论）**：M1 完成了「能编译、能启动、能注册、能走 UI 路径」的**骨架**，但 `规划.txt` 的 **P0 一条都没验收**：① 无 ME 网络也能运行 ✗（AE2 硬依赖）；② 吞吐驱动 ✗（输入驱动）；③ 三段供需曲线 ✗（无时代概念）；④ FE 必带 ✗（空壳）。
+**框架骨架的判定（诚实结论，2026-11-27 更新）**：M1 完成了「能编译、能启动、能注册、能走 UI 路径」的**骨架**，但 `规划.txt` 的 **P0 仍未验收**：① 无 ME 网络也能运行 ✗（当前无网格时零输出；已裁决应输出到其他储能）；② 吞吐驱动 ✗（输入驱动）；③ 三段供需曲线 ✗（无时代概念）；④ FE 必带 ✗（空壳）。
+
+> ✅ **已裁决澄清（2026-11-27）**：① 的「无 ME 网络」指**没有连接 ME 网格**，不是「没有安装 AE2」。AE2 作为模组**必须安装**（`type="required"` 正确）。核心需在无网格时输出到其他储能。
 
 ## 3.2 按 规划.txt 阶段划分的待办任务
 
@@ -925,7 +927,7 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 | **T2-1** | **吞吐驱动改造：核心主动取供给**（新增供给源抽象 + tick 级主动抽取） | T1-1 | `规划.txt:266-268`、`:296`；冲突 C2/C15 |
 | **T2-2** | **删除「超额输入产生收益」通道**（供给缓存容量由吞吐上限派生） | T2-1 | `规划.txt:268`、`:293`；冲突 C3 |
 | **T2-3** | **输出公式重写**：`输出 = 实际吞吐 × 联系 × 升级倍率 × 模块倍率` | T2-1 | `规划.txt:258-260`；冲突 C2 |
-| **T2-4** | **AE 依赖降级为 optional + AE 缺失分支** | 无 | `规划.txt:243`、`:218`；冲突 C1 |
+| **T2-4** | ~~AE 依赖降级为 optional + AE 缺失分支~~ | — | ✅ **已废止（2026-11-27 裁决）**：AE2 必须安装，不做降级。见 ARCH_DECISIONS.md AD-1 |
 | T2-5 | 供给耗尽平滑下降（不报错不崩溃） | T2-3 | `规划.txt:294` |
 | T2-6 | 三种供给方式（手动/容器/AE）输出一致性实现 | T2-1 | `规划.txt:296` |
 | T2-7 | **瓶颈三态诊断 UI**（吞吐受限/供给不足/联系偏低 + 三个数值） | T2-3 | `规划.txt:287-289`、`:520`；冲突 C16 |
@@ -1095,7 +1097,7 @@ M1.5 是**文档阶段**，不是开发阶段。以下禁令对本次任务与�
 | 编号 | 问题 | 可选项 | 影响 | 建议倾向 |
 | --- | --- | --- | --- | --- |
 | **Q1** | 项目 `mod_id` 与包名是否随名称改为「AE虚空科技 / AE2 Void Tech」？ | A) 只改显示名（`mod_name`/`displayName`/lang），`mod_id` 保持 `voidcore`、包保持 `dev.voidcore`<br>B) 显示名 + `mod_id` + 包名全部改（如 `aevoidtech` / `dev.aevoidtech`）<br>C) 全部保持 `voidcore` / `Void Core` | B 最彻底但成本最高：改 `@Mod`、toml、全部 `ResourceLocation` 命名空间、`assets/`+`data/` 目录、全部 lang key 前缀、3 配方、2 loot_table、2 tag、README、脚本。**发布后不可改** | **待定**。技术上 A 成本最低且满足 `规划.txt:167`「命名即承诺」的对外表达；B 需在首次发布前一次性完成。**这是不可逆决策，必须产品拍板** |
-| **Q2** | AE2 从硬依赖降为 optional 后，「无 ME 网络时」电力去哪？ | A) 只进内部缓冲，装满即停（有上限）<br>B) FE 出口（需装兼容卡或默认开）<br>C) 专门的「虚空储能方块」（新方块） | 决定 `规划.txt:243/:218` 能否成立；A 最简但玩家看不到电；B 与 FE 必带联动；C 属新增内容（需批准） | **待定**（倾向 B，因为 FE 本来就是 1.0 必带，且不需要新方块） |
+| **Q2** | ✅ **已裁决（2026-11-27）**：无 ME 网络时，核心**可独立工作，输出到其他储能的地方**（FE 电池等 `IEnergyStorage` 方块） | 原选项 A 内部缓冲 / B FE 出口 / C 新增储能方块 | **裁决 = B 方向**（输出到其他储能）。待确认子问题 AD-2b：主动推送到相邻 FE 方块，还是暴露 capability 等抽取 | **已定** |
 | **Q3** | `规划.txt:235/:225` 的「低 / 中 / 高三种配置」指什么？ | A) 玩家用升级/模块自由组成的三种配置（同一核心，不同进度）<br>B) 整合包作者预设的三档（**但预设已被 `规划.txt:439` 取消**）<br>C) 三个时代的对应配置（Ⅰ/Ⅱ/Ⅲ） | 决定阶段2 验收如何执行；B 与第四章 R1 冲突，基本可排除 | **待定**（A 与 C 可以同时成立：三种进度配置 ≈ 三个时代的配置。倾向 A+C 合并解释） |
 | **Q4** | 开局入口的具体材料清单（不依赖 AE2 中期材料，但 `规划.txt` 未给清单） | A) 保留三层压缩仪式，只换材料（铁/铜/燧石/黑曜石/红石类）<br>B) 仪式保留，但改为「任意 6 种不同物品」<br>C) 另开一条开局入口（如工作台配方），仪式留给后期 | 决定 `规划.txt:204`/`:218`/`:226` 能否成立；决定 `GenesisHandler` 是否重写 | **待定**（A 改动最小、保留仪式手感；B 最开放但削弱仪式感） |
 | **Q5** | 供给缓存容量与吞吐上限的关系 | A) 缓存 = 吞吐上限 × 固定秒数（如 5 秒）<br>B) 缓存 = 吞吐上限 × 可升级倍数（作为「便利」分支内容）<br>C) 完全无缓存（每 tick 现取，最严格） | 决定 C3 的整改方式与「灌不爆」的数学边界；B 会给便利分支一个明确内容位 | **待定**（B 最能同时满足 `规划.txt:268` 与「便利分支有事可做」） |
@@ -1131,7 +1133,7 @@ M1.5 是**文档阶段**，不是开发阶段。以下禁令对本次任务与�
 
 | 编号 | 主题 | 结论 | 落地任务 |
 | --- | --- | --- | --- |
-| C1 | AE2 硬依赖 vs AE 是增强 | 改 `type="optional"` + AE 缺失分支 + 非 AE 电力出口 | T2-4、T2-8（依赖 Q2） |
+| C1 | AE2 硬依赖 vs AE 是增强 | ✅ **已裁决（2026-11-27）**：AE2 **必须安装**，`type="required"` 保持不变。「AE 是增强」指核心可主动从 ME 抽取 + 无 ME 网格时可独立工作，**不**指可不装 AE2 | 无需改动；仅建议加 `ordering="AFTER"` |
 | C2 | 输入驱动 vs 吞吐驱动 | 公式与成长driver 全部重写为吞吐驱动 | T2-1、T2-3 |
 | C3 | `pendingUnits` 击穿「灌不爆」 | 供给缓存由吞吐上限派生，不得成为收益通道 | T2-2（依赖 Q5） |
 | C4 | 三分支 vs bandwidth/contact/output | 改吞吐/联系/便利三支，`output` 并入或删除 | T3-4 |

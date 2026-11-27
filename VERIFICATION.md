@@ -381,7 +381,10 @@ NBT 键：`contact` / `ema` / `pending` / `waste` / `upg`(IntArray) / `card` / `
 
 ---
 
-## I. FE 兼容卡故障保护（T-FE）
+## I. FE 兼容卡（T-FE）
+
+> ✅ **2026-11-27 裁决澄清**：FE 兼容卡 = **类似 AE 加速卡，可插入机器**（ARCH_DECISIONS.md AD-4）。
+> 加速卡语义是「插入后**增强**某项能力」，**不是**「装上就切断主功能」。因此当前 `if (!hasCompatCard() && ...)` 把卡当作断电开关，**与产品语义矛盾，是必须修的 bug**（不只是"未实装"）。
 
 现状：装上卡 → 停止 AE 输出；`feStored` 不参与计算；无 FE capability；无法装卡。详见 `ARCH_RESEARCH.md` §6。
 
@@ -391,10 +394,10 @@ NBT 键：`contact` / `ema` / `pending` / `waste` / `upg`(IntArray) / `card` / `
 | 前置 | 已接网，正在发电；设法把兼容卡放进卡槽（当前无 GUI 槽 → 需临时手段） |
 | 操作 | 放入卡，观察 |
 | 预期（当前实现） | AE 输出**归零**，`feStored` 不变（因为根本没有 FE 逻辑） |
-| 预期（正确行为） | 应当产出 FE，或有明确提示 |
+| 预期（产品要求，已裁决） | 加速卡应**增强**而非切断：AE 输出应保持或增强，并/或产出 FE |
 | 判定 | 能量元件不再增长；无任何 FE 产出 |
-| 状态 | 🐛 **已知缺陷**（`PowerCoreBlockEntity.java:156`） |
-| 建议 | 完整实装前，把 `hasCompatCard()` 从输出分支移除（1 行），避免断电 |
+| 状态 | 🐛 **已知缺陷**（`PowerCoreBlockEntity.java:156`），且**违反 AD-4 裁决语义** |
+| 修复 | 把 `hasCompatCard()` 从输出分支摘掉（1 行），见 AD-0/AD-4 |
 
 ### T-FE-02 🐛 卡装上后模式显示「FE」但无实际功能
 | 字段 | 内容 |
@@ -411,9 +414,10 @@ NBT 键：`contact` / `ema` / `pending` / `waste` / `upg`(IntArray) / `card` / `
 | 前置 | 手里有兼容卡 |
 | 操作 | 尝试各种方式放入核心（右键、GUI、漏斗） |
 | 预期（当前） | **全部失败**：GUI 无槽位、`quickMoveStack` 返回 EMPTY、`feed()` 拒收、未注册 `ItemHandler` capability |
+| 预期（产品要求，已裁决 AD-4） | **必须能插入**（加速卡语义）→ 需 `IUpgradeableObject` + `UpgradeInventories.forMachine`（官方参考：`参考资料与实现要点/04-...md` §5） |
 | 判定 | 卡始终在背包 |
-| 状态 | 🐛 已知（`PowerCoreMenu.java:152-156`） |
-| 备注 | 这个"缺陷"目前恰好避免了 T-FE-01 的断电事故 |
+| 状态 | 🐛 **已知缺陷**（`PowerCoreMenu.java:152-156`），**违反 AD-4 裁决** |
+| 备注 | 这个"缺陷"目前恰好避免了 T-FE-01 的断电事故，但不能依赖它 |
 
 ### T-FE-04 卡破坏时掉出
 | 字段 | 内容 |
