@@ -1,0 +1,204 @@
+package dev.voidcore.menu;
+
+import dev.voidcore.VoidCoreConfig;
+import dev.voidcore.blockentity.PowerCoreBlockEntity;
+import dev.voidcore.logic.UpgradeTree;
+import dev.voidcore.registry.ModBlocks;
+import dev.voidcore.registry.ModMenus;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ContainerData;
+import net.minecraft.world.inventory.SimpleContainerData;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * 发电核心 GUI 容器（PLAN §7.3 / §7.5）。
+ *
+ * <p>M1 没有实际 {@code Slot}：只靠 {@link ContainerData} 的 8 个 int 同步显示值
+ * （联系度、投料速度、AE/t、输出模式、前 4 个升级等级），升级按钮走
+ * {@link #clickMenuButton}（vanilla 自带 {@code ServerboundContainerButtonClickPacket}，
+ * **不需要**自定义网络包）。</p>
+ *
+ * <p>数据槽布局（下标 = {@link #DATA_*} 常量）：
+ * {@code [contactPermille, emaRateMilli, aePerTickX100, aeMode, level0..level3]}。</p>
+ */
+public class PowerCoreMenu extends AbstractContainerMenu {
+
+    public static final int DATA_CONTACT = 0;
+    public static final int DATA_EMA_RATE = 1;
+    public static final int DATA_AE_PER_TICK = 2;
+    public static final int DATA_MODE = 3;
+    public static final int DATA_LEVEL_0 = 4;
+    /** 0..3 + 5 个升级等级（含 M2 预留的 idle/module），留 9 槽避免 M2 加行时越界。 */
+    public static final int DATA_COUNT = 9;
+
+    /** 输出模式（{@link #DATA_MODE} 的取值）。 */
+    public static final int MODE_AE = 0;
+    public static final int MODE_FE = 1;
+    public static final int MODE_OFFLINE = 2;
+
+    /** 服务端用：核心位置（客户端也用它去 client level 里找位置做距离校验）。 */
+    private final BlockPos corePos;
+    /** 仅服务端非 null：升级按钮的处理需要真正的 BE。 */
+    @Nullable
+    private final PowerCoreBlockEntity core;
+    private final ContainerData data;
+
+    /** 服务端构造（{@code SimpleMenuProvider} 用）。 */
+    public PowerCoreMenu(int containerId, Inventory playerInventory, PowerCoreBlockEntity core) {
+        this(containerId, playerInventory, core.getBlockPos(), new CoreData(core), core);
+    }
+
+    /**
+     * 客户端构造，由 {@code IMenuTypeExtension.create(PowerCoreMenu::new)} 调用：
+     * 从 buffer 里读回核心坐标，再用 {@code SimpleContainerData} 接收同步值。
+     *
+     * <p>注意：入参类型写成 {@link FriendlyByteBuf}（而不是 {@code RegistryFriendlyByteBuf}），
+     * 这样方法引用对两种 SAM 签名都兼容。</p>
+     */
+    public PowerCoreMenu(int containerId, Inventory playerInventory, FriendlyByteBuf buf) {
+        this(containerId, playerInventory, buf.readBlockPos(), new SimpleContainerData(DATA_COUNT), null);
+    }
+
+    private PowerCoreMenu(int containerId, Inventory playerInventory, BlockPos corePos,
+                          ContainerData data, @Nullable PowerCoreBlockEntity core) {
+        super(ModMenus.POWER_CORE.get(), containerId);
+        this.corePos = corePos;
+        this.core = core;
+        this.data = data;
+        for (int i = 0; i < DATA_COUNT; i++) {
+            final int index = i;
+            this.addDataSlot(new net.minecraft.world.inventory.DataSlot() {
+                @Override
+                public int get() {
+                    return data.get(index);
+                }
+
+                @Override
+                public void set(int value) {
+                    data.set(index, value);
+                }
+            });
+        }
+    }
+
+    public BlockPos getCorePos() {
+        return corePos;
+    }
+
+    public int getData(int index) {
+        return data.get(index);
+    }
+
+    /**
+     * 升级按钮：{@code id} = 节点下标（{@link UpgradeTree#indexOf(String)}）。
+     *
+     * <p>这是 M1 的升级入口（PLAN §7.5）：客户端按钮只调
+     * {@code minecraft.gameMode.handleInventoryButtonClick(containerId, id)}，
+     * vanilla 的 {@code ServerboundContainerButtonClickPacket} 会把它送到这里，
+     * **不需要**自定义网络包。</p>
+     *
+     * <p>判定与扣料全部委托给 {@code PowerCoreBlockEntity#tryUpgrade}（服务端权威，PLAN §7.1）；
+     * 本方法只做「越界 / 未绑定核心 / BE 已被移除」的防御检查。</p>
+     *
+     * @return {@code true} = 升级成功（vanilla 用它决定是否需要额外同步）
+     */
+    @Override
+    public boolean clickMenuButton(Player player, int id) {
+        if (player == null || this.core == null) {
+            return false; // 客户端实例：永远不该走到这里（clickMenuButton 只在服务端被调）
+        }
+        if (id < 0 || id >= UpgradeTree.all().size()) {
+            return false; // 越界按钮 id（防伪造包）
+        }
+        if (this.core.isRemoved() || !this.core.getBlockPos().equals(this.corePos)) {
+            return false; // BE 已被移除/移动：绑定已经失效
+        }
+        return this.core.tryUpgrade(UpgradeTree.all().get(id).id(), player);
+    }
+
+    /**
+     * 容器有效性（PLAN §7.3）：玩家存活 + 核心 BE 有效 + 距离 ≤ {@code link.maxDistance}
+     * （0 = 只判 BE 有效）。
+     */
+    @Override
+    public boolean stillValid(Player player) {
+        if (!player.isAlive()) {
+            return false;
+        }
+        // 服务端用 BE 自己的维度（跨维度开窗时 player.level() 里没有核心方块）；
+        // 客户端实例 core == null，退回玩家所在维度（客户端不做关闭判定）。
+        Level level = this.core != null ? this.core.getLevel() : player.level();
+        if (level == null || !level.getBlockState(corePos).is(ModBlocks.POWER_CORE.get())) {
+            return false;
+        }
+        if (level != player.level()) {
+            // 跨维度：开窗时 VoidCorePanelItem 已按 link.crossDimension 校验过，这里不再用距离判定。
+            return true;
+        }
+        double maxDistance = VoidCoreConfig.LINK_MAX_DISTANCE.get();
+        if (maxDistance <= 0.0D) {
+            return true;
+        }
+        return player.distanceToSqr(Vec3.atCenterOf(corePos)) <= maxDistance * maxDistance;
+    }
+
+    /** M1 无 Slot，快速移动永远是空操作。 */
+    @Override
+    public ItemStack quickMoveStack(Player player, int index) {
+        return ItemStack.EMPTY;
+    }
+
+    /** 服务端数据源：从 BE 读值；{@code set} 是客户端回传方向，服务端忽略（状态只由服务端改）。 */
+    private static final class CoreData implements ContainerData {
+
+        private final PowerCoreBlockEntity core;
+
+        CoreData(PowerCoreBlockEntity core) {
+            this.core = core;
+        }
+
+        @Override
+        public int get(int index) {
+            return switch (index) {
+                case DATA_CONTACT -> core.getContactPermille();
+                case DATA_EMA_RATE -> (int) Math.round(core.getEmaRate() * 1000.0D);
+                case DATA_AE_PER_TICK -> (int) Math.round(core.getAePerTick() * 100.0D);
+                case DATA_MODE -> modeOf(core);
+                default -> {
+                    int nodeIndex = index - DATA_LEVEL_0;
+                    yield nodeIndex >= 0 && nodeIndex < UpgradeTree.size()
+                            ? core.getLevels()[nodeIndex] : 0;
+                }
+            };
+        }
+
+        @Override
+        public void set(int index, int value) {
+            // 客户端回包方向，服务端不做写回。
+        }
+
+        @Override
+        public int getCount() {
+            return DATA_COUNT;
+        }
+
+        /**
+         * 输出模式（PLAN §5.7 / §6.5）：装兼容卡 → FE（AE 直出停用）；已接网 → AE；否则 OFFLINE。
+         *
+         * <p>只在服务端被调用（{@code ContainerData} 的服务端实例），客户端拿到的是同步值。</p>
+         */
+        private static int modeOf(PowerCoreBlockEntity core) {
+            if (core.hasCompatCard()) {
+                return MODE_FE;
+            }
+            return core.isOnline() ? MODE_AE : MODE_OFFLINE;
+        }
+    }
+}

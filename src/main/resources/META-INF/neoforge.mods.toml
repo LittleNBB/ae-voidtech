@@ -1,0 +1,41 @@
+# NeoForge 21.1 (Minecraft 1.21.1) mod metadata.
+# modLoader / loaderVersion are mandatory on this line: without them the client refuses to load the mod.
+# Placeholders written as dollar-brace-NAME are expanded by the processResources task from
+# gradle.properties (see build.gradle). Do NOT add any other dollar-brace sequence to this file:
+# Gradle evaluates this file as a Groovy template, so an unknown name breaks the build.
+# The description is a literal UTF-8 string on purpose: gradle.properties must stay ASCII.
+
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "${mod_license}"
+issueTrackerURL = "https://example.invalid/voidcore"
+
+[[mods]]
+modId = "${mod_id}"
+version = "${mod_version}"
+displayName = "${mod_name}"
+authors = "${mod_authors}"
+description = "基于 AE2 的虚空发电：以物质吞吐速度换取虚空联系度，直接为 ME 网络供能。"
+
+# 硬依赖：AE2 缺失时 FML 在加载期直接报 missing dependency（type = "required" 即 1.21.x 的 mandatory）。
+
+[[dependencies.${mod_id}]]
+modId = "neoforge"
+type = "required"
+versionRange = "${neo_version_range}"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.${mod_id}]]
+modId = "minecraft"
+type = "required"
+versionRange = "${minecraft_version_range}"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.${mod_id}]]
+modId = "ae2"
+type = "required"
+versionRange = "[19.2.0,20.0.0)"
+ordering = "NONE"
+side = "BOTH"

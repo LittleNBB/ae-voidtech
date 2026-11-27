@@ -1,0 +1,23 @@
+package dev.voidcore.registry;
+
+import dev.voidcore.VoidCore;
+import dev.voidcore.blockentity.PowerCoreBlockEntity;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredRegister;
+
+/** 方块实体注册表（PLAN §4.1 #5）。 */
+public final class ModBlockEntities {
+
+    private ModBlockEntities() {
+    }
+
+    public static final DeferredRegister<BlockEntityType<?>> REGISTER =
+            DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, VoidCore.MODID);
+
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<PowerCoreBlockEntity>> POWER_CORE =
+            REGISTER.register("power_core", () -> BlockEntityType.Builder
+                    .of(PowerCoreBlockEntity::new, ModBlocks.POWER_CORE.get())
+                    .build(null));
+}

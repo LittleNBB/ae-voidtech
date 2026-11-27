@@ -1,0 +1,81 @@
+package dev.voidcore;
+
+import com.mojang.logging.LogUtils;
+import dev.voidcore.blockentity.PowerCoreBlockEntity;
+import dev.voidcore.registry.ModBlockEntities;
+import dev.voidcore.registry.ModBlocks;
+import dev.voidcore.registry.ModCapabilities;
+import dev.voidcore.registry.ModCreativeTabs;
+import dev.voidcore.registry.ModDataComponents;
+import dev.voidcore.registry.ModItems;
+import dev.voidcore.registry.ModMenus;
+import net.minecraft.resources.ResourceLocation;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.config.ModConfig;
+import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
+import org.slf4j.Logger;
+
+/**
+ * 虚空核心（Void Core）主类 —— Minecraft 1.21.1 / NeoForge 21.1 / AE2 19.2.20 硬依赖。
+ *
+ * <p>本类只做三件事：① 把各 {@code DeferredRegister} 挂到 mod 事件总线；② 注册 config；
+ * ③ 预留后续切片的挂载点（FMLCommonSetupEvent / 游戏总线监听）。</p>
+ *
+ * <p>骨架阶段（S1）不写任何 AE2 API 调用：AE2 仅在 build.gradle 里以 compileOnly 出现，
+ * 代码里只引用物品 id 字符串。C 环按 PLAN §6.1 接入 ME 网格。</p>
+ */
+@Mod(VoidCore.MODID)
+public final class VoidCore {
+
+    /** 注册命名空间。规则 {@code [a-z][a-z0-9_]*}，不能带连字符。 */
+    public static final String MODID = "voidcore";
+
+    /** PLAN §6.4 代码片段里用的别名，值相同，避免 C 环照抄 PLAN 时编译失败。 */
+    public static final String MOD_ID = MODID;
+
+    /** 显示名（lang 与 toml 里的正式名字）。 */
+    public static final String MOD_NAME = "Void Core";
+
+    public static final Logger LOGGER = LogUtils.getLogger();
+
+    public VoidCore(IEventBus modEventBus, ModContainer modContainer) {
+        // 注册表：顺序无关（各 DeferredRegister 自己监听对应的 RegisterEvent），但物品要引用方块，
+        // 所以这里先挂 ModBlocks。
+        ModBlocks.REGISTER.register(modEventBus);
+        ModItems.REGISTER.register(modEventBus);
+        ModBlockEntities.REGISTER.register(modEventBus);
+        ModMenus.REGISTER.register(modEventBus);
+        ModDataComponents.REGISTER.register(modEventBus);
+        ModCreativeTabs.REGISTER.register(modEventBus);
+
+        // 能力注册（S1 为空实现；S3 起注册 AE2 网格宿主与 FE 存储，见 PLAN §6.1D / §6.5）。
+        modEventBus.addListener(ModCapabilities::register);
+
+        // COMMON 配置 -> run/config/voidcore-common.toml（键表见 PLAN §5.3）。
+        modContainer.registerConfig(ModConfig.Type.COMMON, VoidCoreConfig.SPEC);
+
+        // S3（PLAN §6.1B 的关键约束）：必须给 POWER_CORE 方块注入 BE 类型 + 服务端 ticker。
+        // AEBaseEntityBlock#newBlockEntity 的实现是 blockEntityType.create(pos, state)，
+        // 不设置 → 运行时 NPE。放这里是唯一安全时机：方块注册的 lambda 里取 BlockEntityType
+        // 会撞上注册顺序问题；commonSetup 在世界加载前执行，此时 DeferredHolder 必已解析。
+        // ticker 用服务端专用（clientTicker = null）；签名 (Level, BlockPos, BlockState, BE) -> void。
+        modEventBus.addListener((FMLCommonSetupEvent event) -> {
+            ModBlocks.POWER_CORE.get().setBlockEntity(
+                    PowerCoreBlockEntity.class,
+                    ModBlockEntities.POWER_CORE.get(),
+                    null,
+                    PowerCoreBlockEntity::serverTick);
+        });
+
+        // S2 仪式监听：GenesisHandler 用 @EventBusSubscriber 自动挂到游戏总线，这里无需注册。
+
+        LOGGER.info("{} loaded (modId={})", MOD_NAME, MODID);
+    }
+
+    /** 生成 {@code voidcore:<path>} 形式的 ResourceLocation。 */
+    public static ResourceLocation id(String path) {
+        return ResourceLocation.fromNamespaceAndPath(MODID, path);
+    }
+}

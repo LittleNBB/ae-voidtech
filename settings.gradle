@@ -1,0 +1,14 @@
+pluginManagement {
+    repositories {
+        // gradlePluginPortal 必须在前：moddev / foojay 插件由门户解析。
+        gradlePluginPortal()
+        mavenCentral()
+        maven { name = 'NeoForged'; url = 'https://maven.neoforged.net/releases' }
+    }
+}
+
+plugins {
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
+
+rootProject.name = "void-core"

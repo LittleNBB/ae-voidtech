@@ -1,0 +1,195 @@
+package dev.voidcore.logic;
+
+import dev.voidcore.VoidCore;
+import dev.voidcore.VoidCoreConfig;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+
+/**
+ * 升级树的静态节点表与查询（PLAN §5.5）。
+ *
+ * <p>M1 生效节点：{@code bandwidth} / {@code contact} / {@code output}；M2 预留 {@code idle} /
+ * {@code module}（M1 只登记 id 与 maxLevel，标 {@code locked}）。</p>
+ *
+ * <p>材料用字符串 id 懒解析成 {@link ItemStack}：本环不引用任何 AE2 类（AE2 只是 compileOnly），
+ * 只在注册表冻结后按 id 查 {@link BuiltInRegistries#ITEM}。未安装 AE2 时解析结果退化成空气，
+ * 但那时 mod 根本不会被加载（toml 里是硬依赖）。<b>M1 只搭框架</b>：成本表暂用统一占位
+ * （1× 打火石），真实 AE2 材料表在数值阶段替换，接口与结构不变。</p>
+ */
+public final class UpgradeTree {
+
+    public static final String BANDWIDTH = "bandwidth";
+    public static final String CONTACT = "contact";
+    public static final String OUTPUT = "output";
+    public static final String IDLE = "idle";
+    public static final String MODULE = "module";
+
+    /** M1 占位成本物品 id：真实成本表（PLAN §5.5）留到数值阶段再填。 */
+    private static final String PLACEHOLDER_COST_ITEM = "minecraft:flint";
+
+    private UpgradeTree() {
+    }
+
+    /**
+     * 懒初始化：节点表要在物品注册表冻结之后才能解析 ItemStack，
+     * 所以不能在 {@code UpgradeTree} 类初始化时就构建。
+     */
+    private static final class Holder {
+        private static final List<Upgrade> NODES = createNodes();
+    }
+
+    private static List<Upgrade> nodes() {
+        return Holder.NODES;
+    }
+
+    private static List<Upgrade> createNodes() {
+        // M1 只搭框架：真实成本表（PLAN §5.5 的 fluix / 处理器 / 奇点曲线）留到数值阶段再填。
+        // 结构保持不变——costs.get(level) = 升下一级的材料，节点顺序 = BE levels[] 下标顺序。
+        return List.of(
+                new Upgrade(BANDWIDTH, 3, placeholderCosts(3)),
+                new Upgrade(CONTACT, 3, placeholderCosts(3)),
+                new Upgrade(OUTPUT, 3, placeholderCosts(3)),
+                // M2 预留：M1 只登记 id 与 maxLevel（locked）。
+                new Upgrade(IDLE, 2, placeholderCosts(2)),
+                new Upgrade(MODULE, 1, placeholderCosts(1)));
+    }
+
+    /**
+     * 生成 {@code maxLevel} 级占位成本：每一级都是同一份 1× 打火石，逐级独立的 {@link ItemStack}。
+     *
+     * <p>占位期间 {@link #costAt} 对任何未满级节点都返回非 {@code null}，满级仍返回
+     * {@code null}，所以 {@code tryUpgrade} 的 max / insufficient 分支都能被真实触发。</p>
+     */
+    private static List<UpgradeCost> placeholderCosts(int maxLevel) {
+        List<UpgradeCost> costs = new ArrayList<>(Math.max(0, maxLevel));
+        for (int i = 0; i < maxLevel; i++) {
+            costs.add(cost(stack(PLACEHOLDER_COST_ITEM, 1)));
+        }
+        return List.copyOf(costs);
+    }
+
+    private static UpgradeCost cost(ItemStack... items) {
+        return new UpgradeCost(List.of(items));
+    }
+
+    private static ItemStack stack(String id, int count) {
+        ResourceLocation rl = ResourceLocation.tryParse(id);
+        Item item = rl == null ? null : BuiltInRegistries.ITEM.get(rl);
+        if (item == null) {
+            VoidCore.LOGGER.warn("Unknown item id '{}' while building the upgrade tree", id);
+            return ItemStack.EMPTY;
+        }
+        return new ItemStack(item, count);
+    }
+
+    // ---- 查询 ---------------------------------------------------------------------------
+
+    /** 全部节点（含 M2 预留），顺序即 BE {@code levels[]} 的下标顺序。 */
+    public static List<Upgrade> all() {
+        return nodes();
+    }
+
+    /** 节点数量 = BE {@code int[] levels} 的长度。 */
+    public static int size() {
+        return nodes().size();
+    }
+
+    /** 按 id 查节点；未知 id 返回 {@code null}。 */
+    public static Upgrade byId(String id) {
+        if (id == null) {
+            return null;
+        }
+        String key = id.toLowerCase(Locale.ROOT);
+        for (Upgrade u : nodes()) {
+            if (u.id().equals(key)) {
+                return u;
+            }
+        }
+        return null;
+    }
+
+    /** 节点下标（用于 GUI 按钮 id 与 {@code levels[]} 定位）；未知 id 返回 -1。 */
+    public static int indexOf(String id) {
+        List<Upgrade> list = nodes();
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).id().equals(id)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** 从 {@code currentLevel} 升到下一级的材料；满级返回 {@code null}。 */
+    public static UpgradeCost costAt(Upgrade u, int currentLevel) {
+        return u == null ? null : u.nextCost(currentLevel);
+    }
+
+    /**
+     * 该节点在**本阶段**是否锁定（PLAN §5.5 的 M2+ 预留）。
+     *
+     * <p>M1 只有 {@code bandwidth} / {@code contact} / {@code output} 生效；{@code idle} /
+     * {@code module} 只登记 id 与 maxLevel，视为 locked（升级入口据此回
+     * {@code voidcore.msg.upgrade.locked}）。M2 接上效果后删掉本方法即可，
+     * {@link Upgrade} 的数据模型不动。</p>
+     */
+    public static boolean isLocked(Upgrade upgrade) {
+        if (upgrade == null) {
+            return true;
+        }
+        return IDLE.equals(upgrade.id()) || MODULE.equals(upgrade.id());
+    }
+
+    /** 按 id 判锁定；未知 id 也视为锁定（升级入口不必先查节点表）。 */
+    public static boolean isLocked(String id) {
+        return isLocked(byId(id));
+    }
+
+    /**
+     * 把等级折算进 {@link VoidCoreConfig.Params}（PLAN §5.5 的 {@code applyEffects}）。
+     *
+     * <p>只折 {@code contact}（{@code contactGainPerUnit *= 1.5^lvl.contact}）：带宽与输出加成
+     * 在 {@link CoreMath} 的公式里已经自带等级项（§5.3 第 1 / 8 步），在这里再折一次会翻倍。
+     * 所以本方法与 {@code CoreMath} 的职责分工必须保持不变。</p>
+     *
+     * @param levels BE 的等级数组（长度 = {@link #size()}，可直接短于或长于节点数）
+     * @param base   原始 config 快照
+     * @return 折算后的新 Params（record 不可变）
+     */
+    public static VoidCoreConfig.Params applyEffects(int[] levels, VoidCoreConfig.Params base) {
+        if (levels == null || base == null) {
+            return base;
+        }
+        int contactLevel = levelOf(levels, CONTACT);
+        double contactGain = base.contactGainPerUnit() * Math.pow(1.5D, contactLevel);
+        return new VoidCoreConfig.Params(
+                base.baseAePerTick(),
+                base.maxAePerTick(),
+                base.contactCurveExp(),
+                base.outputBonusPerLevel(),
+                base.bandwidthBase(),
+                base.bandwidthPerLevel(),
+                contactGain,
+                base.contactDecayPerTick(),
+                base.emaWindowTicks(),
+                base.pendingBufferUnits());
+    }
+
+    /** 取某节点的当前等级（下标由节点顺序决定，越界返回 0）。 */
+    public static int levelOf(int[] levels, String id) {
+        int idx = indexOf(id);
+        if (levels == null || idx < 0 || idx >= levels.length) {
+            return 0;
+        }
+        return levels[idx];
+    }
+
+    /** 新建全 0 的等级数组（长度 = 节点数）。 */
+    public static int[] newLevels() {
+        return new int[size()];
+    }
+}
