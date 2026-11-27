@@ -1,6 +1,7 @@
 package dev.voidcore.registry;
 
 import appeng.api.AECapabilities;
+import dev.voidcore.logic.SideMode;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 
@@ -34,37 +35,39 @@ public final class ModCapabilities {
 
         // Slice 1：把核心的输入槽暴露成标准 IItemHandler，管道/漏斗可以往里推燃料。
         // 槽容量 = 吞吐上限，每 tick 开头被吞空，所以“能塞多少”天然就是“每秒能喂多少”的节奏限制。
-        // Slice 3 会按面过滤（只有 INPUT 面暴露）；Slice 1 先对所有非空 face 暴露。
+        //
+        // M2-001-C1（SIDE_CONFIG_DESIGN §2.1 / §3.1）：**只有配置成 INPUT 的面**才暴露。
+        //   - side == null（无面查询）→ null：分面语义下没有确定答案，保守不暴露；
+        //   - 该面 != INPUT → null（DISABLED 不参与 I/O，FE_OUTPUT 面是能量出口，不该被塞物品）。
+        // 这里的判定必须在**每次 provider 调用**时做（不能缓存），因为面配置可在运行期改变；
+        // BE#cycleSideMode 会 invalidateCapabilities，让邻居缓存失效后重新走到这里。
         event.registerBlockEntity(
                 Capabilities.ItemHandler.BLOCK,
                 ModBlockEntities.POWER_CORE.get(),
-                (be, side) -> {
-                    if (side == null) {
-                        return null;   // 无面查询（“任意面”）不暴露，避免和 Slice 3 的分面语义混淆
-                    }
-                    return be.getInputHandler();
-                });
+                (be, side) -> side != null && be.getSideMode(side) == SideMode.INPUT
+                        ? be.getInputHandler()
+                        : null);
 
         // M2-001-B（FE_OUTPUT_DESIGN §2.2 / §5.1）：把核心暴露成标准 FE 储能，等对方来抽（AD-2b
         // 「暴露接口，不主动推送」）。方向是单向输出：receiveEnergy 恒 0、canReceive 恒 false。
         //
-        // 返回条件按 AD-4 切换语义定：**只有插卡才暴露 handler**。
-        //   - 不插卡 → 返回 null ⇒ 邻居/Flux 完全看不到这个储能，AE 出口不会被 FE 侧偷走能量；
-        //   - 插卡   → 暴露 handler，canExtract() 仍再判一次 hasCompatCard()（双重保险，
-        //              应对「查询缓存后卡被拔掉」的时序）。
-        // side 不参与判定：核心六个面等价（AD-2b 未定义分面输出，Slice 3 若要分面再改这里）。
+        // M2-001-C1（SIDE_CONFIG_DESIGN §3.1 / §3.2）：**只有配置成 FE_OUTPUT 的面**才暴露。
+        //   - side == null → null（§3.1 明确要求：避免同一块核心被一个「无面」查询同时抽两次）；
+        //   - 该面 != FE_OUTPUT → null。
+        //
+        // 「有没有插入兼容卡」这一层**仍然下沉在 FeEnergyHandler 内部**（§3.2：插卡是总开关，
+        // 面配置是细分开关，两者 AND）。刻意**不**在这里再判 hasCompatCard()：
+        // 若按插卡与否返回 null，邻居会把 null 缓存下来，直到它自己重新查询才更新 ——
+        // 表现就是「插了卡要等一会儿才认」。面配置的变化有 invalidateCapabilities 兜底，
+        // 而卡的变化（拔插）由 FeEnergyHandler.canExtract()/extractEnergy() 直接拦住，无需重查。
         //
         // 注意：AE2 自家 ForgeEnergyAdapter 是反过来的（canReceive=true / canExtract=false），
         // 我们是发电方，契约相反，不要照抄它的可达性判断。
-        //
-        // **provider 恒返回 handler，不按插卡与否返回 null**：
-        // 若未插卡时返回 null，邻居（Flux Point、Mekanism 管道等）会把 null 缓存下来，
-        // 直到它自己重新查询才更新 —— 表现就是「插了卡要等一会儿才认」。
-        // 把「有没有卡」下沉到 FeEnergyHandler.canExtract()/extractEnergy() 内部判断，
-        // 既不需要依赖邻居的缓存语义，也让 invalidateCapabilities() 只负责刷新实例。
         event.registerBlockEntity(
                 Capabilities.EnergyStorage.BLOCK,
                 ModBlockEntities.POWER_CORE.get(),
-                (be, side) -> be.getFeHandler());
+                (be, side) -> side != null && be.getSideMode(side) == SideMode.FE_OUTPUT
+                        ? be.getFeHandler()
+                        : null);
     }
 }

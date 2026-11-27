@@ -12,6 +12,7 @@ import dev.voidcore.VoidCore;
 import dev.voidcore.VoidCoreConfig;
 import dev.voidcore.logic.CoreMath;
 import dev.voidcore.logic.Payments;
+import dev.voidcore.logic.SideMode;
 import dev.voidcore.logic.Upgrade;
 import dev.voidcore.logic.UpgradeCost;
 import dev.voidcore.logic.UpgradeTree;
@@ -21,6 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
@@ -64,6 +66,8 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     private static final String NBT_CARD = "card";
     private static final String NBT_FE = "fe";
     private static final String NBT_INPUT = "input";
+    /** M2-001-C1：六面 I/O 模式，{@code int[]}，内容 = {@link SideMode#ordinal()}，下标 = {@link Direction#ordinal()}。 */
+    private static final String NBT_SIDES = "sides";
     // 旧存档里的 "pending" 键已废弃：核心不再存物质，读档时直接忽略（缺失/存在都不影响）。
 
     /** 富矿标签（PLAN §5.2，默认空集，由数据包扩展）。 */
@@ -78,6 +82,9 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
 
     /** “变化显著”阈值：低于这个量不去刷 {@code setChanged()}（PLAN §7，避免每 tick 落盘）。 */
     private static final double SIGNIFICANT = 1.0E-6D;
+
+    /** 六面数量（{@code Direction.values().length} 的编译期等价常量；枚举固定 6 个）。 */
+    private static final int DIRECTION_COUNT = 6;
 
     // ---- §5.3 状态变量（全部只在服务端写）-------------------------------------------------
     private double contact;
@@ -117,9 +124,35 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      */
     private final ItemStackHandler inputHandler;
 
+    /**
+     * 输入槽的**对外只进门面**（M2-001-C1 补漏）：只允许 {@code insertItem}，{@code extractItem} 恒返回空。
+     *
+     * <p>为什么不能让外部拿到 {@link #inputHandler} 本体：任何接到 INPUT 面的漏斗/管道
+     * 都能调 {@code extractItem} 把刚喂进去的燃料吸回来。那既让"投入即献祭"的语义失效，
+     * 也能被用来刷物品（喂→涨联系度→吸回来）。核心自身的吞噬走本体，不受此限制。</p>
+     */
+    private final net.neoforged.neoforge.items.IItemHandler inputView;
+
+    /**
+     * 六面 I/O 配置（M2-001-C1 / SIDE_CONFIG_DESIGN §1.2）：索引 = {@link Direction#ordinal()}，
+     * 值 = {@link SideMode}。默认全部 {@link SideMode#DISABLED}（§1.2：插卡/接管道后玩家自行配置）。
+     *
+     * <p><b>为什么不存 {@code null}</b>：{@code ModCapabilities} 的 provider 每 tick 都可能被邻居调用，
+     * 一旦解引用到 {@code null} 就是崩溃。数组初值显式填满，读档时也只在合法范围内覆盖。</p>
+     *
+     * <p><b>顺序契约</b>：下标就是 {@link Direction#ordinal()}，而 {@code Direction.values()} 的实际
+     * 顺序是 {@code DOWN, UP, NORTH, SOUTH, WEST, EAST}（0..5）—— **不是** N/S/E/W/U/D 的书写顺序。
+     * GUI 按钮、NBT、同步槽三者必须全部按这个顺序，任一处按字母序排就会整列错位。</p>
+     */
+    private final SideMode[] sideModes = new SideMode[DIRECTION_COUNT];
+
     public PowerCoreBlockEntity(BlockPos pos, BlockState state) {
         // 注意：ModBlockEntities 用的是 2 参构造引用 PowerCoreBlockEntity::new —— 这个签名不要改。
         super(ModBlockEntities.POWER_CORE.get(), pos, state);
+
+        // M2-001-C1：六个面默认 DISABLED。必须显式填满 —— new SideMode[6] 的元素是 null，
+        // 而 capability provider 会在任何时刻被邻居查询，null 解引用即崩。
+        java.util.Arrays.fill(this.sideModes, SideMode.DEFAULT);
 
         this.cardHandler = new ItemStackHandler(1) {
             @Override
@@ -150,6 +183,22 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             @Override
             protected void onContentsChanged(int slot) {
                 PowerCoreBlockEntity.this.setChanged();
+            }
+        };
+
+        // 对外只读/只进的门面：管道可以 insertItem，但不能 extractItem 把燃料偷回去。
+        // 没有这个包装的话，任何接到 INPUT 面的漏斗/管道都能反抽，玩家可以把喂进去的
+        // 燃料再吸出来 —— 既是物品复制隐患（配合"喂养涨联系度"），也让"投入即献祭"
+        // 的语义失效。核心内部吞噬走 inputHandler 本体，不受此限制。
+        this.inputView = new net.neoforged.neoforge.items.wrapper.ForwardingItemHandler(this.inputHandler) {
+            @Override
+            public ItemStack extractItem(int slot, int amount, boolean simulate) {
+                return ItemStack.EMPTY;   // 外部永远抽不出东西
+            }
+
+            @Override
+            public int getSlotLimit(int slot) {
+                return PowerCoreBlockEntity.this.inputHandler.getSlotLimit(slot);
             }
         };
 
@@ -513,6 +562,17 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         tag.put(NBT_INPUT, this.inputHandler.serializeNBT(registries));
         // M2-001-B：FE 缓冲改 double，必须用 putDouble。旧存档里的同键 INT 值在 loadTag 里升级。
         tag.putDouble(NBT_FE, this.feStored);
+
+        // M2-001-C1：六面模式 → int[]（存 ordinal）。数组下标 = Direction.ordinal()，
+        // 也就是 Direction.values() 的顺序（DOWN, UP, NORTH, SOUTH, WEST, EAST），长度固定 6。
+        // 读档侧做长度/越界容忍（见 loadTag）；这里直接按数组本身写，不绕 Direction.values()，
+        // 避免「两个地方各自排一次序」这种迟早会不同步的写法。
+        int[] sides = new int[this.sideModes.length];
+        for (int i = 0; i < this.sideModes.length; i++) {
+            SideMode mode = this.sideModes[i];
+            sides[i] = (mode != null ? mode : SideMode.DEFAULT).ordinal();
+        }
+        tag.putIntArray(NBT_SIDES, sides);
     }
 
     @Override
@@ -555,6 +615,17 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         if (tag.contains(NBT_INPUT)) {
             this.inputHandler.deserializeNBT(registries, tag.getCompound(NBT_INPUT));
         }
+
+        // M2-001-C1：六面模式。旧存档（M1/M2-001-B 之前）**没有** "sides" 键 →
+        // getIntArray 返回空数组，copyLen == 0，保持构造时的全 DISABLED（这正是 §1.2 的默认）。
+        // 长度不足（未来若增减面/半截存档）只覆盖能对上的前缀；越界值（手改 NBT、降级、
+        // 未来枚举增删）用 SideMode.byOrdinal 夹回 DISABLED，绝不让数组里出现 null。
+        int[] loadedSides = tag.getIntArray(NBT_SIDES);
+        int sideCopyLen = Math.min(loadedSides.length, this.sideModes.length);
+        for (int i = 0; i < sideCopyLen; i++) {
+            this.sideModes[i] = SideMode.byOrdinal(loadedSides[i]);
+        }
+        // 多出来的部分（存档比当前面数长）直接丢弃；缺失的尾部保持默认 DISABLED。
     }
 
     // ---- 读取（GUI / 后续切片）------------------------------------------------------------
@@ -577,8 +648,56 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * <p>槽容量 = 吞吐上限（{@link ItemStackHandler#getSlotLimit(int)} 重写），所以“能塞多少”
      * 与“每 tick 吞多少”是同一个数。物品进槽后下一 tick 就被吞噬，不留存。</p>
      */
-    public ItemStackHandler getInputHandler() {
-        return this.inputHandler;
+    public net.neoforged.neoforge.items.IItemHandler getInputHandler() {
+        // 对外返回只进门面（不可 extractItem），见 inputView 的说明。
+        return this.inputView;
+    }
+
+    // ---- 六面 I/O 配置（M2-001-C1 / SIDE_CONFIG_DESIGN §1.2 / §3.1 / §4）-------------------
+
+    /**
+     * 某一面的当前模式。
+     *
+     * <p>{@code side == null} 返回 {@link SideMode#DISABLED}（= 不暴露任何能力）：
+     * 无面查询（“任意面”）在分面语义下没有任何确定答案，保守地当作不暴露。
+     * 这个返回值同时被 {@code ModCapabilities} 的两个 provider 用来做分面过滤。</p>
+     *
+     * @param side 物理面；{@code null} = 任意面查询
+     */
+    public SideMode getSideMode(@Nullable Direction side) {
+        if (side == null) {
+            return SideMode.DISABLED;
+        }
+        SideMode mode = this.sideModes[side.ordinal()];
+        return mode != null ? mode : SideMode.DISABLED;
+    }
+
+    /**
+     * 循环切换某一面：{@code DISABLED → INPUT → FE_OUTPUT → DISABLED}（§4.1）。
+     *
+     * <p><b>必须</b>在改完之后 {@code level.invalidateCapabilities(pos)}：邻居（Flux Point、
+     * Mekanism 管道、漏斗）会把查到的 capability 实例缓存起来，不失效的话玩家点了按钮
+     * 却要等对方自己重新查询才生效，表现就是「面配置没反应」。{@code setChanged()} 只是让
+     * 存档落盘，两者不能互相替代。</p>
+     *
+     * @param side 物理面；{@code null} 视为无效请求，直接忽略
+     * @return 切换后的模式
+     */
+    public SideMode cycleSideMode(@Nullable Direction side) {
+        if (side == null) {
+            return SideMode.DISABLED;
+        }
+        SideMode next = getSideMode(side).next();
+        this.sideModes[side.ordinal()] = next;
+
+        setChanged();
+        // 网格节点能力（IN_WORLD_GRID_NODE_HOST）不受面配置影响，但同一 BE 的 cap 缓存是整体失效的，
+        // 多失效一次没有副作用。level 为 null（未加入世界/已移除）时跳过 —— 那时也没有邻居可缓存。
+        if (this.level != null) {
+            this.level.invalidateCapabilities(this.getBlockPos());
+        }
+        markForUpdate();
+        return next;
     }
 
     /** {@code ae_extract} 是否已解锁（GUI / 诊断可用；等级 ≥ 1 即解锁）。 */

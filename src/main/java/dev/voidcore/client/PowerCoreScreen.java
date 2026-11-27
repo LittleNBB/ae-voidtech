@@ -1,6 +1,7 @@
 package dev.voidcore.client;
 
 import dev.voidcore.VoidCore;
+import dev.voidcore.logic.SideMode;
 import dev.voidcore.logic.Upgrade;
 import dev.voidcore.logic.UpgradeTree;
 import dev.voidcore.menu.PowerCoreMenu;
@@ -9,6 +10,7 @@ import java.util.Locale;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
@@ -69,13 +71,47 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
      * 但 4 行升级列表把 y=60..144 的 x≥34 区域占满，而该文字从 x=8 起、宽约 56 px，
      * 会横向伸进升级列 —— 正好和第 4 行的节点名（同为 y=126）撞在一起。
      * 所以下移到全部升级行之下（末行 Lv 文字底边约 144），作为面板左下角的状态行。</p>
+     *
+     * <p><b>M2-001-C1 再次调整</b>：面配置按钮行（见 {@link #SIDE_BTN_Y}）也落在同一条底部带里。
+     * 底部只有 y=145..164 这 20 px，所以两列并排：左侧联系度（x=8，英文最坏约 76 px），
+     * 右侧 6 个面按钮（x=90 起 77 px）。y=152 让 9 px 高的文字与 12 px 高的按钮纵向居中。</p>
      */
-    private static final int CONTACT_LABEL_Y = 148;
+    private static final int CONTACT_LABEL_Y = 152;
     /**
      * 几何上最多容纳的可见行数：{@code ROW_Y + (MAX_ROWS-1)*ROW_STEP + 19 <= 165} → 4。
      * 行数由「非锁定节点数」动态决定，此值只是防未来节点继续增加时画到面板外的上限。
      */
     private static final int MAX_ROWS = 4;
+
+    // ---- 面配置按钮行（M2-001-C1 / SIDE_CONFIG_DESIGN §4.1 / §4.2）----------------------------
+    //
+    // 几何：面板 176×166，边框在 x=175 / y=165。4 行升级列表吃掉 y=60..144
+    // （末行 Lv 文字底边 145），底部只剩 y=145..164（20 px）。所以只能两列并排：
+    //   左：联系度文字 x=8 起。原版字体最坏情况 "Contact: 100.0%" ≈ 76 px → 止于 x≈84。
+    //   右：6 个面按钮 x=90 起，每格 12 宽 + 1 间隙 = 77 px → 90..167，右侧留 8 px 边距。
+    // 高度 12（y=151..163，距下边框 2 px）；文字 y=152，与按钮纵向居中。
+    //
+    // 为什么不放中间那条「状态区与升级区之间」的空档：那条带子被分隔线（y=56..57）
+    // 与首行升级行底（y=58）夹住，实际只剩 8 px，塞不下可点击高度的按钮。
+    /** 按钮行左边界（第一格）。90 起是为了让开左侧联系度文字（英文最坏约 76 px，止于 84）。 */
+    private static final int SIDE_BTN_X = 90;
+    /** 按钮行上边界。 */
+    private static final int SIDE_BTN_Y = 151;
+    /** 单格宽：12 px 容下单字母（约 6 px）并留 3 px 左右内边距，6 格共 77 px。 */
+    private static final int SIDE_BTN_W = 12;
+    private static final int SIDE_BTN_H = 12;
+    /** 格间距（相邻两格之间露出的面板底色宽度）。 */
+    private static final int SIDE_BTN_GAP = 1;
+    /** 三态配色（§4.2：DISABLED 灰 / INPUT 绿 / FE_OUTPUT 橙）。 */
+    private static final int SIDE_COLOR_DISABLED = 0xFF9A9A9A;
+    private static final int SIDE_COLOR_INPUT = 0xFF3FA34D;
+    private static final int SIDE_COLOR_FE_OUTPUT = 0xFFD98B29;
+    /** 格内文字：深色写在灰底上，白色写在绿/橙饱和底上（后者黑字可读性差）。 */
+    private static final int SIDE_TEXT_ON_LIGHT = 0xFF2A2A2A;
+    private static final int SIDE_TEXT_ON_SATURATED = 0xFFFFFFFF;
+    /** 悬停高亮边框。 */
+    private static final int SIDE_HOVER_BORDER = 0xFFFFFFFF;
+
     /** 升级按钮：右侧固定宽度，高度 16（原版按钮标准高度）。 */
     private static final int BTN_X = 110;
     private static final int BTN_W = 56;
@@ -93,6 +129,17 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     private List<Upgrade> visibleNodes = List.of();
     /** {@code init()} 里按 {@link #visibleNodes} 的行数重建；每帧刷新标签与可用状态。 */
     private Button[] upgradeButtons = new Button[0];
+
+    /**
+     * 六面配置按钮（M2-001-C1）。
+     *
+     * <p>用 {@link Button} 而不是手绘 {@code fill} + 自己判 hitbox：原版按钮自带
+     * 点击回调、焦点遍历、tooltip 挂点与「点击音效」，而且和升级按钮同一套渲染管线，
+     * 不会出现「手绘格的 hitbox 与绘制区域差 1 px」这类经典错位。</p>
+     *
+     * <p>下标 = {@code Direction.ordinal()}，<b>不是</b> N/S/E/W/U/D 的书写顺序。</p>
+     */
+    private Button[] sideButtons = new Button[0];
 
     public PowerCoreScreen(PowerCoreMenu menu, Inventory playerInventory, Component title) {
         super(menu, playerInventory, title);
@@ -131,6 +178,108 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
             this.upgradeButtons[i] = button;
             this.addRenderableWidget(button);
         }
+        initSideButtons();
+    }
+
+    /**
+     * 建 6 个面配置按钮（M2-001-C1 / SIDE_CONFIG_DESIGN §4.1）。
+     *
+     * <p>按钮 id = {@link PowerCoreMenu#SIDE_BUTTON_BASE} + {@code Direction.ordinal()}，
+     * 点击只发 vanilla 按钮包（与服务端 {@code clickMenuButton} 的判定一一对应）。</p>
+     *
+     * <p>顺序严格用 {@link Direction#values()}：{@code DOWN, UP, NORTH, SOUTH, WEST, EAST}。
+     * 屏幕上从左到右就是这个顺序，格的单字母简写（D/U/N/S/W/E）直接画在按钮里，
+     * 让玩家一眼看出「这是方向，不是地理方位排布」。</p>
+     */
+    private void initSideButtons() {
+        Direction[] sides = Direction.values();
+        this.sideButtons = new Button[sides.length];
+        for (int i = 0; i < sides.length; i++) {
+            Direction side = sides[i];
+            int bx = this.leftPos + SIDE_BTN_X + i * (SIDE_BTN_W + SIDE_BTN_GAP);
+            Button button = new SideButton(bx, this.topPos + SIDE_BTN_Y, SIDE_BTN_W, SIDE_BTN_H,
+                    sideShortName(side), side);
+            this.sideButtons[i] = button;
+            this.addRenderableWidget(button);
+        }
+    }
+
+    /**
+     * 单个面配置按钮：只覆盖绘制（三态配色），命中检测/点击/焦点仍走原版
+     * {@link AbstractWidget}，所以不需要自己判 hitbox、不会出现「画的格和点不中的格错位」。
+     *
+     * <p>继承而不是用 {@code Button.builder}：{@code Button} 的默认背景是一张灰色贴图，
+     * 而 §4.2 要求按钮本体就承担「灰 / 绿 / 橙」的状态显示。自绘 {@code fill} 就能满足，
+     * **不引入任何 GUI 库、不新增 PNG**（PLAN §4.2 零贴图约束）。</p>
+     */
+    private final class SideButton extends Button {
+
+        /** 当前显示的模式；每帧由 {@link #refreshSideButtons()} 从 ContainerData 刷新。 */
+        private SideMode mode = SideMode.DISABLED;
+
+        SideButton(int x, int y, int width, int height, Component message, Direction side) {
+            super(x, y, width, height, message,
+                    b -> PowerCoreScreen.this.onSideClick(side), DEFAULT_NARRATION);
+        }
+
+        void setMode(SideMode mode) {
+            this.mode = mode != null ? mode : SideMode.DISABLED;
+        }
+
+        @Override
+        protected void renderWidget(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
+            int x = getX();
+            int y = getY();
+            int w = getWidth();
+            int h = getHeight();
+            int bg = switch (this.mode) {
+                case INPUT -> SIDE_COLOR_INPUT;
+                case FE_OUTPUT -> SIDE_COLOR_FE_OUTPUT;
+                case DISABLED -> SIDE_COLOR_DISABLED;
+            };
+            int fg = this.mode == SideMode.DISABLED ? SIDE_TEXT_ON_LIGHT : SIDE_TEXT_ON_SATURATED;
+
+            guiGraphics.fill(x, y, x + w, y + h, bg);
+            // 1 px 边框：悬停变白，让玩家看得出哪格会被点中（这几格只有 12×12，光靠手感不够）。
+            int border = isHoveredOrFocused() ? SIDE_HOVER_BORDER : COLOR_DARK;
+            guiGraphics.fill(x, y, x + w, y + 1, border);
+            guiGraphics.fill(x, y + h - 1, x + w, y + h, border);
+            guiGraphics.fill(x, y, x + 1, y + h, border);
+            guiGraphics.fill(x + w - 1, y, x + w, y + h, border);
+
+            // 单字母在 12 px 格里居中：8 px 字高 → y 偏移 (h-8)/2 = 2。
+            guiGraphics.drawCenteredString(PowerCoreScreen.this.font, getMessage(),
+                    x + w / 2, y + (h - 8) / 2, fg);
+        }
+    }
+
+    /**
+     * 面按钮点击：只发 vanilla 的 {@code ServerboundContainerButtonClickPacket}，
+     * 服务端 {@link PowerCoreMenu#clickMenuButton} 收到 {@code 100 + ordinal} 后调
+     * {@code cycleSideMode}（服务端权威，无本地预测、无自定义网络包）。
+     */
+    private void onSideClick(Direction side) {
+        if (this.minecraft == null || this.minecraft.gameMode == null) {
+            return;
+        }
+        this.minecraft.gameMode.handleInventoryButtonClick(
+                this.menu.containerId, PowerCoreMenu.SIDE_BUTTON_BASE + side.ordinal());
+    }
+
+    /**
+     * 面简写（N/S/E/W/U/D）。{@code Direction#getName()} 返回的是小写全名（"north"），
+     * 这里的单字母简写是 GUI 专用，所以自带一张表，不去碰语言文件（PLAN §9 红线 2：
+     * 玩家可见文案走 lang，但**面板内 ≤2 字符的几何简写**属于布局标号，与 "Lv"/"%s/t" 同级）。
+     */
+    private static Component sideShortName(Direction side) {
+        return Component.literal(switch (side) {
+            case DOWN -> "D";
+            case UP -> "U";
+            case NORTH -> "N";
+            case SOUTH -> "S";
+            case WEST -> "W";
+            case EAST -> "E";
+        });
     }
 
     /**
@@ -225,6 +374,7 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     @Override
     public void render(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
         this.refreshButtons();
+        this.refreshSideButtons();
         super.render(guiGraphics, mouseX, mouseY, partialTick);
 
         int x = this.leftPos;
@@ -279,8 +429,24 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
         }
     }
 
-    /** 模式 → 本地化名（ContainerData 里的 0/1/2 与 {@code PowerCoreMenu.MODE_*} 对应）。 */
-    private static Component modeName(int mode) {
+    /**
+     * 每帧从服务端同步值刷新 6 个面按钮的配色（§4.2）。
+     *
+     * <p>不本地预测模式：点击后等 {@code ContainerData} 回来再变色，
+     * 这样「服务端拒绝（BE 已移除 / 绑定失效）」时不会出现界面骗人的情况。</p>
+     */
+    private void refreshSideButtons() {
+        Direction[] sides = Direction.values();
+        int count = Math.min(this.sideButtons.length, sides.length);
+        for (int i = 0; i < count; i++) {
+            Button button = this.sideButtons[i];
+            if (button instanceof SideButton sideButton) {
+                sideButton.setMode(this.menu.getSideMode(sides[i]));
+            }
+        }
+    }
+
+    /** 模式 → 本地化名（ContainerData 里的 0/1/2 与 {@code PowerCoreMenu.MODE_*} 对应）。 */    private static Component modeName(int mode) {
         return switch (mode) {
             case PowerCoreMenu.MODE_AE -> Component.translatable("gui.voidcore.mode.ae");
             case PowerCoreMenu.MODE_FE -> Component.translatable("gui.voidcore.mode.fe");
