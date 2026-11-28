@@ -33,12 +33,12 @@ NODES = [
     ("output",      2, 250, "circle", "输出",       "×3",               True),
     ("idle",        2, 430, "circle", "静默",       "禁用:效果未设计",  False),
     ("fluid_input", 2, 860, "diamond","流体",       "minor_unlock",     True),
-    ("era2_entry",  2, 560, "junc",   "时代Ⅱ入口",  "AND+OR",           True),
-    ("chemical",    3, 860, "diamond","化学品",     "minor_unlock",     True),
-    ("module",      3, 700, "diamond","模块",       "禁用:系统未设计",  False),
+    ("era2_entry",  7, 560, "junc",   "时代Ⅱ入口",  "AND+OR",           True),
+    ("chemical",    4, 860, "diamond","化学品",     "minor_unlock",     True),
+    ("module",      8, 700, "diamond","模块",       "禁用:系统未设计",  False),
     ("ph_a",        3, 150, "diamond","ph_a",       "样例:二次分岔",    False),
-    ("ph_b",        3, 1000,"diamond","ph_b",       "样例:汇合左支",    False),
-    ("nuclear",     4, 860, "leaf",   "核废料",     "leaf_reward",      True),
+    ("ph_b",        4, 1000,"diamond","ph_b",       "样例:汇合左支",    False),
+    ("nuclear",     5, 860, "leaf",   "核废料",     "leaf_reward",      True),
     ("ph_c",        4, 150, "diamond","ph_c",       "样例:sub_branch",  False),
     ("ph_merge",    5, 575, "junc",   "ph_merge",   "样例:纯AND汇合",   False),
     ("ph_d",        6, 575, "leaf",   "ph_d",       "样例:汇合后末端",  False),
@@ -55,8 +55,8 @@ EDGES = [
     ("ph_merge","ph_d"),
 ]
 
-MAXL = 6
-Y0, YSTEP = 800, 100   # layer 0 在底部
+MAXL = 8
+Y0, YSTEP = 830, 72   # layer 0 在底部（L8 需要空间）
 
 
 def font(size, bold=False):
@@ -72,7 +72,7 @@ def ypos(layer): return Y0 - layer*YSTEP
 
 
 def draw():
-    W,H = 1180, 900
+    W,H = 1180, 920
     img = Image.new("RGB",(W,H),BG); d=ImageDraw.Draw(img)
     f_t=font(25,bold=True); f_s=font(12); f_n=font(12,bold=True); f_sm=font(10)
 
