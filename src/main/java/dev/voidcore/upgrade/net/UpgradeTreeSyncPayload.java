@@ -39,8 +39,19 @@ public record UpgradeTreeSyncPayload(
         boolean available,
         List<UpgradeNode> nodes) implements CustomPacketPayload {
 
-    /** 单包最多接受的节点数。超限视为恶意/损坏包，直接解码失败。 */
-    public static final int MAX_NODES = 4096;
+    /**
+     * 单包最多接受的节点数。超限视为恶意/损坏包，直接解码失败。
+     *
+     * <p><b>为什么是 2048 而不是更大的数</b>：实测最坏单节点约 894 字节
+     * （64 字符 id ×4 + 3 个 N-of-M 组 + 200 字符 note），
+     * 2048 × 894 ≈ 1.75 MB，仍在 Minecraft 的 2 MiB 包上限内。
+     * 若设成 4096，同样的最坏情况会到 3.49 MB —— <b>超过包上限，包根本发不出去</b>。</p>
+     *
+     * <p>真实数据规模参考：当前 9 个节点共 972 字节。2048 个节点对升级树来说是
+     * 远超实际需求的余量（400 个节点已经是极大的天赋树），
+     * 真到那一步应当分包，而不是继续抬高这个数。</p>
+     */
+    public static final int MAX_NODES = 2048;
 
     /**
      * Payload 类型 id：{@code voidcore:upgrade_tree_sync}（用户裁决 §1：独立于注册表）。
