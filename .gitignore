@@ -52,3 +52,7 @@ desktop.ini
 _decompiled/
 # 本地依赖 jar（若将来改用 libs/ 存放 vendored jar）
 libs/*.jar
+
+# Python 缓存（tools/*.py 的字节码）
+__pycache__/
+*.pyc
