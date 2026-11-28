@@ -404,8 +404,15 @@ public class PowerCoreMenu extends AbstractContainerMenu {
                     // 再加节点时必须把 DATA_COUNT 一起 +1，否则新节点会恒读 0 —— 表现是
                     // GUI 永远显示 Lv 0/x、玩家点了看不到变化（其实服务端已经升级成功）。
                     int levelSlots = DATA_COUNT - DATA_LEVEL_0;
-                    yield nodeIndex >= 0 && nodeIndex < UpgradeTree.size() && nodeIndex < levelSlots
-                            ? core.getLevels()[nodeIndex] : 0;
+                    // 越界夹取保留原行为：越界就是「读 0」，不抛（数据槽会被包装成任何 int）。
+                    if (nodeIndex < 0 || nodeIndex >= UpgradeTree.size() || nodeIndex >= levelSlots) {
+                        yield 0;
+                    }
+                    // M2-006：等级表由 int[] 迁到 UpgradeLevels（键是节点 id），所以**不能**再按下标
+                    // 取数组元素 —— 下标只用来从节点表里拿到 id，等级一律按 id 查。
+                    // 查不到（表里没有该 id）= 0 级，与旧数组版缺档时取 0 逐字节等价。
+                    String nodeId = UpgradeTree.all().get(nodeIndex).id();
+                    yield UpgradeTree.levelOf(core.getLevels(), nodeId);
                 }
             };
         }

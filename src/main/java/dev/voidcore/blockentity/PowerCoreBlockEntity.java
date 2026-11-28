@@ -14,6 +14,7 @@ import dev.voidcore.logic.CoreMath;
 import dev.voidcore.logic.Payments;
 import dev.voidcore.logic.Upgrade;
 import dev.voidcore.logic.UpgradeCost;
+import dev.voidcore.logic.UpgradeLevels;
 import dev.voidcore.logic.UpgradeTree;
 import dev.voidcore.registry.ModBlockEntities;
 import dev.voidcore.registry.ModItems;
@@ -27,6 +28,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
@@ -61,7 +63,14 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     private static final String NBT_CONTACT = "contact";
     private static final String NBT_EMA = "ema";
     private static final String NBT_WASTE = "waste";
-    private static final String NBT_LEVELS = "upg";
+    /**
+     * 旧格式等级键（M2-006 迁移前）：值是按下标排列的 {@code int[]}。
+     *
+     * <p>只为了「读旧档」与「写档时原样搬回去」而保留，新档不再产生它
+     * （{@code SAVE_MIGRATION_CONTRACT.md} §2.5）。新格式的键由 {@link UpgradeLevels} 自己管
+     * （{@code "upg2"}），本类刻意不认识它 —— 键名与内层结构都属于那个类的职责。</p>
+     */
+    private static final String NBT_LEVELS_LEGACY = "upg";
     private static final String NBT_CARD = "card";
     private static final String NBT_FE = "fe";
     private static final String NBT_INPUT = "input";
@@ -128,8 +137,35 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     /** FE 能力门面（懒加载，见 {@link #getFeHandler()}）。不参与存档。 */
     private FeEnergyHandler feHandler;
 
-    /** 升级等级，长度 = {@link UpgradeTree#size()}，下标顺序即节点顺序。 */
-    private int[] levels = UpgradeTree.newLevels();
+    /**
+     * 升级等级：节点 ID → 等级（M2-006：存档迁移，{@code int[] → UpgradeLevels}）。
+     *
+     * <p><b>为什么不再是数组</b>：旧的 {@code levels[]} 用下标当身份，只能追加在末尾，
+     * 一重排节点就会把玩家已买的等级错位到别的节点上（见 {@code SAVE_MIGRATION_CONTRACT.md} §1）。
+     * 换成按 {@link ResourceLocation} 查表后，节点表怎么排序都不影响已存等级。</p>
+     *
+     * <p>未解锁的节点**不在表里**（不是存 0）：{@link UpgradeLevels#levelOf} 对缺项回 0，
+     * 所以「查不到 = 0 级」是唯一口径。</p>
+     */
+    private UpgradeLevels levels = UpgradeLevels.empty();
+
+    /**
+     * 读档时发现旧格式等级（{@code "upg"} 的 {@code int[]}）就原样记下，写档时再搬回去
+     * （M2-006，契约 §2.4「迁移后保留旧键不删」）。
+     *
+     * <p><b>为什么存 {@code int[]} 而不是迁移后的表、也不按迁移结果重写这个键</b>：
+     * 契约 §2.5 要求「只写 upg2，不再写 upg（新档不产生旧格式）」。若每次写档都按当前等级
+     * 回填 {@code "upg"}，等于让旧格式成为**第二个活的真值来源**，还要把 ID 反查回下标 ——
+     * 那正是这次迁移要拆掉的耦合。所以这里只做「字节级保管」：读进来什么样，写回去什么样，
+     * 新档（没有旧键）则一个字节都不产生。</p>
+     *
+     * <p>代价是旧键会停在迁移那一刻的值：玩家迁移后新买的等级不会进旧键。这是刻意的取舍 ——
+     * 旧键只是「降级回旧版本别崩、别清零」的兜底，不是权威数据；权威数据只有 {@code "upg2"}。</p>
+     *
+     * <p>{@code null} = 本存档没有旧格式键，写档时不产生 {@code "upg"}。</p>
+     */
+    @Nullable
+    private int[] legacyLevels;
 
     // ---- 只用于显示/同步的派生值（每 tick 刷新，不单独存档）--------------------------------
     private double lastAePerTick;
@@ -735,7 +771,19 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         tag.putDouble(NBT_CONTACT, this.contact);
         tag.putDouble(NBT_EMA, this.emaRate);
         tag.putDouble(NBT_WASTE, this.wasteAccum);
-        tag.putIntArray(NBT_LEVELS, this.levels);
+        // M2-006：存档迁移。只写新格式 "upg2"（契约 §2.5），且**并进** BE 的 tag 而不是覆盖 ——
+        // UpgradeLevels.save() 返回的是「只含 upg2 一个键的独立 tag」，直接 tag.put(...) 会
+        // 覆盖不了别的键，但这里仍按「逐键并入」的写法，保证 save() 未来多加键时自动跟进。
+        CompoundTag savedLevels = this.levels.save();
+        for (String key : savedLevels.getAllKeys()) {
+            tag.put(key, savedLevels.get(key));
+        }
+        // M2-006 / 契约 §2.4「迁移后保留旧键不删」：旧格式 "upg"（int[]）在 loadTag 里被暂存，
+        // 这里按读进来的原样搬回去 —— 玩家降级回旧版本时旧代码仍能读到等级，不会被静默清零。
+        // 没有旧键（新档）就不写，旧格式从此不再产生（§2.5）。
+        if (this.legacyLevels != null) {
+            tag.putIntArray(NBT_LEVELS_LEGACY, this.legacyLevels);
+        }
         tag.put(NBT_CARD, this.cardHandler.serializeNBT(registries));
         tag.put(NBT_INPUT, this.inputHandler.serializeNBT(registries));
         // M2-001-B：FE 缓冲改 double，必须用 putDouble。旧存档里的同键 INT 值在 loadTag 里升级。
@@ -772,17 +820,19 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         }
         this.feStored = Math.max(0.0D, loadedFe);
 
-        // 等级数组按**下标**对应节点表，所以只能前缀兼容、不能整体丢弃：
-        // 1.21.1 之前的存档（M1）里 "upg" 长度是 5（bandwidth/contact/output/idle/module），
-        // 追加 ae_extract 后变成 6。旧实现只在长度**完全相等**时才复制 → 旧存档升级全部丢失。
-        // 现在改为「取两边较短的复制能对上的前缀」：旧等级保留，新节点默认为 0（本字段初值即全 0）。
-        int[] loaded = tag.getIntArray(NBT_LEVELS);
-        int copyLen = Math.min(loaded.length, this.levels.length);
-        for (int i = 0; i < copyLen; i++) {
-            this.levels[i] = Math.max(0, loaded[i]);
+        // M2-006：存档迁移。等级改由 UpgradeLevels 按节点 ID 存（契约 §2.2 / §2.3）：
+        // 它会自己分派三种情况 —— 有 "upg2" 读新格式、只有旧 "upg" 按 §2.4 的迁移表逐下标转换、
+        // 两者都没有则返回 empty()。旧实现那套「按下标复制较短前缀」的逻辑（连同它针对
+        // 「M1 存档长度 5 → 6」的兼容注释）已整体删除：那种前缀复制正是「节点顺序即身份」的产物，
+        // 一旦节点重排就会错位，现在由迁移表（冻结的历史顺序）一次性兜住。
+        this.levels = UpgradeLevels.load(tag);
+        // 契约 §2.4「迁移后保留旧键不删」：旧键在**被读的这张 tag** 里，而写档用的是新 tag，
+        // 所以先按原样暂存，交给 saveAdditional 搬回去（理由见 legacyLevels 的注释）。
+        if (tag.contains(NBT_LEVELS_LEGACY, Tag.TAG_INT_ARRAY)) {
+            this.legacyLevels = tag.getIntArray(NBT_LEVELS_LEGACY).clone();
+        } else {
+            this.legacyLevels = null;   // 新档：没有任何旧键可搬
         }
-        // 更长的存档（降级/implant 过其它分支）也只取前缀，多出来的部分丢弃。
-        // 缺失键时 getIntArray 返回空数组，copyLen == 0 → 保持默认全 0。
         if (tag.contains(NBT_CARD)) {
             this.cardHandler.deserializeNBT(registries, tag.getCompound(NBT_CARD));
         }
@@ -1070,8 +1120,19 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         return isOnline() ? "ae" : "offline";
     }
 
-    /** 等级数组（长度 = {@link UpgradeTree#size()}；不要缓存在调用方）。 */
-    public int[] getLevels() {
+    /**
+     * 升级等级表（M2-006：存档迁移，返回类型由 {@code int[]} 改为 {@link UpgradeLevels}）。
+     *
+     * <p><b>为什么返回活表而不是快照</b>：GUI 每帧逐节点取值，每次 copy 都是白分配；
+     * 只读方（{@code PowerCoreMenu} 的 ContainerData）看一眼就够。
+     * <b>调用方不得持有引用，也不允许遍历期间改表</b>——需要留存请显式 {@code copy()}。</p>
+     *
+     * <p><b>不再有「下标」语义</b>：旧签名 {@code int[] getLevels()} 让消费方用
+     * {@code getLevels()[nodeIndex]} 按下标取值，这正是本次迁移要拆掉的耦合。
+     * 取某节点等级请用 {@link #getLevel(String)}（按节点 id）；若手里只有下标，
+     * 请先用 {@code UpgradeTree.all().get(i).id()} 换成 id 再查（见 {@code PowerCoreMenu}）。</p>
+     */
+    public UpgradeLevels getLevels() {
         return this.levels;
     }
 
@@ -1090,7 +1151,11 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 只把「节点下标」转成 {@code id} 后调这里，所有判定与扣料都在服务端完成。
      *
      * <p>流程：节点不存在或 M1 锁定 → 满级 → 取本档成本 → {@link Payments#pay} →
-     * 成功则 {@code levels[idx]++} + {@code setChanged()} + {@code markForUpdate()}。</p>
+     * 成功则等级 +1 + {@code setChanged()} + {@code markForUpdate()}。</p>
+     *
+     * <p><b>M2-006：存档迁移</b>——等级不再按下标存，{@code levels[idx]++} 改成
+     * {@code UpgradeTree.idOf(id)} 定位后 {@code setLevel}。于是升级写入这条路径上
+     * <b>完全不经过下标</b>：节点表重排、插节点都不会把玩家买的等级写到别的节点上。</p>
      *
      * <p>消息全部走 {@link Component#translatable}（PLAN §9 红线 2），不发裸字符串。</p>
      *
@@ -1108,12 +1173,10 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             player.displayClientMessage(Component.translatable("voidcore.msg.upgrade.locked"), false);
             return false;
         }
-        int index = UpgradeTree.indexOf(node.id());
-        if (index < 0 || index >= this.levels.length) {
-            player.displayClientMessage(Component.translatable("voidcore.msg.upgrade.locked"), false);
-            return false;
-        }
-        int current = this.levels[index];
+        // M2-006：这里原来还有一段「按 indexOf 取下标 + 判 index < levels.length」的检查。
+        // 它已随存档迁移删除：等级不再按下标寻址，node 的合法性由上面的 byId/isLocked 判定即可，
+        // 多留一个下标检查只会让读者误以为等级仍然靠下标。
+        int current = UpgradeTree.levelOf(this.levels, node.id());
         UpgradeCost cost = UpgradeTree.costAt(node, current);
         if (cost == null) {
             // nextCost 在 current >= maxLevel 时返回 null → 已满级。
@@ -1125,11 +1188,20 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             player.displayClientMessage(Component.translatable("voidcore.msg.upgrade.insufficient"), false);
             return false;
         }
-        this.levels[index] = current + 1;
+        // M2-006：按 ID 写入等级（契约 §2.1）。
+        // idOf 理论上不会返回 null（node.id() 是 UpgradeTree 自己的常量），但写路径上 setLevel
+        // 对 null 会抛 NPE —— 为了「玩家材料已扣、等级必须落下」，这里显式判空并退化成 locked 提示，
+        // 不把一次数据异常变成服务端崩溃（材料已扣的情形现实中无法触发，node 来自 byId 的表内项）。
+        ResourceLocation levelId = UpgradeTree.idOf(node.id());
+        if (levelId == null) {
+            player.displayClientMessage(Component.translatable("voidcore.msg.upgrade.locked"), false);
+            return false;
+        }
+        this.levels.setLevel(levelId, current + 1);
         setChanged();
         markForUpdate();
         player.displayClientMessage(Component.translatable("voidcore.msg.upgrade.ok",
-                Component.translatable(node.nameKey() + ".name"), this.levels[index]), false);
+                Component.translatable(node.nameKey() + ".name"), current + 1), false);
         return true;
     }
 }

@@ -30,6 +30,23 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter'
     // Gradle 9 不再自带 launcher，需显式声明才能启动 JUnit Platform。
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+
+    // M2-006 备注：**不要**给 test 加 MC 依赖，也不要开 `neoForge.unitTest`。
+    //
+    // 试过的两条路都失败：
+    //   ① `unitTest { enable() }` → FML 在测试启动时加载 voidcore，撞上 mods.toml 的
+    //      AE2 硬依赖检查（"Currently, ae2 is not installed"）；
+    //   ② 再把 run/mods 的 jar 挂进 testRuntimeOnly → 依赖过了，但 FML 的测试类加载器
+    //      与 Gradle 的 worker classloader 不共享，报
+    //      `ClassNotFoundException: dev.voidcore.logic.CoreMathTest$Bandwidth`，
+    //      **连原本能跑的 CoreMathTest 都挂了**。
+    //
+    // 所以本项目保持「test 源集零 Minecraft 依赖」这条线：
+    //   - 纯逻辑放 `logic/` 下不碰 MC 的类（如 `CoreMath`、`UpgradeLevelData`）
+    //   - 需要 MC 类型的那层（如 `UpgradeLevels` 的 NBT 编解码）压到最薄，交给编译期
+    //     类型检查 + 实机存档验证
+    //
+    // 这样 `mc_gradle test` 永远是纯 JDK + JUnit，快、稳、不依赖 run/mods。
 }
 
 test {

@@ -20,6 +20,12 @@ import net.minecraft.world.item.ItemStack;
  * 只在注册表冻结后按 id 查 {@link BuiltInRegistries#ITEM}。未安装 AE2 时解析结果退化成空气，
  * 但那时 mod 根本不会被加载（toml 里是硬依赖）。<b>M1 只搭框架</b>：成本表暂用统一占位
  * （1× 打火石），真实 AE2 材料表在数值阶段替换，接口与结构不变。</p>
+ *
+ * <p><b>M2-006：存档迁移，int[] → UpgradeLevels。</b>等级不再按下标存在 BE 的 {@code int[]} 里，
+ * 而是按节点 ID 存在 {@link UpgradeLevels}（{@code Map<ResourceLocation, Integer>}，见
+ * {@code SAVE_MIGRATION_CONTRACT.md} §2）。因此本类里所有「下标即节点顺序、只能追加在末尾」的
+ * 存档约束<b>已经失效</b>：{@link #createNodes} 的节点顺序从此只影响 GUI 按钮 id 与显示顺序，
+ * 不再影响任何存档的兼容性（{@link #indexOf} 是过渡期的兼容桥，见其注释）。</p>
  */
 public final class UpgradeTree {
 
@@ -97,7 +103,9 @@ public final class UpgradeTree {
 
     private static List<Upgrade> createNodes() {
         // M1 只搭框架：真实成本表（PLAN §5.5 的 fluix / 处理器 / 奇点曲线）留到数值阶段再填。
-        // 结构保持不变——costs.get(level) = 升下一级的材料，节点顺序 = BE levels[] 下标顺序。
+        // 结构保持不变——costs.get(level) = 升下一级的材料。
+        // M2-006：节点顺序不再等于存档下标（等级按 ID 存进 UpgradeLevels），
+        // 这里的排列现在只决定 GUI 显示顺序与 indexOf() 的过渡期按钮 id。
         return List.of(
                 new Upgrade(BANDWIDTH, 3, placeholderCosts(3)),
                 new Upgrade(CONTACT, 3, placeholderCosts(3)),
@@ -106,17 +114,16 @@ public final class UpgradeTree {
                 new Upgrade(IDLE, 2, placeholderCosts(2)),
                 new Upgrade(MODULE, 1, placeholderCosts(1)),
                 // M2 系统级解锁（**可升级**，不在 isLocked 里）：1 级开启 AE 网络主动抽取。
-                // 只能**追加在末尾**：levels[] 的下标即节点顺序，插在中间会错位旧存档的等级。
+                // M2-006：等级按 ID 存进 UpgradeLevels，所以插入位置不再影响旧存档的等级对应。
                 new Upgrade(AE_EXTRACT, 1, placeholderCosts(1)),
                 // M2-001-C2：三层输入解锁的第 2 / 3 层（SIDE_CONFIG_DESIGN §2.4）。
-                // 同样**只能追加在末尾**：下标 6 / 7，前 6 个节点的下标与语义一律不动。
-                // 这两个也是「系统级解锁」（maxLevel = 1），所以不在 isLocked 里，可正常升级。
+                // 这两个是「系统级解锁」（maxLevel = 1），所以不在 isLocked 里，可正常升级。
                 new Upgrade(FLUID_INPUT, 1, placeholderCosts(1)),
-                // M2-001-C2 的第 4 层：辐射化学品（下标 7 是普通化学品，这里再加一档核废料）。
+                // M2-001-C2 的第 4 层：辐射化学品（普通化学品是上一个节点，这里再加一档核废料）。
                 // 用户裁决：核废料前期无法处理，点了相应升级才能处理。
                 new Upgrade(CHEMICAL_INPUT, 1, placeholderCosts(1)),
-                // 下标 **8**：核废料闸门。**只能追加在末尾** —— levels[] 的下标即节点顺序，
-                // 插在 CHEMICAL_INPUT 之前会把所有旧存档的 chemical_input 等级错位到 nuclear_input 上。
+                // 核废料闸门。M2-006 之前它必须**追加在末尾**（旧存档下标即节点顺序）；
+                // 迁到 UpgradeLevels 后这条约束已解除，保留在末尾只是不改动现有显示顺序。
                 // 同样 maxLevel = 1 系统级解锁，不在 isLocked 里。
                 new Upgrade(NUCLEAR_INPUT, 1, placeholderCosts(1)));
     }
@@ -151,14 +158,41 @@ public final class UpgradeTree {
 
     // ---- 查询 ---------------------------------------------------------------------------
 
-    /** 全部节点（含 M2 预留），顺序即 BE {@code levels[]} 的下标顺序。 */
+    /** 全部节点（含 M2 预留），顺序即 GUI 显示顺序（M2-006 起与存档无关）。 */
     public static List<Upgrade> all() {
         return nodes();
     }
 
-    /** 节点数量 = BE {@code int[] levels} 的长度。 */
+    /** 节点数量（GUI 列表规模；M2-006 起不再等于任何存档数组的长度）。 */
     public static int size() {
         return nodes().size();
+    }
+
+    /**
+     * 节点 ID 的正式写法（{@code voidcore:xxx}），供存档与数据驱动层使用。
+     *
+     * <p>M2-006 新增：等级存档以这个完整 {@link ResourceLocation} 为键（见
+     * {@code SAVE_MIGRATION_CONTRACT.md} §2.2），契约要求键写成 {@code namespace:path}。</p>
+     *
+     * <p>与 {@code VoidCore.id(String)} 用的是同一个命名空间（{@code VoidCore.MODID}），但这里走
+     * {@code ResourceLocation.tryParse}，非法写法返回 {@code null} 而不是抛异常——本类多处把它当
+     * 「查表键」用，抛异常会把「未知节点」这种正常输入变成崩溃。</p>
+     *
+     * <p>两种入参写法都接受：裸节点 id（{@code "bandwidth"}，也就是本类常量与 {@code Upgrade#id()}
+     * 的形态，会先按 {@code Locale.ROOT} 小写再拼 {@code voidcore:}）；以及已带命名空间的正式写法
+     * （{@code "voidcore:bandwidth"}，原样交给 {@code ResourceLocation.tryParse}）。
+     * 无法构成合法 {@link ResourceLocation} 时（{@code null}、空串、路径含非法字符等）返回
+     * {@code null}，调用方据此判空——本类内部的 {@link #levelOf} 与
+     * {@link #isUnlocked(UpgradeLevels, String)} 都把 {@code null} 视作「0 级」。</p>
+     */
+    public static ResourceLocation idOf(String id) {
+        if (id == null) {
+            return null;
+        }
+        // 节点 id 在本类里一律小写无命名空间（"bandwidth" 等）；已带 namespace 的原样旁路，
+        // 方便未来数据驱动层直接传 "voidcore:bandwidth" 这种正式写法。
+        String path = id.toLowerCase(Locale.ROOT);
+        return ResourceLocation.tryParse(path.indexOf(':') >= 0 ? path : VoidCore.MODID + ":" + path);
     }
 
     /** 按 id 查节点；未知 id 返回 {@code null}。 */
@@ -175,7 +209,14 @@ public final class UpgradeTree {
         return null;
     }
 
-    /** 节点下标（用于 GUI 按钮 id 与 {@code levels[]} 定位）；未知 id 返回 -1。 */
+    /**
+     * 节点下标（GUI 按钮 id 的过渡期定位）；未知 id 返回 -1。
+     *
+     * <p><b>过渡期桥</b>：M2-006 把存档从「下标」迁到「按 ID」（{@link UpgradeLevels}），
+     * 但 GUI 按钮 id 仍在用下标。等数据驱动改造完成、按钮 id 换成 {@link #idOf} 的正式 ID 之后，
+     * <b>本方法应删除</b>，改用 {@link #idOf(String)}——
+     * 下标与节点顺序的耦合正是这次迁移要拆掉的东西。</p>
+     */
     public static int indexOf(String id) {
         List<Upgrade> list = nodes();
         for (int i = 0; i < list.size(); i++) {
@@ -218,8 +259,12 @@ public final class UpgradeTree {
         return IDLE.equals(upgrade.id()) || MODULE.equals(upgrade.id());
     }
 
-    /** 该节点是否已解锁（= 等级 ≥ 1）；未知节点或等级不足返回 {@code false}。 */
-    public static boolean isUnlocked(int[] levels, String id) {
+    /**
+     * 该节点是否已解锁（= 等级 ≥ 1）；未知节点或等级不足返回 {@code false}。
+     *
+     * <p>M2-006：存档迁移，{@code int[] → UpgradeLevels}。</p>
+     */
+    public static boolean isUnlocked(UpgradeLevels levels, String id) {
         return levelOf(levels, id) >= 1;
     }
 
@@ -235,11 +280,16 @@ public final class UpgradeTree {
      * 在 {@link CoreMath} 的公式里已经自带等级项（§5.3 第 1 / 8 步），在这里再折一次会翻倍。
      * 所以本方法与 {@code CoreMath} 的职责分工必须保持不变。</p>
      *
-     * @param levels BE 的等级数组（长度 = {@link #size()}，可直接短于或长于节点数）
+     * <p>M2-006：存档迁移，{@code int[] → UpgradeLevels}。行为与旧数组版<b>逐字节等价</b>：
+     * 旧版 {@code levels[idx]} 在数组为 {@code null} / 下标越界时取 0，新版 {@code levelOf} 在表为
+     * {@code null} 或表里没有该 ID 时同样取 0——都是「查不到 = 0 级」，
+     * 所以缺档、旧档迁移漏项、未知节点都不会让折算结果发生变化。</p>
+     *
+     * @param levels BE 的等级表（缺项即 0 级，可传 {@code null}）
      * @param base   原始 config 快照
      * @return 折算后的新 Params（record 不可变）
      */
-    public static VoidCoreConfig.Params applyEffects(int[] levels, VoidCoreConfig.Params base) {
+    public static VoidCoreConfig.Params applyEffects(UpgradeLevels levels, VoidCoreConfig.Params base) {
         if (levels == null || base == null) {
             return base;
         }
@@ -257,17 +307,21 @@ public final class UpgradeTree {
                 base.emaWindowTicks());
     }
 
-    /** 取某节点的当前等级（下标由节点顺序决定，越界返回 0）。 */
-    public static int levelOf(int[] levels, String id) {
-        int idx = indexOf(id);
-        if (levels == null || idx < 0 || idx >= levels.length) {
+    /**
+     * 取某节点的当前等级；表里没有该 ID（或 ID 非法 / 未知节点）返回 0。
+     *
+     * <p>M2-006：存档迁移，{@code int[] → UpgradeLevels}。旧版是「按下标取数组元素」，
+     * 新版是「按 {@link #idOf} 转出的 {@link ResourceLocation} 查表」——等级与节点顺序解耦，
+     * 这也是这次迁移的目的（{@code SAVE_MIGRATION_CONTRACT.md} §1）。</p>
+     */
+    public static int levelOf(UpgradeLevels levels, String id) {
+        if (levels == null) {
             return 0;
         }
-        return levels[idx];
-    }
-
-    /** 新建全 0 的等级数组（长度 = 节点数）。 */
-    public static int[] newLevels() {
-        return new int[size()];
+        ResourceLocation rl = idOf(id);
+        if (rl == null) {
+            return 0;
+        }
+        return levels.levelOf(rl);
     }
 }
