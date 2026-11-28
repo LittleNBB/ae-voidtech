@@ -25,6 +25,7 @@ final class NodeBuilder {
     private final List<String> any = new ArrayList<>();
     private final List<UpgradeNode.PrereqGroup> groups = new ArrayList<>();
     private final List<String> notNodes = new ArrayList<>();
+    private final List<dev.voidcore.logic.CostEntry> costs = new ArrayList<>();
     private int maxLevel = 1;
     private boolean enabled = true;
     private Integer era = 1;
@@ -44,6 +45,7 @@ final class NodeBuilder {
     NodeBuilder any(String... ids) { this.any.addAll(List.of(ids)); return this; }
     NodeBuilder group(UpgradeNode.PrereqGroup g) { this.groups.add(g); return this; }
     NodeBuilder not(String... ids) { this.notNodes.addAll(List.of(ids)); return this; }
+    NodeBuilder cost(dev.voidcore.logic.CostEntry v) { this.costs.add(v); return this; }
     NodeBuilder maxLevel(int v) { this.maxLevel = v; return this; }
     NodeBuilder enabled(boolean v) { this.enabled = v; return this; }
     NodeBuilder era(Integer v) { this.era = v; return this; }
@@ -54,7 +56,7 @@ final class NodeBuilder {
     UpgradeNode build() {
         return new UpgradeNode(id, layer, kind, role, pacing,
                 List.copyOf(all), List.copyOf(any), List.copyOf(groups),
-                List.copyOf(notNodes), maxLevel, enabled, era, eraEntry,
+                List.copyOf(notNodes), List.copyOf(costs), maxLevel, enabled, era, eraEntry,
                 note, source);
     }
 }

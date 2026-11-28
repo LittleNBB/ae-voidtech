@@ -33,6 +33,8 @@ import org.jetbrains.annotations.Nullable;
  *     "not":   ["voidcore:forbidden"]
  *   },
  *   "max_level": 3,
+ *   "costs": [ { "item": "minecraft:flint", "count": 8 },
+ *              { "tag": "c:ingots/copper", "count": 16 } ],
  *   "enabled": true,
  *   "era": 1,
  *   "era_entry": "voidcore:era1/entry",
@@ -54,8 +56,8 @@ import org.jetbrains.annotations.Nullable;
  * 「节点莫名换了形状」这种极难排查的问题。</p>
  *
  * <p><b>默认值</b>（在 Codec 侧声明，与 {@link UpgradeNode} 紧凑构造器互补，互不冲突）：
- * {@code enabled=true} / {@code max_level=1} / {@code note=""} / 所有列表缺省为空表 /
- * {@code min_required} 缺省 1。紧凑构造器只负责 {@code note}/{@code source} 的 null 兜底
+ * {@code enabled=true} / {@code max_level=1} / {@code note=""} / {@code costs=[]} /
+ * 所有列表缺省为空表 / {@code min_required} 缺省 1。紧凑构造器只负责 {@code note}/{@code source} 的 null 兜底
  * 与列表 {@code copyOf} 规范化，<b>不碰</b> {@code kind}/{@code role}/{@code pacing}
  * （它们不是「有默认值」的字段，是「必须有值」的字段），所以这里必须强制它们存在。</p>
  *
@@ -93,6 +95,10 @@ public final class UpgradeNodeCodec {
             // all/any/groups/not 在 JSON 里是一个 prerequisites 对象（PREREQUISITE_MODEL.md §2.1），
             // 在 record 里则是 4 个平铺字段，所以这里用一个私有中间 record 承载这一小段。
             Prereqs.CODEC.optionalFieldOf("prerequisites", Prereqs.EMPTY).forGetter(Prereqs::of),
+            // 每级成本（UPGRADE_COST_DESIGN.md §1.1）：缺省空表 = 纯前置条件节点，等价于免费。
+            // 只解析 ResourceLocation，不查注册表，所以裸 JsonOps 下也能工作。
+            dev.voidcore.logic.CostEntry.CODEC.listOf()
+                    .optionalFieldOf("costs", List.of()).forGetter(UpgradeNode::costs),
             Codec.INT.optionalFieldOf("max_level", 1).forGetter(UpgradeNode::maxLevel),
             Codec.BOOL.optionalFieldOf("enabled", true).forGetter(UpgradeNode::enabled),
             Codec.INT.optionalFieldOf("era").forGetter(node -> Optional.ofNullable(node.era())),
@@ -170,8 +176,12 @@ public final class UpgradeNodeCodec {
                     String eraEntry = readNullableUtf(buf);
                     String note = buf.readUtf();
                     // source 传 null：紧凑构造器补 "builtin"（加载层之后按来源覆写）。
+                    // costs 发空表：**线格式本轮刻意不变**。成本要在 GUI 上显示需要先改协议，
+                    // 而同一套线格式有两处手写编解码（本类 + net/UpgradeTreeSyncPayload 的
+                    // NODE_CODEC），只改一处会让两端字节布局错位 —— 那比「客户端暂时看不到
+                    // 成本」严重得多。协议升级与 GUI 成本显示列为后续独立改动。
                     return new UpgradeNode(id, layer, kind, role, pacing, all, any, groups, notNodes,
-                            maxLevel, enabled, era, eraEntry, note, null);
+                            List.of(), maxLevel, enabled, era, eraEntry, note, null);
                 }
             };
 
@@ -185,6 +195,7 @@ public final class UpgradeNodeCodec {
                                       UpgradeNode.Role role,
                                       UpgradeNode.Pacing pacing,
                                       Prereqs prereqs,
+                                      List<dev.voidcore.logic.CostEntry> costs,
                                       int maxLevel,
                                       boolean enabled,
                                       Optional<Integer> era,
@@ -192,7 +203,7 @@ public final class UpgradeNodeCodec {
                                       String note) {
         return new UpgradeNode(id, layer, kind, role, pacing,
                 prereqs.all(), prereqs.any(), prereqs.groups(), prereqs.not(),
-                maxLevel, enabled, era.orElse(null), eraEntry.orElse(null), note, null);
+                costs, maxLevel, enabled, era.orElse(null), eraEntry.orElse(null), note, null);
     }
 
     /**
@@ -224,7 +235,7 @@ public final class UpgradeNodeCodec {
     /** 复制一个节点并替换它的 id（record 不可变，只能重建）。 */
     private static UpgradeNode withId(UpgradeNode n, String id) {
         return new UpgradeNode(id, n.layer(), n.kind(), n.role(), n.pacing(),
-                n.all(), n.any(), n.groups(), n.notNodes(),
+                n.all(), n.any(), n.groups(), n.notNodes(), n.costs(),
                 n.maxLevel(), n.enabled(), n.era(), n.eraEntry(),
                 n.note(), n.source());
     }

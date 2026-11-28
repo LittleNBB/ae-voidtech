@@ -5,7 +5,12 @@
   "pacing": "numeric_progression",
   "max_level": 3,
   "enabled": true,
-  "note": "吞吐上限：每级 +1 个/秒",
+  "note": "吞吐上限：每级 +1 个/秒（成本为占位值，数值平衡留待整合包作者）",
+  "costs": [
+    { "item": "minecraft:iron_ingot", "count": 8 },
+    { "item": "minecraft:copper_ore", "count": 16 },
+    { "item": "minecraft:redstone", "count": 24 }
+  ],
   "prerequisites": {
     "all": [
       "root"

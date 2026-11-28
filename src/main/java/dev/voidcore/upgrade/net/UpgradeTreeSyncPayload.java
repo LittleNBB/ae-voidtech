@@ -119,9 +119,11 @@ public record UpgradeTreeSyncPayload(
 
                     // 客户端收到的都是「已通过校验的有效节点」，所以 enabled 恒为 true、
                     // source 恒为 builtin（客户端不关心来源）。写死比传更省字节也更难出错。
+                    // costs 同理本轮不上线：线格式没带它（见 UpgradeNodeCodec 的同处说明），
+                    // 客户端侧取到空表，仅影响「GUI 暂时不显示成本」。
                     return new UpgradeNode(id, layer, kind, role, pacing,
                             all, any, groups, not,
-                            maxLevel, true, era, eraEntry, note, "builtin");
+                            List.of(), maxLevel, true, era, eraEntry, note, "builtin");
                 }
 
                 @Override

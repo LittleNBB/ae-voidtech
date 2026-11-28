@@ -155,7 +155,7 @@ public final class CrosscheckRunner {
         return new UpgradeNode(id, layer,
                 UpgradeNode.Kind.fromId(kind), UpgradeNode.Role.fromId(role),
                 UpgradeNode.Pacing.fromId(pacing),
-                all, any, groups, List.of(), maxLevel, enabled, era, eraEntry, "x", source);
+                all, any, groups, List.of(), List.of(), maxLevel, enabled, era, eraEntry, "x", source);
     }
 
     static void dump(String tag, List<UpgradeNode> nodes) {

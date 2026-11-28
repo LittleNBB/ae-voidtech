@@ -46,7 +46,7 @@ class CrosscheckParityTest {
         return new UpgradeNode(id, layer,
                 UpgradeNode.Kind.fromId(kind), UpgradeNode.Role.fromId(role),
                 UpgradeNode.Pacing.fromId(pacing),
-                all, any, groups, List.of(), maxLevel, enabled, era, eraEntry, note, source);
+                all, any, groups, List.of(), List.of(), maxLevel, enabled, era, eraEntry, note, source);
     }
 
     private static UpgradeNode simple(String id, int layer, String... all) {

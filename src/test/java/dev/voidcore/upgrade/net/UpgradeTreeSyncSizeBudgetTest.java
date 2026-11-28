@@ -86,7 +86,7 @@ class UpgradeTreeSyncSizeBudgetTest {
                 UpgradeNode.Kind.NUMERIC, UpgradeNode.Role.MAINLINE,
                 UpgradeNode.Pacing.NUMERIC_PROGRESSION,
                 prereqs, List.of(), List.of(), List.of(),
-                3, true, 1, null, note, "builtin");
+                List.of(), 3, true, 1, null, note, "builtin");
     }
 
     private static List<UpgradeNode> realistic() {
@@ -94,7 +94,7 @@ class UpgradeTreeSyncSizeBudgetTest {
         out.add(new UpgradeNode("root", 0,
                 UpgradeNode.Kind.ROOT, UpgradeNode.Role.ROOT,
                 UpgradeNode.Pacing.MILESTONE,
-                List.of(), List.of(), List.of(), List.of(),
+                List.of(), List.of(), List.of(), List.of(), List.of(),
                 1, true, null, null, "虚空核心：所有升级的共同起点", "builtin"));
         out.add(node("bandwidth", "吞吐上限：每级 +1 个/秒", List.of("root")));
         out.add(node("contact", "联系增速：每级 ×1.5", List.of("root")));
@@ -107,7 +107,7 @@ class UpgradeTreeSyncSizeBudgetTest {
                 UpgradeNode.Kind.SYSTEM, UpgradeNode.Role.JUNCTION,
                 UpgradeNode.Pacing.MILESTONE,
                 List.of("bandwidth", "contact"), List.of("ae_extract", "output"),
-                List.of(), List.of(),
+                List.of(), List.of(), List.of(),
                 1, true, 2, "era2_entry",
                 "时代Ⅱ入口：两条主干达标 + AE汲取或输出二选一", "builtin"));
         return out;
@@ -136,7 +136,7 @@ class UpgradeTreeSyncSizeBudgetTest {
                 List.of(new UpgradeNode.PrereqGroup(
                         List.of("t".repeat(64), "u".repeat(64), "v".repeat(64)), 2)),
                 List.of("w".repeat(64)),
-                9, true, 9, "x".repeat(64), "n".repeat(200), "builtin");
+                List.of(), 9, true, 9, "x".repeat(64), "n".repeat(200), "builtin");
 
         int per = nodeBytes(worst);
         long total = (long) per * MAX_NODES;

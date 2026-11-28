@@ -5,7 +5,10 @@
   "pacing": "milestone",
   "max_level": 1,
   "enabled": true,
-  "note": "时代Ⅱ入口：两条主干达标 + AE汲取或输出二选一",
+  "note": "时代Ⅱ入口：两条主干达标 + AE汲取或输出二选一（成本为占位值）",
+  "costs": [
+    { "item": "minecraft:diamond_ore", "count": 8 }
+  ],
   "prerequisites": {
     "all": [
       "bandwidth",

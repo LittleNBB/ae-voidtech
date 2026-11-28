@@ -26,7 +26,7 @@ class ClientTreeStateTest {
         return new UpgradeNode(id, 1,
                 UpgradeNode.Kind.SYSTEM, UpgradeNode.Role.BRANCH,
                 UpgradeNode.Pacing.MINOR_UNLOCK,
-                List.of(), List.of(), List.of(), List.of(),
+                List.of(), List.of(), List.of(), List.of(), List.of(),
                 1, true, 1, null, "n", "builtin");
     }
 

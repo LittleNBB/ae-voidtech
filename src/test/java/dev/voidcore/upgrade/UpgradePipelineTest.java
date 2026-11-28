@@ -38,7 +38,7 @@ class UpgradePipelineTest {
         return new UpgradeNode(id, layer,
                 UpgradeNode.Kind.fromId(kind), UpgradeNode.Role.fromId(role),
                 UpgradeNode.Pacing.fromId(pacing),
-                all, any, groups, notNodes, maxLevel, enabled, era, eraEntry, note, "builtin");
+                all, any, groups, notNodes, List.of(), maxLevel, enabled, era, eraEntry, note, "builtin");
     }
 
     private static UpgradeNode simple(String id, int layer, String... all) {
@@ -134,7 +134,7 @@ class UpgradePipelineTest {
                     UpgradeNode.Pacing.MINOR_UNLOCK,
                     List.of(), List.of(),
                     List.of(new UpgradeNode.PrereqGroup(List.of(), 1)),
-                    List.of(), 1, true, 1, null, "样例", "datapack:mypack"));
+                    List.of(), List.of(), 1, true, 1, null, "样例", "datapack:mypack"));
 
             UpgradeTreeValidator.Result validation = UpgradeTreeValidator.validate(nodes);
             assertTrue(validation.quarantine().containsKey("bad"), "bad 应被隔离");

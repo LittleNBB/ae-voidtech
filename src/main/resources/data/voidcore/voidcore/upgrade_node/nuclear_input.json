@@ -5,7 +5,10 @@
   "pacing": "minor_unlock",
   "max_level": 1,
   "enabled": true,
-  "note": "核废料输入：时代Ⅰ末端奖励，不接时代入口",
+  "note": "核废料输入：时代Ⅰ末端奖励，不接时代入口（成本为占位值）",
+  "costs": [
+    { "item": "minecraft:diamond_ore", "count": 4 }
+  ],
   "prerequisites": {
     "all": [
       "chemical_input"

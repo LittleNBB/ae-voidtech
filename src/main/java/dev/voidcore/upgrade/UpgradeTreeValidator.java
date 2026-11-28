@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import dev.voidcore.logic.CostEntry;
+
 /**
  * 升级树定义的校验器，<b>行为基准是 {@code tools/dag_rules.py}</b>（逐条对照翻译）。
  *
@@ -175,6 +177,9 @@ public final class UpgradeTreeValidator {
         ruleLeaf(warnings, byId);
         ruleOrphan(warnings, byId);
         ruleDisabledNote(warnings, byId);
+        // 成本表规则：Java 侧新增（Python 基准 dag_rules.py 尚无对应实现），
+        // 放在最后是为了不打乱已有错误码的输出顺序（两侧交叉验证按码顺序比对）。
+        ruleCosts(errors, warnings, byId);
 
         Map<String, String> quarantine = computeQuarantine(byId);
         Set<String> reachable = computeReachability(errors, warnings, byId, quarantine);
@@ -743,6 +748,179 @@ public final class UpgradeTreeValidator {
     }
 
     // -----------------------------------------------------------------------
+    // 成本表规则（UPGRADE_COST_DESIGN.md §1.4 / §2）
+    // -----------------------------------------------------------------------
+
+    /**
+     * 成本表规则总入口。依据 {@code UPGRADE_COST_DESIGN.md} §1.4（四条验证规则）与
+     * §2（加载期诊断），以及 {@code UPGRADE_COST_AUDIT.md} P0-1
+     * （{@code stack()} 解析失败会静默退化成 {@code ItemStack.EMPTY}，使整表失效、升级变免费）。
+     *
+     * <h2>为什么本类能在只检查「纯数据属性」的同时仍然零 MC 引用</h2>
+     * {@link CostEntry} 的两个 {@code ResourceLocation} 字段<b>只被当作取值比较</b>：
+     * 本类从不解析标签、不查注册表、不构造 {@code ItemStack}，所以规则层仍然不依赖任何
+     * 注册表状态，可以在一份数据包被 {@code /reload} 之前就给出结论。
+     *
+     * <p><b>与「零 MC 依赖」的边界（重要，别误读）</b>：本文件仍然<b>一行</b>
+     * {@code net.minecraft.*} 都没有 import。但 {@link CostEntry} 的两个字段类型是
+     * {@code ResourceLocation}，所以本类的<b>传递</b>依赖里确实出现了 MC 类型 ——
+     * 这条不是新引进的方向，而是「成本是数据模型的一部分」这一事实的必然结果：
+     * 成本表挂在 {@link UpgradeNode} 上，规则层要检查它就必须能读到它。</p>
+     *
+     * <p>保持的纪律是：<b>本类绝不调用任何需要注册表的操作</b>（不展开标签、不查
+     * {@code BuiltInRegistries}、不构造 {@code ItemStack}），因此所有结论在
+     * {@code /reload} 的解析阶段就能算出，与注册表是否已冻结无关。</p>
+     *
+     * <h2>{@code costs} 的两种（且只有两种）合法形态</h2>
+     * <ol>
+     *   <li><b>空列表</b> = 免费，纯前置解锁节点（{@code UPGRADE_COST_DESIGN.md} §2
+     *       「空 costs ✅ 允许」）。root 就是这一形态。</li>
+     *   <li><b>长度恰好等于 {@code maxLevel}</b> = 每级一条（{@code Upgrade.java:10} 的契约
+     *       {@code costs.get(level)} = 从 {@code level} 升到 {@code level + 1}）。</li>
+     * </ol>
+     *
+     * <p><b>第三种形态「长度 1 且 maxLevel &gt; 1 = 每级同价」刻意不支持</b>，报
+     * {@code COST_LEVEL_MISMATCH}（warn）而不是静默按第一种解释：</p>
+     * <ul>
+     *   <li>「长度 1」与「只有 1 级」在数据上<b>无法区分</b>。若按「每级同价」解释，
+     *       作者把 {@code max_level} 从 1 改成 3 却忘了补成本时，玩家会看到 1 条成本、
+     *       系统却按 3 条扣——一个改数据的人以为改了、实际没改的字段。</li>
+     *   <li>逐级显式的成本正是 {@code UPGRADE_CONTENT_API.md} §6.1 选的路线
+     *       （「哪级不对看那级」）；支持同价简写等于在同一个格式里引入第二条定价语义。</li>
+     *   <li>代价很小：3 级节点多写 2 行 JSON，且复制粘贴即可。</li>
+     * </ul>
+     * <p>数量为 {@code 1} 且 {@code max_level} 也为 {@code 1} 时<b>不</b>报警（那是形态二）。</p>
+     *
+     * <h2>为什么「标签与物品重叠」不在这里检查</h2>
+     * <p>{@code #c:ingots/iron} 与 {@code minecraft:iron_ingot} 可能指向同一个物品
+     * （甚至同一批库存），但<b>校验期无法展开标签</b>：{@code UpgradeNodeLoader} 用裸
+     * {@code JsonOps}，这里没有 {@code RegistryAccess}，标签内容还可能由别的模组在
+     * 加载顺序更晚时才填进去（{@code UPGRADE_COST_DESIGN.md} §1.4 的 ⚠️ 注）。
+     * 所以本规则<b>只</b>拒绝「字段完全相同的重复项」，跨形态重叠交给运行时：
+     * {@code planInventoryPayment} 用<b>同一份共享扣除计划</b>（影子数量 → 预留 → 统一执行）
+     * 结算所有成本项，因此两条争用同一批铁的成本项不会被重复计算。</p>
+     *
+     * <p><b>为什么这里仍然检查空 / 双填 / 数量越界</b>：这三条本应由 {@link CostEntry} 的
+     * 紧凑构造器当场拒绝（会抛 {@link IllegalArgumentException}）。但校验器不能假定所有
+     * {@link UpgradeNode} 都来自 Codec —— 手工构造、旧快照回放、第三方工具生成数据都绕过
+     * 它。加载期宁可多一条可定位的错误码，也不要让 {@code count=0} 的成本项走到支付层变成
+     * 「免费」（P0-1 的同类失效模式）。</p>
+     */
+    private static void ruleCosts(List<Issue> errors, List<Issue> warnings, Map<String, UpgradeNode> byId) {
+        for (UpgradeNode node : byId.values()) {
+            List<CostEntry> costs = node.costs();
+            validateCostEntries(errors, node.id(), costs);
+            ruleCostLevelShape(warnings, node, costs);
+        }
+    }
+
+    /**
+     * 单节点内的成本项形状与重复检查。
+     *
+     * <p>三个错误码各自对应 {@code UPGRADE_COST_DESIGN.md} §1.4 的一行：
+     * 互斥（{@code COST_BOTH_SOURCE}）、非空（{@code COST_EMPTY_ENTRY}）、
+     * 正数且在合理上限内（{@code COST_INVALID_COUNT}）；外加 §2 的「完全重复项不得静默保留」
+     * （{@code COST_DUPLICATE_ITEM} / {@code COST_DUPLICATE_TAG}）。</p>
+     *
+     * <p>重复项按<b>同类内</b>完全相同的 id 判定：物品与物品比、标签与标签比。
+     * 一条 {@code item} 与一条 {@code tag} 即使字面相同也<b>不算</b>重复 —— 它们字段不同，
+     * 且是否真重叠取决于运行期标签内容（见 {@link #ruleCosts} 的说明）。</p>
+     */
+    private static void validateCostEntries(List<Issue> errors, String owner, List<CostEntry> costs) {
+        if (costs.isEmpty()) {
+            return;   // 空列表 = 免费，合法形态之一
+        }
+
+        Set<String> seenItems = new LinkedHashSet<>();
+        Set<String> seenTags = new LinkedHashSet<>();
+        List<String> duplicatedItems = new ArrayList<>();
+        List<String> duplicatedTags = new ArrayList<>();
+
+        for (int i = 0; i < costs.size(); i++) {
+            CostEntry entry = costs.get(i);
+            String at = owner + " 第 " + (i + 1) + " 项成本";
+
+            if (entry == null) {
+                // 列表里塞 null 只可能来自手工构造；不 NPE，报成「空成本项」以便定位。
+                err(errors, "COST_EMPTY_ENTRY", at + " 是 null", owner);
+                continue;
+            }
+
+            boolean hasItem = entry.item() != null;
+            boolean hasTag = entry.tag() != null;
+            if (!hasItem && !hasTag) {
+                err(errors, "COST_EMPTY_ENTRY",
+                        at + " 既没有 item 也没有 tag（无法支付，不能当成免费）", owner);
+            } else if (hasItem && hasTag) {
+                err(errors, "COST_BOTH_SOURCE",
+                        at + " 同时给了 item=" + entry.item() + " 与 tag=" + entry.tag()
+                                + "（必须恰好其一）", owner);
+            }
+
+            if (entry.count() <= 0) {
+                err(errors, "COST_INVALID_COUNT",
+                        at + " 的 count=" + entry.count() + " 必须 > 0"
+                                + "（<= 0 会让这一级静默变成免费，见 P0-1）", owner);
+            } else if (entry.count() > CostEntry.MAX_COUNT) {
+                err(errors, "COST_INVALID_COUNT",
+                        at + " 的 count=" + entry.count() + " 超过上限 " + CostEntry.MAX_COUNT
+                                + "（需要更多时请改用更高级的材料）", owner);
+            }
+
+            if (hasItem && !seenItems.add(entry.item().toString())) {
+                addOnce(duplicatedItems, entry.item().toString());
+            }
+            if (hasTag && !seenTags.add(entry.tag().toString())) {
+                addOnce(duplicatedTags, entry.tag().toString());
+            }
+        }
+
+        if (!duplicatedItems.isEmpty()) {
+            err(errors, "COST_DUPLICATE_ITEM",
+                    owner + ": 同一节点内 item 重复 " + duplicatedItems
+                            + "（重复项会被扣两次，必须合并成一条或删除）", owner);
+        }
+        if (!duplicatedTags.isEmpty()) {
+            err(errors, "COST_DUPLICATE_TAG",
+                    owner + ": 同一节点内 tag 重复 " + duplicatedTags
+                            + "（重复项会被扣两次，必须合并成一条或删除）", owner);
+        }
+    }
+
+    /**
+     * {@code costs.size()} 与 {@code maxLevel} 的一致性。对应 {@code COST_LEVEL_MISMATCH}（warn）。
+     *
+     * <p>合法：{@code size == 0}（免费）或 {@code size == maxLevel}（每级一条）。
+     * 其余一律 warn —— 包括「{@code size == 1 && maxLevel > 1}」这种看起来像「每级同价简写」的
+     * 形态，理由见 {@link #ruleCosts} 的 javadoc：{@code Upgrade.nextCost} 在
+     * {@code costs.size() < maxLevel} 时返回 {@code null}，与「已满级」<b>不可区分</b>
+     * （{@code UPGRADE_COST_AUDIT.md} P2-9），所以少写一级的真实后果是
+     * 「玩家升到第 2 级时界面显示已满级」，而不是「自动按 1 级同价收费」。</p>
+     *
+     * <p>定为 warn 而非 error：它能被后面的「长度补全」修复，且退化行为是「该级不可购买」
+     * （安全的一侧），不会像 count=0 那样让玩家白拿。但作者必须看到它，否则就是一个
+     * 只在特定等级才暴露的静默缺口。</p>
+     */
+    private static void ruleCostLevelShape(List<Issue> warnings, UpgradeNode node, List<CostEntry> costs) {
+        int size = costs.size();
+        int maxLevel = node.maxLevel();
+        if (size == 0 || size == maxLevel) {
+            return;
+        }
+        if (size == 1 && maxLevel > 1) {
+            warn(warnings, "COST_LEVEL_MISMATCH",
+                    node.id() + ": costs 只有 1 条但 max_level=" + maxLevel
+                            + "。不支持「每级同价」简写 —— 请把每一级的成本都显式写出来"
+                            + "（否则第 2 级起会被当成已满级，见 P2-9）", node.id());
+            return;
+        }
+        String detail = size < maxLevel ? "少于" : "多于";
+        warn(warnings, "COST_LEVEL_MISMATCH",
+                node.id() + ": costs 有 " + size + " 条，" + detail + " max_level=" + maxLevel
+                        + "（合法形态只有两种：空列表 = 免费，或长度恰好 = max_level）", node.id());
+    }
+
+    // -----------------------------------------------------------------------
     // 分级隔离（PREREQUISITE_MODEL.md §7）
     // -----------------------------------------------------------------------
 
@@ -918,6 +1096,13 @@ public final class UpgradeTreeValidator {
             }
         }
         return out;
+    }
+
+    /** 加入去重列表（保持首次出现的顺序，重复调用不产生第二个副本）。 */
+    private static void addOnce(List<String> sink, String value) {
+        if (!sink.contains(value)) {
+            sink.add(value);
+        }
     }
 
     private static String quote(String value) {

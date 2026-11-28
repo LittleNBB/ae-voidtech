@@ -149,26 +149,76 @@ public final class ServerUpgradeAccess {
         return isLocked(byId(id));
     }
 
+
     /**
      * 把 {@link UpgradeNode} 适配成业务侧使用的 {@link Upgrade}。
      *
-     * <p><b>成本表来自哪里</b>：目前仍取 {@code UpgradeTree} 的占位成本
-     * （{@code flint × 1}），因为成本尚未数据化。节点<b>存在性</b>与
-     * <b>等级上限</b>已经由数据包决定 —— 这是本步的目标。
-     * 成本数据化是后续独立的一步（`UpgradeCost` 含 {@code ItemStack}，需要 `RegistryOps`）。</p>
+     * <p><b>M2-039：成本已接通数据包。</b>此前这里固定用 placeholderCosts
+     * （flint x 1），数据包里的 costs 字段虽然被解析了却从未被支付流程使用 ——
+     * 那等于成本数据化只做了一半。</p>
+     *
+     * <p><b>回退策略</b>：节点没写 costs 时仍回退到占位成本。
+     * 理由：{@code costs: []} 是「免费」的合法表达，而「完全没写 costs 字段」
+     * 与「写了空数组」在当前 Codec 下都会得到空列表，两者无法区分 ——
+     * 若把空列表一律当免费，所有尚未配置成本的节点会瞬间全部免费。
+     * 在校验器能区分这两种情况之前，宁可回退占位。</p>
      */
     private static Upgrade toUpgrade(UpgradeNode node) {
         int maxLevel = node.maxLevel();
-        List<UpgradeCost> costs = placeholderCosts(maxLevel);
+        List<UpgradeCost> costs = resolveCosts(node, maxLevel);
         return Upgrade.of(node.id(), maxLevel, costs, node.enabled(), node.nameKey());
     }
 
     /**
-     * 占位成本：与迁移前 {@code UpgradeTree.createNodes()} 的行为保持一致。
+     * 把数据包的 {@link dev.voidcore.logic.CostEntry} 展开成支付用的
+     * {@link UpgradeCost} 列表。
      *
-     * <p>保持不变的理由：本步只换「数据来源」，**不改数值平衡**
-     * （用户裁决 §五：不改变升级成本和效果计算公式）。
-     * 成本数据化时连同数值一起调整。</p>
+     * <p><b>标签展开在运行期做</b>：CostEntry 只存 ResourceLocation
+     * （加载期用裸 JsonOps 拿不到注册表），真正的 TagKey 展开必须在服务端
+     * 运行时进行 —— 本方法正是在运行时被调用的。</p>
+     *
+     * <p><b>展开失败的处理</b>：标签存在但没有任何物品加入时展开为空。
+     * 此时绝不能返回空需求（那会变成免费升级），也不能返回空列表
+     * （支付时账面 0 需求同样会成功）。做法是把整条成本表置空，
+     * 于是 nextCost 返回 null、tryUpgrade 报「已满级」——
+     * 玩家看到「买不了」而不是「免费买到」。</p>
+     */
+    private static List<UpgradeCost> resolveCosts(UpgradeNode node, int maxLevel) {
+        List<dev.voidcore.logic.CostEntry> entries = node.costs();
+        if (entries == null || entries.isEmpty()) {
+            return placeholderCosts(maxLevel);
+        }
+        List<UpgradeCost> result = new ArrayList<>(entries.size());
+        for (dev.voidcore.logic.CostEntry entry : entries) {
+            List<net.minecraft.world.item.ItemStack> stacks =
+                    entry.expand(ServerUpgradeAccess::tagMembers);
+            if (stacks.isEmpty()) {
+                VoidCore.LOGGER.error(
+                        "node {} cost entry {} unresolvable; upgrade is unpurchasable",
+                        node.id(), entry.describe());
+                return List.of();
+            }
+            result.add(new UpgradeCost(stacks));
+        }
+        return List.copyOf(result);
+    }
+
+    /** 取某个物品标签的成员（运行期；注册表可用）。 */
+    private static List<net.minecraft.world.item.Item> tagMembers(
+            net.minecraft.tags.TagKey<net.minecraft.world.item.Item> tag) {
+        var holders = net.minecraft.core.registries.BuiltInRegistries.ITEM.getTag(tag);
+        if (holders.isEmpty()) {
+            return List.of();
+        }
+        return holders.get().stream()
+                .map(net.minecraft.core.Holder::value)
+                .filter(item -> item != net.minecraft.world.item.Items.AIR)
+                .toList();
+    }
+
+    /**
+     * 占位成本：仅作为「节点未配置 costs」时的回退。
+     * 一旦所有内置节点都配好 costs，本方法可以删除。
      */
     private static List<UpgradeCost> placeholderCosts(int maxLevel) {
         return dev.voidcore.logic.UpgradeTree.placeholderCostsForMigration(maxLevel);
@@ -186,11 +236,11 @@ public final class ServerUpgradeAccess {
     }
 
     /** 按 id 取原始数据节点（GUI/诊断需要拓扑信息时用）。 */
-    public static Optional<UpgradeNode> node(@Nullable String id) {
+    public static java.util.Optional<UpgradeNode> node(@Nullable String id) {
         if (id == null) {
-            return Optional.empty();
+            return java.util.Optional.empty();
         }
         UpgradeTreeSnapshot snapshot = UpgradeTreeHolder.current();
-        return snapshot == null ? Optional.empty() : snapshot.getNode(normalize(id));
+        return snapshot == null ? java.util.Optional.empty() : snapshot.getNode(normalize(id));
     }
 }

@@ -228,7 +228,7 @@ public final class UpgradeNodeLoader
         boolean builtin = packId == null || packId.equals("mod_resources") || packId.startsWith("vanilla");
         String source = builtin ? "builtin" : "datapack:" + packId;
         return new UpgradeNode(node.id(), node.layer(), node.kind(), node.role(), node.pacing(),
-                node.all(), node.any(), node.groups(), node.notNodes(),
+                node.all(), node.any(), node.groups(), node.notNodes(), node.costs(),
                 node.maxLevel(), node.enabled(), node.era(), node.eraEntry(),
                 node.note(), source);
     }

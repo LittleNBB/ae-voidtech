@@ -6,6 +6,7 @@
   "max_level": 1,
   "enabled": true,
   "note": "虚空核心：所有升级的共同起点",
+  "costs": [],
   "prerequisites": {
     "all": [],
     "any": [],
