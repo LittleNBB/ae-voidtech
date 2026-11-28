@@ -52,7 +52,6 @@ UPGRADE_NAMES = [
     "虚空吞吐", "联系深度", "输出倍增",
     "虚空汲取", "流体灌注", "化学品灌注", "核废料侵蚀",
 ]
-SIDE_LABELS = ["D", "U", "N", "S", "W", "E"]   # Direction.values() 顺序
 
 SCALE = 4
 
@@ -159,16 +158,8 @@ def render(scenario):
         px(img, BTN_X, by, BTN_X + 1, by + BTN_H, border)
         px(img, BTN_X + BTN_W - 1, by, BTN_X + BTN_W, by + BTN_H, border)
 
-    # 面按钮（6 个三态）
-    modes = scenario["sideModes"]
-    for i, mode in enumerate(modes):
-        bx = SIDE_BTN_X + i * (SIDE_BTN_W + SIDE_BTN_GAP)
-        bg = {"DISABLED": DISABLED, "INPUT": SLOT, "FE_OUTPUT": WHITE}[mode]
-        px(img, bx, SIDE_BTN_Y, bx + SIDE_BTN_W, SIDE_BTN_Y + SIDE_BTN_H, bg)
-        px(img, bx, SIDE_BTN_Y, bx + SIDE_BTN_W, SIDE_BTN_Y + 1, OUTLINE)
-        px(img, bx, SIDE_BTN_Y + SIDE_BTN_H - 1, bx + SIDE_BTN_W, SIDE_BTN_Y + SIDE_BTN_H, OUTLINE)
-        px(img, bx, SIDE_BTN_Y, bx + 1, SIDE_BTN_Y + SIDE_BTN_H, OUTLINE)
-        px(img, bx + SIDE_BTN_W - 1, SIDE_BTN_Y, bx + SIDE_BTN_W, SIDE_BTN_Y + SIDE_BTN_H, OUTLINE)
+    # M2-005：面配置按钮已删除（固定「顶面进、四周出电量」），不再绘制。
+    # 原代码在这里画 6 个三态小格；玩家现在不用配置任何面。
 
     return img
 
@@ -193,21 +184,21 @@ SCENARIOS = {
         "permille": 120,
         "levels": [0, 0, 0, 0, 0, 0, 0],
         "maxLevels": [3, 3, 3, 1, 1, 1, 1],
-        "sideModes": ["DISABLED"] * 6,
+        "mode": "离线（未接入 ME 网络）",
     },
     "mid": {
         "label": "中期：接了 ME 网络，点开了 AE 汲取与流体",
         "permille": 610,
         "levels": [2, 1, 1, 1, 1, 0, 0],
         "maxLevels": [3, 3, 3, 1, 1, 1, 1],
-        "sideModes": ["INPUT", "DISABLED", "INPUT", "FE_OUTPUT", "DISABLED", "DISABLED"],
+        "mode": "FE 缓冲",
     },
     "late": {
         "label": "后期：全节点解锁，插了兼容卡走 FE 输出",
         "permille": 940,
         "levels": [3, 3, 3, 1, 1, 1, 1],
         "maxLevels": [3, 3, 3, 1, 1, 1, 1],
-        "sideModes": ["FE_OUTPUT", "FE_OUTPUT", "INPUT", "INPUT", "DISABLED", "DISABLED"],
+        "mode": "FE 缓冲",
     },
 }
 
@@ -222,6 +213,7 @@ def main():
         d = ImageDraw.Draw(big)
         font = find_font(9 * SCALE)
         font_btn = find_font(8 * SCALE)
+        font_small = find_font(8 * SCALE)
 
         # 文字（放大后绘制，保证可读）
         levels = sc["levels"]
@@ -249,19 +241,17 @@ def main():
             d.text((BTN_X * SCALE + (BTN_W * SCALE - lw) / 2, by + 2 * SCALE),
                    label, font=font_btn, fill=fg)
 
-        # 面按钮字母
-        for i, mode in enumerate(sc["sideModes"]):
-            bx = SIDE_BTN_X + i * (SIDE_BTN_W + SIDE_BTN_GAP)
-            fg = OUTLINE if mode == "FE_OUTPUT" else PANEL
-            lw = d.textlength(SIDE_LABELS[i], font=font_btn)
-            d.text((bx * SCALE + (SIDE_BTN_W * SCALE - lw) / 2, SIDE_BTN_Y * SCALE + 2 * SCALE),
-                   SIDE_LABELS[i], font=font_btn, fill=fg)
+        # M2-005：面按钮已删除。原来 6 个面按钮占的那条带子空出来了，
+        # 改成在联系度右侧显示固定朝向说明 —— 玩家不用配置，但得知道他该往哪面接线。
+        # 两者同一行（y=150），联系度左对齐、说明右对齐，互不重叠。
+        d.text((95 * SCALE, 150 * SCALE), "顶面进·四周出",
+               font=font_small, fill=SHADOW)
 
         # 状态 3 行
         p = sc["permille"]
         lines = [
             f"AE/t：{2.5 * p / 100:.2f}",
-            f"当前模式：{'FE 缓冲' if 'FE_OUTPUT' in sc['sideModes'] else ('AE 直出' if p > 0 else '离线')}",
+            f"当前模式：{sc['mode']}",
             f"投料速度：{p / 100:.1f} /s",
         ]
         for i, s in enumerate(lines):
