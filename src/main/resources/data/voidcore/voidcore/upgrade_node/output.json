@@ -1,0 +1,18 @@
+{
+  "layer": 2,
+  "kind": "numeric",
+  "role": "mainline",
+  "pacing": "numeric_progression",
+  "max_level": 3,
+  "enabled": true,
+  "note": "输出上限：每级 +50%",
+  "prerequisites": {
+    "all": [
+      "bandwidth"
+    ],
+    "any": [],
+    "groups": [],
+    "not": []
+  },
+  "era": 1
+}

@@ -1,0 +1,18 @@
+{
+  "layer": 1,
+  "kind": "numeric",
+  "role": "mainline",
+  "pacing": "numeric_progression",
+  "max_level": 3,
+  "enabled": true,
+  "note": "联系增速：每级 ×1.5",
+  "prerequisites": {
+    "all": [
+      "root"
+    ],
+    "any": [],
+    "groups": [],
+    "not": []
+  },
+  "era": 1
+}

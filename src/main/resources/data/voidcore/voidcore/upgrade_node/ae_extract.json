@@ -1,0 +1,18 @@
+{
+  "layer": 1,
+  "kind": "system",
+  "role": "mainline",
+  "pacing": "major_mechanism",
+  "max_level": 1,
+  "enabled": true,
+  "note": "解锁从 ME 网络主动抽取：改变核心的供给方式",
+  "prerequisites": {
+    "all": [
+      "root"
+    ],
+    "any": [],
+    "groups": [],
+    "not": []
+  },
+  "era": 1
+}

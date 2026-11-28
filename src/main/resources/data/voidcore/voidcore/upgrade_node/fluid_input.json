@@ -1,0 +1,18 @@
+{
+  "layer": 2,
+  "kind": "system",
+  "role": "mainline",
+  "pacing": "minor_unlock",
+  "max_level": 1,
+  "enabled": true,
+  "note": "解锁流体输入：资源类型扩展，不算主要机制",
+  "prerequisites": {
+    "all": [
+      "ae_extract"
+    ],
+    "any": [],
+    "groups": [],
+    "not": []
+  },
+  "era": 1
+}

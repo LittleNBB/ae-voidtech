@@ -166,9 +166,38 @@ cd 'X:\AI\AI对话\我的世界模组开发\void-core'
 
 ## 七、下一步
 
-**完整路线见 `ROADMAP.md`。** 本节只列最近要做的，不按任何文档的阶段编号。
+**完整路线见 `ROADMAP.md`。**
 
-### 当前：终端化改版
+### 7.1 升级树数据驱动改造：进度（2026-11-28 更新）
+
+| 步骤 | 状态 | 交付 |
+|---|---|---|
+| ① 存档迁移 `int[]` → `Map<ResourceLocation,Integer>` | ✅ | `UpgradeLevels` + `UpgradeLevelData`，21 测试 |
+| ② 字段语义冻结 | ✅ | `UPGRADE_TREE_GRAPH_DESIGN.md` §5.0 |
+| ③ 规则引擎（Python 基准） | ✅ | `tools/dag_rules.py`，43 测试 |
+| ④ 规则引擎（Java） | ✅ | `UpgradeTreeValidator`，29 错误码 |
+| ⑤ 树快照 | ✅ | `UpgradeTreeSnapshot`（只能由校验器构造） |
+| ⑥ 解锁判定器 | ✅ | `UpgradeUnlockEvaluator`（四层顺序） |
+| ⑦ **Datapack Registry + Codec** | ⏳ **下一步** | — |
+| ⑧ 替换 `UpgradeTree.createNodes()` | ⏳ | — |
+
+**测试总量：118 个**（CoreMath 38 / 存档 21 / 校验器 33 / 跨语言 7 / 管道 19）。
+
+**四个组件都在 `dev.voidcore.upgrade` 包，全部零 Minecraft 依赖**——
+它们和 `CoreMath` 跑在同一个无 MC 的 test 源集里，这是架构约束的可执行证明
+（`RULE_COMPONENTS_DESIGN.md` §7）。
+
+### 7.2 已踩过的坑（写下来防止重复踩）
+
+| 坑 | 症状 | 正确做法 |
+|---|---|---|
+| **`era=0` 不是「新玩家」** | 判定器对除 root 外**所有**节点返回 `EraLocked`，玩家开局什么都买不了 | `empty()` = 未初始化（era 0）；`fresh()` = 新玩家（era **1**）。`FIRST_ERA = 1`，有测试锁定 |
+| **隔离检查必须在存在性之前** | 快照的 `getNode()` 不返回隔离节点，先查存在性会让隔离原因永远显示成「节点不存在」 | 先查 `quarantined()`，再查 `getNode()` |
+| **`not` 检查必须在 N-of-M 之前** | 节点对玩家永久关闭，却提示「再买两个前置」——玩家白费力气 | `not` 先判，直接返回 `NotConditionActive` |
+| **测试源集不能引入 MC 依赖** | 踩过两次：开 `unitTest` 会触发 AE2 硬依赖；挂 `run/mods` 后 FML 类加载器与 Gradle worker 不共享，**连原本能跑的测试都挂** | 纯逻辑放零 MC 的类；需要 MC 类型的那层压到最薄 |
+| **改规则要同步两侧** | Java 与 Python 是两套实现，只改一边就漂移 | `tools/crosscheck_validators.py` + `CrosscheckParityTest` 用同一批数据比对 |
+
+### 7.3 当前工作：终端化改版
 
 1. **核心 GUI 摘掉升级列表**（只剩状态 + FE 卡槽 + 背包）
 2. **虚空升级终端**：物品 + 菜单 + 屏幕，可独立右键打开
@@ -176,11 +205,11 @@ cd 'X:\AI\AI对话\我的世界模组开发\void-core'
 4. **AE2WTLib 接入**（软依赖，Off/On 隔离）
 5. **终端贴图**
 
-### 与上面并行、不用等的事
+### 7.4 与上面并行、不用等的事
 
-- **实机验证一轮** —— AE 接网发电、FE 插拔切换、辐射闸门拦截、方块六面贴图是否被 AE 基类接管。这四条**任何人在游戏里都没跑过**，越早越好。
+- **实机验证一轮** —— AE 接网发电、FE 插拔切换、辐射闸门拦截、方块六面贴图是否被 AE 基类接管。这四条**任何人在游戏里都没跑过**。
 
-### 收尾时再做
+### 7.5 收尾时再做
 
 - 升级真实成本（现在是 `flint×1` 占位）、各项数值平衡
 

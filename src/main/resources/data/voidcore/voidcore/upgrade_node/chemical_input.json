@@ -1,0 +1,18 @@
+{
+  "layer": 3,
+  "kind": "system",
+  "role": "mainline",
+  "pacing": "minor_unlock",
+  "max_level": 1,
+  "enabled": true,
+  "note": "解锁化学品输入：资源类型扩展",
+  "prerequisites": {
+    "all": [
+      "fluid_input"
+    ],
+    "any": [],
+    "groups": [],
+    "not": []
+  },
+  "era": 1
+}

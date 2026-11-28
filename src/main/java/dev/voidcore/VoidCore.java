@@ -9,8 +9,12 @@ import dev.voidcore.registry.ModCreativeTabs;
 import dev.voidcore.registry.ModDataComponents;
 import dev.voidcore.registry.ModItems;
 import dev.voidcore.registry.ModMenus;
+import dev.voidcore.registry.ModUpgradeNodes;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.event.AddReloadListenerEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import dev.voidcore.upgrade.UpgradeNodeSelfCheck;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
@@ -53,6 +57,10 @@ public final class VoidCore {
         // 能力注册（S1 为空实现；S3 起注册 AE2 网格宿主与 FE 存储，见 PLAN §6.1D / §6.5）。
         modEventBus.addListener(ModCapabilities::register);
 
+        // 数据包注册表：voidcore:upgrade_node（data/voidcore/voidcore/upgrade_node/**/*.json）。
+        // 必须挂在 mod 事件总线的 DataPackRegistryEvent.NewRegistry 上；不是 DeferredRegister。
+        modEventBus.addListener(ModUpgradeNodes::register);
+
         // COMMON 配置 -> run/config/voidcore-common.toml（键表见 PLAN §5.3）。
         modContainer.registerConfig(ModConfig.Type.COMMON, VoidCoreConfig.SPEC);
 
@@ -88,6 +96,18 @@ public final class VoidCore {
         });
 
         // S2 仪式监听：GenesisHandler 用 @EventBusSubscriber 自动挂到游戏总线，这里无需注册。
+
+        // M2-013：升级节点 JSON 的启动自检。
+        //
+        // 为什么用 reload listener 而不是单测：UpgradeNodeCodec 依赖 MC 的 Codec / GSON，
+        // 而本项目的 test 源集是纯 JDK + JUnit（这条约束已踩过两次坑）。
+        // 所以「JSON 写得对不对」只能在运行时验证 —— 服务器启动与 /reload 时真的读一遍、
+        // 走一遍 Codec，坏文件会以 error 级别日志列出「哪个文件、哪个字段」。
+        //
+        // 挂在游戏总线的 AddReloadListenerEvent 上（不是 mod 事件总线）：
+        // 资源重载属于游戏生命周期，且 /reload 会再次触发，整合包作者改完不必重启。
+        NeoForge.EVENT_BUS.addListener((AddReloadListenerEvent event) ->
+                event.addListener(new UpgradeNodeSelfCheck()));
 
         LOGGER.info("{} loaded (modId={})", MOD_NAME, MODID);
     }

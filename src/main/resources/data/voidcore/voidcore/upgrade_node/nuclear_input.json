@@ -1,0 +1,18 @@
+{
+  "layer": 4,
+  "kind": "system",
+  "role": "leaf_reward",
+  "pacing": "minor_unlock",
+  "max_level": 1,
+  "enabled": true,
+  "note": "核废料输入：时代Ⅰ末端奖励，不接时代入口",
+  "prerequisites": {
+    "all": [
+      "chemical_input"
+    ],
+    "any": [],
+    "groups": [],
+    "not": []
+  },
+  "era": 1
+}
