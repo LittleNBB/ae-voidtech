@@ -33,7 +33,7 @@
 {
   "levels": [
     { "costs": [ { "item": "minecraft:flint", "count": 8 } ] },
-    { "costs": [ { "item": "#forge:ingots/copper", "count": 16 } ] },
+    { "costs": [ { "item": "#c:ingots/copper", "count": 16 } ] },
     { "costs": [ { "item": "minecraft:iron_ingot", "count": 24 } ] }
   ]
 }
@@ -165,6 +165,54 @@ ExtraCodecs.intRange(1, 99).fieldOf("count").orElse(1).forGetter(ItemStack::getC
 
 **结论：成本必须自定义 `CostEntry`，不能用 `ItemStack.CODEC`。**
 详见 `COST_DATAFORM_RESEARCH.md` §1。
+
+### 4.1.6 加载器的 `RegistryOps` 约束（2026-11-28 实证）
+
+`UpgradeNodeLoader.java:92` 使用的是裸 `JsonOps.INSTANCE`：
+
+```java
+var result = UpgradeNodeCodec.codecWithId(nodeId).parse(JsonOps.INSTANCE, json);
+```
+
+**后果**：加载期拿不到 `RegistryAccess`，所以任何需要注册表查询的 Codec 都不能用：
+
+| Codec | 能否在加载期用 |
+|---|---|
+| `ItemStack.CODEC` | ❌ 需要 `RegistryOps` |
+| `Ingredient` | ❌ 需要 `RegistryOps` |
+| `HolderSet` 相关 | ❌ 需要 `RegistryOps` |
+| **`TagKey.codec(...)`** | ✅ **只做 ResourceLocation 解析，不需要注册表** |
+| `ResourceLocation.CODEC` | ✅ |
+
+**这直接决定了成本的数据结构**：成本项必须**只存 `ResourceLocation` 纯值**，
+把注册表查询推迟到支付时刻（支付时一定在服务端运行时，注册表可用）。
+
+### 4.1.7 可选的架构升级（需裁决）
+
+NeoForge 提供 `ContextAwareReloadListener`
+（`net/neoforged/neoforge/resource/ContextAwareReloadListener.java`）：
+
+```java
+public abstract class ContextAwareReloadListener implements PreparableReloadListener {
+    public void injectContext(ICondition.IContext context, HolderLookup.Provider registryLookup) { ... }
+}
+```
+
+它提供 `HolderLookup.Provider`，可以构造 `RegistryOps`，从而：
+
+| 能力 | 现在 | 改继承后 |
+|---|---|---|
+| `TagKey` 成本 | ✅ | ✅ |
+| `ItemStack.CODEC` | ❌ | ⚠️ 可用了，但仍有 99 上限 |
+| **`neoforge:conditions`**（整合包条件禁用） | ❌ **完全不识别** | ✅ |
+
+**这是一个待裁决的架构选择**，不在本阶段实施：
+
+- **改**：获得条件支持，但 `UpgradeNodeLoader` 的继承链要变（影响 `ModUpgradeNodes`、`VoidCore` 的挂载）
+- **不改**：成本只用 `TagKey` 纯值 + 支付时查询，条件禁用靠**整节点覆盖**（现有 Loader 已支持数据包优先级）
+
+> ⚠️ 本阶段**不做这个决策**。它属于下一步实现阶段的架构选择，
+> 且会影响已完成的客户端同步链路（`UpgradeNodeLoader` 是当前唯一的数据入口）。
 
 ### 4.2 技术可行性
 
