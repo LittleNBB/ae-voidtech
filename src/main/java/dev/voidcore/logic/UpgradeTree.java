@@ -134,6 +134,20 @@ public final class UpgradeTree {
      * <p>占位期间 {@link #costAt} 对任何未满级节点都返回非 {@code null}，满级仍返回
      * {@code null}，所以 {@code tryUpgrade} 的 max / insufficient 分支都能被真实触发。</p>
      */
+    /**
+     * 占位成本表的**过渡期**公开入口（M2-020 第 5 步迁移）。
+     *
+     * <p>成本尚未数据化，而节点存在性已经由数据包决定。业务层需要的是
+     * 「这个节点升到下一级要什么材料」，那份材料表目前只有这里能提供。
+     *
+     * <p><b>这是过渡形态，不是终点</b>：等 {@code UpgradeCost} 纳入数据包
+     * （需要 {@code RegistryOps} + {@code ItemStack.CODEC}），本方法应当删除，
+     * 改由数据包提供 {@code costs}。</p>
+     */
+    public static List<UpgradeCost> placeholderCostsForMigration(int maxLevel) {
+        return placeholderCosts(maxLevel);
+    }
+
     private static List<UpgradeCost> placeholderCosts(int maxLevel) {
         List<UpgradeCost> costs = new ArrayList<>(Math.max(0, maxLevel));
         for (int i = 0; i < maxLevel; i++) {
@@ -159,11 +173,28 @@ public final class UpgradeTree {
     // ---- 查询 ---------------------------------------------------------------------------
 
     /** 全部节点（含 M2 预留），顺序即 GUI 显示顺序（M2-006 起与存档无关）。 */
+    // ===================== 已废弃：数据相关查询（M2-020 第 5 步迁移）=====================
+    //
+    // 下面 6 个方法读的是 createNodes() 的**硬编码表**，已不是运行时真相：
+    // 真正的有效升级树在 UpgradeTreeHolder 里（服务端）与 ClientTreeState（客户端）。
+    //
+    // 用户裁决：「保留旧 createNodes() 一段时间作为删除前的对照依据，
+    //          但不能让它继续成为运行时回退路径。」
+    // 所以：保留实现（对照/回归测试用），全体标 @Deprecated，且**已无生产调用方**
+    // （2026-11-28 全局搜索确认 all/byId/size/indexOf/isLocked 的实际调用数均为 0）。
+    //
+    // 业务代码请改用：
+    //   服务端 → dev.voidcore.upgrade.server.ServerUpgradeAccess
+    //   客户端 → dev.voidcore.upgrade.client.ClientTreeState
+    // =====================================================================================
+
+    @Deprecated(since = "0.1.0", forRemoval = true)
     public static List<Upgrade> all() {
         return nodes();
     }
 
     /** 节点数量（GUI 列表规模；M2-006 起不再等于任何存档数组的长度）。 */
+    @Deprecated(since = "0.1.0", forRemoval = true)
     public static int size() {
         return nodes().size();
     }
@@ -196,6 +227,7 @@ public final class UpgradeTree {
     }
 
     /** 按 id 查节点；未知 id 返回 {@code null}。 */
+    @Deprecated(since = "0.1.0", forRemoval = true)
     public static Upgrade byId(String id) {
         if (id == null) {
             return null;
@@ -217,6 +249,7 @@ public final class UpgradeTree {
      * <b>本方法应删除</b>，改用 {@link #idOf(String)}——
      * 下标与节点顺序的耦合正是这次迁移要拆掉的东西。</p>
      */
+    @Deprecated(since = "0.1.0", forRemoval = true)
     public static int indexOf(String id) {
         List<Upgrade> list = nodes();
         for (int i = 0; i < list.size(); i++) {
@@ -252,6 +285,7 @@ public final class UpgradeTree {
      * 运行期闸门（判在 {@code IChemicalHandler#isValid} 里），不是能力注册的开关——
      * 化学品能力由 {@code chemical_input} 决定，两者不能互相替代。</p>
      */
+    @Deprecated(since = "0.1.0", forRemoval = true)
     public static boolean isLocked(Upgrade upgrade) {
         if (upgrade == null) {
             return true;
@@ -269,6 +303,7 @@ public final class UpgradeTree {
     }
 
     /** 按 id 判锁定；未知 id 也视为锁定（升级入口不必先查节点表）。 */
+    @Deprecated(since = "0.1.0", forRemoval = true)
     public static boolean isLocked(String id) {
         return isLocked(byId(id));
     }

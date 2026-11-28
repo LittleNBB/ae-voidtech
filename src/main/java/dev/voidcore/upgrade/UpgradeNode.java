@@ -153,6 +153,16 @@ public record UpgradeNode(
      * 本节点是否声明自己是某个时代的入口（{@code eraEntry} 指向自己）。
      * 对应 {@code dag_rules.py: Node.is_era_entry}。
      */
+    /**
+     * 显示名 lang key，例如 {@code voidcore.upgrade.bandwidth}。
+     *
+     * <p>沿用旧约定（{@code voidcore.upgrade.<id>}）而不是新增 JSON 字段：
+     * 迁移的目标是「换数据来源」而不是「改文案体系」，lang 文件里已有的条目要能继续用。</p>
+     */
+    public String nameKey() {
+        return "voidcore.upgrade." + id;
+    }
+
     public boolean isEraEntry() {
         return eraEntry != null && eraEntry.equals(id);
     }

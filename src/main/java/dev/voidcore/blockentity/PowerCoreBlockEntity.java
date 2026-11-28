@@ -16,6 +16,7 @@ import dev.voidcore.logic.Upgrade;
 import dev.voidcore.logic.UpgradeCost;
 import dev.voidcore.logic.UpgradeLevels;
 import dev.voidcore.logic.UpgradeTree;
+import dev.voidcore.upgrade.server.ServerUpgradeAccess;
 import dev.voidcore.registry.ModBlockEntities;
 import dev.voidcore.registry.ModItems;
 import java.util.ArrayList;
@@ -1167,9 +1168,10 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         if (player == null || this.level == null || this.level.isClientSide()) {
             return false;
         }
-        Upgrade node = UpgradeTree.byId(id);
-        // 未知 id 与 M2 预留节点（idle / module）在 M1 都是「未解锁」。
-        if (node == null || UpgradeTree.isLocked(node)) {
+        // M2-020：从**当前有效快照**取节点，不再读硬编码表。
+        // 未知 id 与数据包里 enabled=false 的节点都视为「未解锁」。
+        Upgrade node = ServerUpgradeAccess.byId(id);
+        if (node == null || ServerUpgradeAccess.isLocked(node)) {
             player.displayClientMessage(Component.translatable("voidcore.msg.upgrade.locked"), false);
             return false;
         }

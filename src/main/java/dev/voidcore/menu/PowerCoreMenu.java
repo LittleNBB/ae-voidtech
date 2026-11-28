@@ -3,6 +3,7 @@ package dev.voidcore.menu;
 import dev.voidcore.VoidCoreConfig;
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
 import dev.voidcore.logic.UpgradeTree;
+import dev.voidcore.upgrade.server.ServerUpgradeAccess;
 import dev.voidcore.registry.ModBlocks;
 import dev.voidcore.registry.ModItems;
 import dev.voidcore.registry.ModMenus;
@@ -289,13 +290,18 @@ public class PowerCoreMenu extends AbstractContainerMenu {
         if (id >= SIDE_BUTTON_BASE) {
             return false; // M2-005：面配置已删除；100+ 一律视为无效包
         }
-        if (id >= UpgradeTree.all().size()) {
+        // M2-020：按钮 id 是**槽位号**，不是节点身份。
+        // 服务端用自己当前快照解析，绝不信任客户端传来的下标含义
+        // （用户裁决：节点列表顺序不是稳定身份，数据包改动后位置会变）。
+        java.util.List<dev.voidcore.logic.Upgrade> serverNodes = ServerUpgradeAccess.all();
+        if (id < 0 || id >= serverNodes.size()) {
             return false; // 越界按钮 id（防伪造包）
         }
         if (this.core.isRemoved() || !this.core.getBlockPos().equals(this.corePos)) {
             return false; // BE 已被移除/移动：绑定已经失效
         }
-        return this.core.tryUpgrade(UpgradeTree.all().get(id).id(), player);
+        // 由服务端快照把槽位号解析成节点 id，再交给 BE 用**当下**的快照重新验证并计价。
+        return this.core.tryUpgrade(serverNodes.get(id).id(), player);
     }
 
     /**
@@ -405,13 +411,14 @@ public class PowerCoreMenu extends AbstractContainerMenu {
                     // GUI 永远显示 Lv 0/x、玩家点了看不到变化（其实服务端已经升级成功）。
                     int levelSlots = DATA_COUNT - DATA_LEVEL_0;
                     // 越界夹取保留原行为：越界就是「读 0」，不抛（数据槽会被包装成任何 int）。
-                    if (nodeIndex < 0 || nodeIndex >= UpgradeTree.size() || nodeIndex >= levelSlots) {
+                    var serverNodes = ServerUpgradeAccess.all();
+                    if (nodeIndex < 0 || nodeIndex >= serverNodes.size() || nodeIndex >= levelSlots) {
                         yield 0;
                     }
                     // M2-006：等级表由 int[] 迁到 UpgradeLevels（键是节点 id），所以**不能**再按下标
                     // 取数组元素 —— 下标只用来从节点表里拿到 id，等级一律按 id 查。
                     // 查不到（表里没有该 id）= 0 级，与旧数组版缺档时取 0 逐字节等价。
-                    String nodeId = UpgradeTree.all().get(nodeIndex).id();
+                    String nodeId = serverNodes.get(nodeIndex).id();
                     yield UpgradeTree.levelOf(core.getLevels(), nodeId);
                 }
             };

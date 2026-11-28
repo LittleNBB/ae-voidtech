@@ -4,6 +4,7 @@ import dev.voidcore.VoidCore;
 import dev.voidcore.compat.mekanism.MekanismCompat;
 import dev.voidcore.logic.Upgrade;
 import dev.voidcore.logic.UpgradeTree;
+import dev.voidcore.upgrade.client.ClientTreeState;
 import dev.voidcore.menu.PowerCoreMenu;
 import java.util.List;
 import java.util.Locale;
@@ -204,6 +205,16 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
      * {@link UpgradeTree#indexOf(String)}。</p>
      */
     private List<Upgrade> visibleNodes = List.of();
+
+    /**
+     * 上次构建 {@link #visibleNodes} 时观察到的 {@link ClientTreeState#changeVersion()}。
+     *
+     * <p><b>为什么需要它</b>（用户裁决 §5）：{@code /reload} 后服务端发布新快照，
+     * 客户端会收到更大的 generation。若界面不做检测，它会继续渲染手里那份旧 
+     * {@code Upgrade} 列表 —— 玩家看到的是已经不存在的节点。
+     * 每帧比一次 {@code int} 即可发现变化并重建，成本可忽略。</p>
+     */
+    private int observedChangeVersion = -1;
     /** {@code init()} 里按 {@link #visibleNodes} 的行数重建；每帧刷新标签与可用状态。 */
     private Button[] upgradeButtons = new Button[0];
 
@@ -227,6 +238,8 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     protected void init() {
         super.init();
         this.visibleNodes = collectVisibleNodes();
+        // 记录本次构建所依据的快照版本；render() 每帧比对它来发现 /reload（用户裁决 §5）
+        this.observedChangeVersion = ClientTreeState.changeVersion();
         int rows = Math.min(MAX_ROWS, this.visibleNodes.size());
         if (this.visibleNodes.size() > rows) {
             // 本次修复的原始 bug 就是「节点超出可见行数 → 功能静默不可达」。
@@ -238,10 +251,14 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
         this.upgradeButtons = new Button[rows];
         for (int i = 0; i < rows; i++) {
             Upgrade node = this.visibleNodes.get(i);
-            final int nodeIndex = UpgradeTree.indexOf(node.id()); // 真实下标，交给服务端委托
             int y = this.topPos + ROW_Y + i * ROW_STEP;
+            // M2-020：按钮 id 用**槽位号**（在 visibleNodes 内的位置），不是全表下标。
+            // 服务端拿自己当前快照的 all() 按同一规则解析（都按 id 排序）；
+            // 快照不一致时服务端会解析到别的节点或越界 —— 那正是需要重新同步的信号，
+            // 而不是「按旧下标购买」（用户裁决 §3）。
+            final int slot = i;
             UpgradeButton button = new UpgradeButton(this.leftPos + BTN_X, y - 1, BTN_W, BTN_H,
-                    upgradeLabel(node), b -> this.onUpgradeClick(nodeIndex));
+                    upgradeLabel(node, slot), b -> this.onUpgradeClick(slot));
             this.upgradeButtons[i] = button;
             this.addRenderableWidget(button);
         }
@@ -313,10 +330,23 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
      */
     private static List<Upgrade> collectVisibleNodes() {
         boolean hasMekanism = MekanismCompat.isAvailable();
-        return UpgradeTree.all().stream()
-                .filter(node -> !UpgradeTree.isLocked(node))
-                .filter(node -> hasMekanism || !UpgradeTree.CHEMICAL_INPUT.equals(node.id()))
-                .filter(node -> hasMekanism || !UpgradeTree.NUCLEAR_INPUT.equals(node.id()))
+        // M2-020：数据来源从「硬编码 UpgradeTree.all()」换成「服务端同步来的客户端快照」。
+        // 用户裁决 §2：客户端不自己造树，它展示的是服务端那份的副本。
+        //
+        // LOADING / UNAVAILABLE 时 snapshot().nodes() 是空表 —— 这正是期望行为：
+        // 不显示任何节点，而不是回退到硬编码的 9 个（用户裁决 §4）。
+        return ClientTreeState.snapshot().nodes().stream()
+                // 数据包里 enabled=false 的节点不参与购买（等价于旧 isLocked 的 idle/module）
+                .filter(dev.voidcore.upgrade.UpgradeNode::enabled)
+                .filter(node -> hasMekanism
+                        || !UpgradeTree.CHEMICAL_INPUT.equals(node.id()))
+                .filter(node -> hasMekanism
+                        || !UpgradeTree.NUCLEAR_INPUT.equals(node.id()))
+                // 转成 GUI 使用的 Upgrade：等级上限来自数据包，成本仍是占位（尚未数据化）
+                .map(node -> Upgrade.of(node.id(), node.maxLevel(),
+                        UpgradeTree.placeholderCostsForMigration(node.maxLevel()),
+                        node.enabled(), node.nameKey()))
+                .sorted(java.util.Comparator.comparing(Upgrade::id))
                 .toList();
     }
 
@@ -329,8 +359,10 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     }
 
     /** 按钮文案：{@code 升级 1/3}，满级显示「已满级」（等级来自 ContainerData，不本地猜）。 */
-    private Component upgradeLabel(Upgrade node) {
-        int level = this.menu.getData(PowerCoreMenu.DATA_LEVEL_0 + UpgradeTree.indexOf(node.id()));
+    private Component upgradeLabel(Upgrade node, int slot) {
+        // 按**槽位号**读等级：服务端 CoreData 与客户端 visibleNodes 用同一个排序规则，
+        // 同一个 slot 指向同一个节点。旧写法 indexOf 用的是已废弃的全表下标。
+        int level = this.menu.getData(PowerCoreMenu.DATA_LEVEL_0 + slot);
         int max = node.maxLevel();
         return level >= max
                 ? Component.translatable("gui.voidcore.upgrade.max")
@@ -428,7 +460,14 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
      */
     @Override
     public void render(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
-        this.refreshButtons();
+        // M2-020（用户裁决 §5）：每帧比一次变更版本号。快照或状态变化就重建列表，
+        // 这样 /reload 后已打开的界面会自动刷新，不需要玩家关掉再开。
+        //
+        // 用 rebuildWidgets() 而不是只换 visibleNodes：按钮的绑定槽位也要跟着重排，
+        // 否则新旧列表错位，点第 2 行买到的是第 3 个节点。
+        if (ClientTreeState.changeVersion() != this.observedChangeVersion) {
+            this.rebuildWidgets();
+        }
         super.render(guiGraphics, mouseX, mouseY, partialTick);
 
         int x = this.leftPos;
@@ -463,7 +502,9 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
         int rows = Math.min(MAX_ROWS, this.visibleNodes.size());
         for (int i = 0; i < rows; i++) {
             Upgrade node = this.visibleNodes.get(i);
-            int level = this.menu.getData(PowerCoreMenu.DATA_LEVEL_0 + UpgradeTree.indexOf(node.id()));
+            // 等级数据槽按**槽位号**索引：服务端 CoreData 也按同一个排序后的 all() 解析，
+            // 所以两边用同一个 i 就是对上的。不能再走 indexOf（那是旧硬编码表的下标）。
+            int level = this.menu.getData(PowerCoreMenu.DATA_LEVEL_0 + i);
             int rowY = y + ROW_Y + i * ROW_STEP;
 
             Component lv = Component.translatable("gui.voidcore.upgrade.lv", level, node.maxLevel());
@@ -492,13 +533,13 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
                 continue;
             }
             Upgrade node = this.visibleNodes.get(i);
-            int level = this.menu.getData(PowerCoreMenu.DATA_LEVEL_0 + UpgradeTree.indexOf(node.id()));
+            int level = this.menu.getData(PowerCoreMenu.DATA_LEVEL_0 + i);
             boolean maxed = level >= node.maxLevel();
             button.active = !maxed;
             if (button instanceof UpgradeButton upgradeButton) {
                 upgradeButton.setMaxed(maxed);
             }
-            button.setMessage(upgradeLabel(node));
+            button.setMessage(upgradeLabel(node, i));
         }
     }
 
