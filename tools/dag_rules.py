@@ -63,7 +63,21 @@ class PrereqGroup:
 
 @dataclass
 class Node:
-    """一个升级节点。字段与 UPGRADE_TREE_GRAPH_DESIGN.md §2.1 一一对应。"""
+    """
+    一个升级节点。字段与 UPGRADE_TREE_GRAPH_DESIGN.md §2.1 一一对应。
+
+    ⚠️ 字段职责边界（2026-11-28 冻结）：
+
+      - `layer` / `era` 是**设计数据**，由作者填写。
+        校验器**只检查一致性，不自动修正**（不根据依赖关系反推后覆盖作者的值）。
+      - `era_entry` 表示「**本节点是哪个时代入口**」——它的值是**该入口节点的 id**，
+        不是时代编号。要拿时代编号请看 `era`。
+        这样「时代2入口」这类命名变化不会影响数据语义，也不会和 `era: int` 混淆。
+      - `source` **不是 JSON 字段**，是加载器记录的运行时元数据。
+        数据包作者不能自己声明 `builtin`，否则来源判定失去意义。
+      - `enabled=false` 的含义固定为：**参与拓扑校验，但不进购买与效果计算**。
+        禁用节点**绝不能被当成「已完成」**。
+    """
     id: str
     layer: int
     kind: str                       # root / numeric / system / content / rule
@@ -72,20 +86,19 @@ class Node:
     all: list = field(default_factory=list)      # 全部满足（语法糖）
     any: list = field(default_factory=list)      # 至少一个（语法糖）
     groups: list = field(default_factory=list)   # [PrereqGroup, ...]  N of M
-    not_nodes: list = field(default_factory=list)
+    not_nodes: list = field(default_factory=list)  # 仅支持「该节点未达某等级」
     max_level: int = 1
     enabled: bool = True
-    era: Optional[int] = None
-    era_entry: Optional[int] = None
+    era: Optional[int] = None        # 时代编号（严格递增）；root 用 None
+    era_entry: Optional[str] = None  # ← 入口节点的 **id**（不再是 int）
     note: str = ""
-    source: str = "builtin"          # builtin / datapack——决定隔离策略
+    source: str = "builtin"          # 运行时元数据：builtin / datapack:<packId>
 
     @property
     def era_rank(self) -> int:
         return self.era if self.era is not None else 0
 
     def all_prereq_ids(self) -> list:
-        """所有前置 id（去重、保序），用于统一处理依赖关系。"""
         out = []
         for x in self.all + self.any:
             if x not in out:
@@ -113,6 +126,10 @@ class Node:
 
     def has_any_prereq(self) -> bool:
         return bool(self.all or self.any or self.groups)
+
+    def is_era_entry(self) -> bool:
+        """本节点是否是某个时代的入口（`era_entry` 指向自己）。"""
+        return self.era_entry == self.id
 
 
 class Issue:
@@ -189,11 +206,41 @@ def rule_prereq_refs(res, nodes: dict):
 
 
 def rule_prereq_not(res, nodes: dict):
-    """not 条件引用必须存在。"""
+    """
+    `not` 条件：**第一版只允许「某节点未达到指定等级」**。
+
+    用户裁决（2026-11-28）：
+      「不要把 not 做成任意布尔表达式，也不要让它绕过时代边界、购买权限和资源支付规则。」
+
+    所以这里只做两件事：
+      1. 引用的节点必须存在
+      2. 引用的节点不能是 `root`（root 永远可达，「未达某等级」无意义）
+    不允许 `not` 里再嵌 `all/any/not` —— 数据结构层面就是 `list[str]`，天然限制住了。
+    """
     for n in nodes.values():
         for p in n.not_nodes:
-            if p not in nodes:
+            src = nodes.get(p)
+            if src is None:
                 err(res, "DANGLING", f"{n.id} 的 not 条件引用 {p} 不存在")
+                continue
+            if src.role == "root":
+                warn(res, "NOT_ROOT_MEANINGLESS",
+                     f"{n.id} 的 not 条件引用了 root（root 本就人人可达）")
+
+
+def rule_source_is_runtime(res, nodes: dict):
+    """
+    `source` 是加载器记录的运行时元数据，不是 JSON 字段。
+
+    这里做的检查是：「作者不能把 source 填成自身不可知的取值」。
+    在 Python 侧表现为取值白名单；Java 侧应体现为「Codec 不反序列化 source」。
+    """
+    allowed_prefixes = ("builtin", "datapack")
+    for n in nodes.values():
+        if not n.source.startswith(allowed_prefixes):
+            err(res, "SOURCE_INVALID",
+                f"{n.id} 的 source={n.source!r} 非法"
+                f"（只能由加载器写 builtin / datapack:<packId>）")
 
 
 # ---------------------------------------------------------------------------
@@ -260,34 +307,89 @@ def rule_cycle(res, nodes: dict):
         err(res, "CYCLE", f"循环依赖涉及节点 {nid}（将按来源隔离，不删边）")
 
 
+def rule_era_entry_validity(res, nodes: dict):
+    """
+    时代入口自身的合法性（`era_entry` 是入口节点 id，不是时代编号）。
+
+    检查：
+      1. `era_entry` 指向的节点必须存在
+      2. `era_entry` 必须指向**自己**（一个节点声明「我是时代N的入口」）
+      3. 每个 `era` ≥ 2 的时代必须恰好有一个入口
+      4. 入口节点自身必须有 `era`
+    """
+    # 1/2：era_entry 必须指自己
+    for n in nodes.values():
+        if n.era_entry is None:
+            continue
+        if n.era_entry not in nodes:
+            err(res, "ERA_ENTRY_DANGLING",
+                f"{n.id} 的 era_entry 指向不存在的节点 {n.era_entry}")
+        elif n.era_entry != n.id:
+            err(res, "ERA_ENTRY_NOT_SELF",
+                f"{n.id} 的 era_entry={n.era_entry} 不等于自身 id"
+                f"（入口应由入口节点自己声明）")
+        if n.era is None:
+            err(res, "ERA_ENTRY_NO_ERA",
+                f"{n.id} 声明为时代入口但没有 era 编号")
+
+    # 3：每个 era ≥ 2 恰好一个入口
+    entries_by_era = {}
+    for n in nodes.values():
+        if n.era_entry == n.id and n.era is not None:
+            entries_by_era.setdefault(n.era, []).append(n.id)
+    for era, ids in sorted(entries_by_era.items()):
+        if len(ids) > 1:
+            err(res, "ERA_ENTRY_DUPLICATE",
+                f"时代{era} 有多个入口 {ids}（应恰好一个）")
+
+    # 4：era ≥ 2 必须有入口，否则规则 A/B 无从判定
+    eras = {n.era for n in nodes.values() if n.era is not None}
+    for era in sorted(eras):
+        if era >= 2 and era not in entries_by_era:
+            err(res, "ERA_ENTRY_MISSING",
+                f"时代{era} 存在节点但没有声明入口（era_entry 指向自己的节点）")
+
+
 def rule_era_boundary(res, nodes: dict):
-    """时代边界规则 A/B/C。"""
-    entries = {n.era_entry: n for n in nodes.values() if n.era_entry}
+    """
+    时代边界规则 A/B/C。
+
+    `era_entry` 现在是**入口节点 id**，所以先按「入口节点」建索引，
+    再用入口的 `era` 值做时代编号比较。
+    """
+    # 入口节点：era_entry 指向自己
+    entries = {}
+    for n in nodes.values():
+        if n.era_entry == n.id and n.era is not None:
+            entries[n.era] = n
 
     for k, entry in sorted(entries.items()):
-        # A：前一时代严格低于入口（同层也禁止）
+        # 规则 A：前一时代严格低于入口（同层也禁止）
         for n in nodes.values():
-            if n.era_entry == k:
+            if n.id == entry.id:
                 continue
             if n.era_rank < k and n.layer >= entry.layer:
                 rel = "同层" if n.layer == entry.layer else "更高"
                 err(res, "ERA_BELOW_ENTRY",
                     f"时代{k-1} 节点 {n.id}(L{n.layer}) {rel}于"
                     f"时代{k} 入口 {entry.id}(L{entry.layer})")
-        # B：本时代严格高于入口
+
+        # 规则 B：本时代（非入口）严格高于入口
         for n in nodes.values():
-            if n.era_entry == k or n.era_rank != k:
+            if n.id == entry.id or n.era_rank != k:
                 continue
             if n.layer <= entry.layer:
                 err(res, "ERA_ABOVE_ENTRY",
-                    f"时代{k} 节点 {n.id}(L{n.layer}) 不高于入口 L{entry.layer}")
-        # C：不得绕过入口
+                    f"时代{k} 节点 {n.id}(L{n.layer}) 不高于入口 "
+                    f"{entry.id}(L{entry.layer})")
+
+        # 规则 C：不得绕过入口
         for n in nodes.values():
-            if n.era_entry == k or n.era_rank != k:
+            if n.id == entry.id or n.era_rank != k:
                 continue
             for p in n.all_prereq_ids():
                 src = nodes.get(p)
-                if src is None or src.era_entry == k:
+                if src is None or src.id == entry.id:
                     continue
                 if src.era_rank < k:
                     err(res, "ERA_CROSS_WITHOUT_ENTRY",
@@ -491,9 +593,11 @@ def validate(node_list, strict_sources=("builtin",)) -> Result:
     rule_prereq_shape(res, nodes)
     rule_prereq_refs(res, nodes)
     rule_prereq_not(res, nodes)
+    rule_source_is_runtime(res, nodes)
     rule_root(res, nodes)
     rule_upward(res, nodes)
     rule_cycle(res, nodes)
+    rule_era_entry_validity(res, nodes)
     rule_era_boundary(res, nodes)
     rule_era_entry_or_branch(res, nodes)
     rule_pacing_buffer(res, nodes)

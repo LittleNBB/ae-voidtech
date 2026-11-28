@@ -365,43 +365,93 @@ D:  Era_I 叶子节点无需连到入口
 
 ## 5. 节点数据结构
 
-```json
-{
-  "schema_version": 1,
+### 5.0 字段表（**语义已冻结，Java 类形式待定**）
 
-  "category": "voidcore:convenience",
-  "nodeType": "system",
-  "topologyRole": "leaf_reward",
+> 冻结的是**语义与职责**，不是 Java record 的具体签名。
+> Codec 和规则校验器必须按这张表实现，但内部表示可以调整。
 
-  "era": "voidcore:era_2",
+| 字段 | 类型 | 职责 | 约束 |
+|---|---|---|---|
+| `id` | `ResourceLocation` | 节点身份 | **全局唯一**；存档按它存等级 |
+| `layer` | `int` | 垂直层级 | 所有依赖边必须 `layer(目标) > layer(前置)` |
+| `era` | `int?`（root 为空） | 时代编号 | **严格递增**；只增不减 |
+| `era_entry` | `ResourceLocation?` | **本节点是哪个时代的入口** | 值是**入口节点自己的 id**，不是数字；见 5.0.1 |
+| `kind` | 枚举 | 节点内容类型 | `root` / `numeric` / `system` / `content` / `rule` |
+| `role` | 枚举 | 拓扑角色 | `root` / `mainline` / `branch` / `sub_branch` / `junction` / `leaf_reward`；**不参与效果分类** |
+| `pacing` | 枚举 | 机制节奏定位 | `major_mechanism` / `minor_unlock` / `numeric_progression` / `milestone` |
+| `all` | `List<Id>` | 全部满足（语法糖） | 展开为 `min_required = 长度` 的组 |
+| `any` | `List<Id>` | 至少一个（语法糖） | 展开为 `min_required = 1` 的组 |
+| `groups` | `List<Group>` | N of M | 每组 `nodes + min_required`，见 5.0.2 |
+| `not` | `List<Id>` | 否定条件 | **第一版只允许「该节点未达某等级」**，见 5.0.3 |
+| `max_level` | `int` | 最大购买等级 | ≥ 1 |
+| `enabled` | `bool` | 内容是否参与实际游戏 | 见 5.0.4 |
+| `source` | （运行时） | 内容来源 | **不是 JSON 字段**，见 5.0.5 |
 
-  "display": {
-    "title": "voidcore.upgrade.auto_upgrade.title",
-    "description": "voidcore.upgrade.auto_upgrade.desc",
-    "icon": "minecraft:hopper"
-  },
+#### 5.0.1 `era_entry` 为什么是节点 id 而不是数字
 
-  "layout": { "layer": 5, "lane": 2, "order": 10 },
+> 用户裁决：「如果它表示『这个节点属于哪个时代入口』，建议使用 `ResourceLocation`。」
 
-  "prerequisites": {
-    "all": [
-      { "type": "node_level", "node": "voidcore:era2/structure_entry", "min_level": 1 },
-      { "type": "structure_formed", "structure": "voidcore:void_resonator" }
-    ]
-  },
+用 `int` 会**同时承担两个职责**：既是入口节点的标识，又是时代编号，
+两者混在一起后，「时代 2 入口」这种命名变化就会影响数据语义。
 
-  "levels": [
-    {
-      "costs": [ { "item": "minecraft:iron_ingot", "count": 8 } ],
-      "effects": [],
-      "unlocks": [ "voidcore:auto_upgrade" ],
-      "rewards": []
-    }
-  ],
+改成节点 id 之后：
 
-  "enabled": true
-}
+| 想问什么 | 看哪个字段 |
+|---|---|
+| 这个入口是哪一年代？ | `era`（如 `2`） |
+| 这个节点是不是入口？ | `era_entry == id`（指向自己） |
+| 某个节点属于哪一年代？ | `era` |
+
+校验器新增四条检查：入口必须指向自己、引用的入口必须存在、
+同一时代只能有一个入口、`era ≥ 2` 必须有入口。
+
+#### 5.0.2 `all` / `any` / `groups` 的组合语义
+
+**三者之间是 AND。** 整体语义：
+
 ```
+满足条件 ⟺ (all 全部满足) ∧ (any 至少一个) ∧ (每个 group 的 N-of-M 满足)
+```
+
+- `all` 是 `groups: [{nodes: all, min_required: len}]` 的语法糖
+- `any` 是 `groups: [{nodes: any, min_required: 1}]` 的语法糖
+- **判定实现只走 `groups` 一套逻辑**（`PREREQUISITE_MODEL.md` §2.4）
+
+#### 5.0.3 `not` 的限制
+
+> 用户裁决：「第一版只允许表达**某个节点尚未达到指定等级**。
+> 不要支持任意布尔表达式，也不要让 `not` 绕过时代边界、购买权限和资源支付规则。」
+
+| 约束 | 说明 |
+|---|---|
+| 结构上是 `List<Id>` | **天然不支持**嵌套 `all`/`any`/`not` |
+| 只能引用存在的节点 | 悬空即错误 |
+| 引用 `root` 无意义 | 警告（root 本就人人可达） |
+| 不参与时代边界判定 | `not` 不能用来绕过规则 A/B/C |
+| 不影响支付校验 | 核心独占的资源检查不受 `not` 左右 |
+
+#### 5.0.4 `enabled = false` 的语义（固定，不可解释为其他）
+
+| 允许 | 禁止 |
+|---|---|
+| 参与**拓扑校验**（可达性、分叉、汇合） | 进入购买流程 |
+| 作为样例拓扑验证节点 | 参与效果计算 |
+| 标注原因以便区分「将来会做」与「永不进游戏」 | **被当成「已完成」** |
+
+**启用节点依赖禁用节点 → 错误。** 不允许自动把禁用节点视为已完成。
+
+#### 5.0.5 `source` 不是作者字段
+
+> 用户裁决：「`builtin`/`datapack` 是加载器能够确定的信息，
+> 不应该让数据包作者自己声明。」
+
+| 谁写 | 值 |
+|---|---|
+| 加载器（内置） | `builtin` |
+| 加载器（数据包） | `datapack:<packId>` |
+| 作者 JSON | **不写**（Codec 不反序列化 `source`） |
+
+需要调试来源时保存具体 Pack ID，而不是笼统的 `datapack`。
 
 ### 5.1 六个必须分离的部分
 

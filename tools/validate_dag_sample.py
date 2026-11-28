@@ -54,14 +54,12 @@ def sample_nodes():
           note="时代Ⅰ末端奖励，不接入口"),
 
         # 时代Ⅱ入口：AND（两条主干）+ OR（两条备选）
-        # 用统一模型可表达为：
-        #   all = [bandwidth, contact]（两条主干都要）
-        #   any = [ae_extract, output]（备选其一）
+        # `era_entry` 指向**自己**（表示「我是时代2的入口」），不是时代编号。
         # layer=7：高于所有时代Ⅰ节点（最高 ph_d 在 L6）
         N("era2_entry", 7, "system", "junction", "milestone",
           all=["bandwidth", "contact"],
           any=["ae_extract", "output"],
-          era=2, era_entry=2, source="builtin", note="开启时代Ⅱ"),
+          era=2, era_entry="era2_entry", source="builtin", note="开启时代Ⅱ"),
 
         # ===== 禁用：将来会做 =====
         N("idle", 2, "numeric", "branch", "numeric_progression",

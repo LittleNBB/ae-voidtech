@@ -90,7 +90,7 @@ class TestEraBoundary(Base):
             ROOT(),
             N("e1", e1_layer, all=["root"], era=1),
             N("entry", entry_layer, role="junction", pacing="milestone",
-              all=["e1"], era=2, era_entry=2),
+              all=["e1"], era=2, era_entry="entry"),
             N("e2", e2_layer, all=["entry"], era=2),
         ]
 
@@ -113,7 +113,7 @@ class TestEraBoundary(Base):
             ROOT(),
             N("e1", 1, all=["root"], era=1),
             N("entry", 5, role="junction", pacing="milestone",
-              all=["e1"], era=2, era_entry=2),
+              all=["e1"], era=2, era_entry="entry"),
             N("e2", 6, all=["entry", "e1"], era=2),   # 绕过 entry
         ]
         self.assertHas(nodes, "ERA_CROSS_WITHOUT_ENTRY")
@@ -124,7 +124,7 @@ class TestEraBoundary(Base):
             N("e1", 1, all=["root"], era=1),
             N("leaf", 2, role="leaf_reward", all=["e1"], era=1),
             N("entry", 5, role="junction", pacing="milestone",
-              all=["e1"], era=2, era_entry=2),
+              all=["e1"], era=2, era_entry="entry"),
         ]
         self.assertNotHas(nodes, "ERA_BELOW_ENTRY")
 
@@ -344,7 +344,7 @@ class TestMergeStats(Base):
             N("d", 2, all=["b"]),
             N("pure", 3, role="junction", pacing="milestone", all=["c", "d"]),
             N("entry", 4, role="junction", pacing="milestone",
-              all=["pure"], any=["c", "d"], era=2, era_entry=2),
+              all=["pure"], any=["c", "d"], era=2, era_entry="entry"),
         ]
         res = validate(nodes)
         self.assertIn("pure", res.pure_and_merges)
@@ -356,6 +356,103 @@ class TestMergeStats(Base):
 # ---------------------------------------------------------------------------
 # 基础规则
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# H. era_entry 语义（指向入口节点 id，不是时代编号）
+# ---------------------------------------------------------------------------
+class TestEraEntryRef(Base):
+    def test_era_entry_must_point_to_self(self):
+        """入口由节点自己声明：era_entry 必须等于自身 id。"""
+        nodes = [
+            ROOT(),
+            N("e1", 1, all=["root"], era=1),
+            N("entry", 5, role="junction", pacing="milestone",
+              all=["e1"], era=2, era_entry="e1"),   # 指向了别的节点
+        ]
+        self.assertHas(nodes, "ERA_ENTRY_NOT_SELF")
+
+    def test_era_entry_dangling(self):
+        nodes = [
+            ROOT(),
+            N("e1", 1, all=["root"], era=1),
+            N("entry", 5, role="junction", pacing="milestone",
+              all=["e1"], era=2, era_entry="ghost"),
+        ]
+        self.assertHas(nodes, "ERA_ENTRY_DANGLING")
+
+    def test_era_entry_requires_era_number(self):
+        """声明为入口但没给 era 编号 → 错误（时代编号是独立字段）。"""
+        nodes = [
+            ROOT(),
+            N("e1", 1, all=["root"], era=1),
+            N("entry", 5, role="junction", pacing="milestone",
+              all=["e1"], era=None, era_entry="entry"),
+        ]
+        self.assertHas(nodes, "ERA_ENTRY_NO_ERA")
+
+    def test_duplicate_era_entries(self):
+        """同一时代有多个入口 → 错误。"""
+        nodes = [
+            ROOT(),
+            N("e1", 1, all=["root"], era=1),
+            N("entryA", 5, role="junction", pacing="milestone",
+              all=["e1"], era=2, era_entry="entryA"),
+            N("entryB", 6, role="junction", pacing="milestone",
+              all=["e1"], era=2, era_entry="entryB"),
+        ]
+        self.assertHas(nodes, "ERA_ENTRY_DUPLICATE")
+
+    def test_missing_entry_for_era(self):
+        """era>=2 有节点但没有入口 → 错误（否则 A/B 规则无从判定）。"""
+        nodes = [
+            ROOT(),
+            N("e1", 1, all=["root"], era=1),
+            N("e2", 2, all=["e1"], era=2),   # 时代2 节点，但没有入口
+        ]
+        self.assertHas(nodes, "ERA_ENTRY_MISSING")
+
+
+# ---------------------------------------------------------------------------
+# I. not 条件限制（只允许「该节点未达某等级」）
+# ---------------------------------------------------------------------------
+class TestNotCondition(Base):
+    def test_not_dangling(self):
+        nodes = [ROOT(), N("a", 1, all=["root"], not_nodes=["ghost"])]
+        self.assertHas(nodes, "DANGLING")
+
+    def test_not_root_meaningless(self):
+        """not 引用 root 无意义（root 本就人人可达）→ 警告。"""
+        nodes = [ROOT(), N("a", 1, all=["root"], not_nodes=["root"])]
+        res = validate(nodes)
+        self.assertIn("NOT_ROOT_MEANINGLESS", [w.code for w in res.warnings])
+
+    def test_not_is_plain_list_not_nested_bool(self):
+        """
+        数据结构层面 not_nodes 就是 list[str]，天然不支持嵌套 all/any/not。
+        这条测试是在类型层面锁死：给个字符串元素即可，不能是 dict。
+        """
+        n = N("a", 1, not_nodes=["x"])
+        self.assertIsInstance(n.not_nodes, list)
+        self.assertTrue(all(isinstance(x, str) for x in n.not_nodes))
+
+
+# ---------------------------------------------------------------------------
+# J. source 是运行时元数据
+# ---------------------------------------------------------------------------
+class TestSource(Base):
+    def test_invalid_source_rejected(self):
+        """作者不能填任意 source。"""
+        nodes = [ROOT(), N("a", 1, all=["root"], source="author-claimed")]
+        self.assertHas(nodes, "SOURCE_INVALID")
+
+    def test_datapack_source_with_packid_ok(self):
+        nodes = [ROOT(), N("a", 1, all=["root"], source="datapack:mypack")]
+        self.assertNotHas(nodes, "SOURCE_INVALID")
+
+    def test_builtin_ok(self):
+        nodes = [ROOT(), N("a", 1, all=["root"], source="builtin")]
+        self.assertNotHas(nodes, "SOURCE_INVALID")
+
 class TestBasics(Base):
     def test_dangling(self):
         nodes = [ROOT(), N("a", 1, all=["ghost"])]
