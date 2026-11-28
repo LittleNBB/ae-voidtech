@@ -1,7 +1,6 @@
 package dev.voidcore.compat.mekanism;
 
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
-import dev.voidcore.logic.SideMode;
 import dev.voidcore.logic.UpgradeTree;
 import mekanism.common.capabilities.Capabilities;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -37,7 +36,8 @@ final class MekanismCapabilityRegistrar {
                 Capabilities.CHEMICAL.block(),
                 type,
                 (be, side) -> {
-                    if (side == null || be.getSideMode(side) != SideMode.INPUT) {
+                    // M2-005：输入面固定为顶面（用户裁决取代 AD-5 的按面配置）。
+                    if (!PowerCoreBlockEntity.isInputFace(side)) {
                         return null;
                     }
                     if (!be.isUnlocked(UpgradeTree.CHEMICAL_INPUT)) {

@@ -2,7 +2,6 @@ package dev.voidcore.menu;
 
 import dev.voidcore.VoidCoreConfig;
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
-import dev.voidcore.logic.SideMode;
 import dev.voidcore.logic.UpgradeTree;
 import dev.voidcore.registry.ModBlocks;
 import dev.voidcore.registry.ModItems;
@@ -114,49 +113,24 @@ public class PowerCoreMenu extends AbstractContainerMenu {
     public static final int DATA_MODE = 3;
     public static final int DATA_LEVEL_0 = 4;
     /**
-     * 0..3 + 升级等级槽 + 6 个面模式槽。
+     * 数据槽总数 = 4 个状态 + 9 个节点等级。
      *
-     * <p><b>M2-001-C2 重新排布</b>：节点表从 6 个涨到 8 个（追加 {@code fluid_input} /
-     * {@code chemical_input}），等级槽占 4..11 共 8 个。原来 {@code DATA_SIDE_0 = 10} 会让
-     * 第 7、8 个节点的等级**撞进面槽**（玩家的 {@code chemical_input} 等级会被当成某个面的模式
-     * 画出来，且等级本身读不到）。所以面槽整体后移到 12，总数 16 → 18。</p>
+     * <p><b>M2-005：19 → 13</b>。面配置被删除（用户裁决「不用配置了，默认从顶部输入，
+     * 四周输出电量，原来的配置界面太突兀了」），所以原来占 13..18 的 6 个面模式槽
+     * 一并消失。排布收缩成 {@code [0..3 状态][4..12 节点等级 ×9]}。</p>
      *
-     * <p><b>M2-001-C2 第 4 层（核废料闸门）：18 → 19</b>。节点表再涨 1 个（追加
-     * {@code nuclear_input}，下标 8），等级槽变成 4..12 共 9 个，面槽起点让到 13。
-     * 若不改这里，第 9 个节点的等级会落进面槽：{@link CoreData#get} 的
-     * {@code levelSlots = DATA_SIDE_0 - DATA_LEVEL_0} 夹取会让它<b>恒读 0</b>，
-     * 表现是 GUI 永远显示 {@code Lv 0/1}、玩家点了也看不到变化（升级其实已经成功）。</p>
-     *
-     * <p>排布：{@code [0..3 状态][4..12 节点等级 ×9][13..18 面模式 ×6]}。</p>
-     *
-     * <p><b>M2-002-B</b>：加槽位<b>不动</b>本常量。{@code ContainerData} 的编号与
-     * {@link Slot} 的编号是两个独立命名空间，没有任何理由让它们互相牵制。</p>
+     * <p><b>为什么等级槽必须连着状态槽</b>：{@link CoreData#get} 用
+     * {@code index - DATA_LEVEL_0} 直接定位节点下标，中间不能留洞。所以删面槽只能从尾部删，
+     * 不能把等级槽往前挪（挪了就要改所有 {@code DATA_LEVEL_0 + i} 的调用点）。</p>
      */
-    public static final int DATA_COUNT = 19;
+    public static final int DATA_COUNT = 13;
 
     /**
-     * 六面模式的首个数据下标（M2-001-C1 / SIDE_CONFIG_DESIGN §4.2）。
+     * 面配置按钮的 id 基址 —— <b>M2-005 起已废弃，保留常量只为不破坏旧的按钮包 id 空间</b>。
      *
-     * <p>下标排布：{@code DATA_SIDE_0 + Direction.ordinal()}，值 = {@link SideMode#ordinal()}。
-     * <b>不是</b> N/S/E/W/U/D 的书写顺序 —— {@code Direction.values()} 的实际顺序是
-     * {@code DOWN, UP, NORTH, SOUTH, WEST, EAST}（0..5），屏幕按钮必须按同一顺序发 id。</p>
-     *
-     * <p><b>M2-001-C2：10 → 12</b>。{@code DATA_LEVEL_0 = 4} 起要放 8 个节点等级（4..11），
-     * 面槽必须让到 12 之后。改动是纯下标位移：{@code Direction.ordinal()} 的顺序、
-     * NBT 的 {@code "sides"} 数组、{@code cycleSideMode} 三者都不受影响。</p>
-     *
-     * <p><b>M2-001-C2 第 4 层：12 → 13</b>。追加 {@code nuclear_input}（下标 8）后等级槽是
-     * 4..12 共 9 个，面槽起点必须到 13；{@code DATA_COUNT} 同步 18 → 19。
-     * 面槽的排列语义（{@code DATA_SIDE_0 + Direction.ordinal()}）完全不变，只是整体后移一位。</p>
-     */
-    public static final int DATA_SIDE_0 = 13;
-
-    /**
-     * 面配置按钮的 id 基址（M2-001-C1 / §4.1）。
-     *
-     * <p>按钮 id = {@code SIDE_BUTTON_BASE + Direction.ordinal()}，与升级按钮（id = 节点下标 0..8）
-     * 完全不重叠；判定一律用 {@code id >= SIDE_BUTTON_BASE}，不写死上限 —— 越界的面下标
-     * 在下面按 {@code Direction.values()} 长度再拦一次（防伪造包）。</p>
+     * <p>面配置功能已整体删除（用户裁决：固定「顶面进、四周出电量」）。本常量不再被任何
+     * 屏幕代码引用；留着是因为 {@link #clickMenuButton} 仍会用 {@code id >= SIDE_BUTTON_BASE}
+     * 做一次「明显越界」的兜底拦截 —— 老版本的客户端若发来 100+ 的 id，直接拒绝即可。</p>
      */
     public static final int SIDE_BUTTON_BASE = 100;
 
@@ -289,31 +263,18 @@ public class PowerCoreMenu extends AbstractContainerMenu {
     }
 
     /**
-     * 某一面的当前模式（客户端读同步值）。
-     *
-     * <p>越界/异常值一律夹回 {@link SideMode#DISABLED}：客户端 SynchedData 在开窗瞬间可能还是 0，
-     * 而 {@code SideMode.values()[x]} 一旦越界就是崩溃（GUI 崩掉比显示灰色严重得多）。</p>
-     *
-     * @param side 物理面
-     */
-    public SideMode getSideMode(Direction side) {
-        if (side == null) {
-            return SideMode.DISABLED;
-        }
-        return SideMode.byOrdinal(getData(DATA_SIDE_0 + side.ordinal()));
-    }
-
-    /**
-     * 升级 / 面配置按钮：{@code id} = 节点下标（{@link UpgradeTree#indexOf(String)}）或
-     * {@link #SIDE_BUTTON_BASE} + {@code Direction.ordinal()}。
+     * 升级按钮：{@code id} = 节点下标（{@link UpgradeTree#indexOf(String)}）。
      *
      * <p>这是 M1 的升级入口（PLAN §7.5）：客户端按钮只调
-     * {@code minecraft.gameMode.handleInventoryButtonClick(containerId, id)}，
-     * vanilla 的 {@code ServerboundContainerButtonClickPacket} 会把它送到这里，
-     * **不需要**自定义网络包。</p>
+     * {@code minecraft.gameMode.handleInventoryButtonClick(containerId, id)}，vanilla 的
+     * {@code ServerboundContainerButtonClickPacket} 会把它送到这里，**不需要**自定义网络包。</p>
      *
      * <p>判定与扣料全部委托给 {@code PowerCoreBlockEntity#tryUpgrade}（服务端权威，PLAN §7.1）；
      * 本方法只做「越界 / 未绑定核心 / BE 已被移除」的防御检查。</p>
+     *
+     * <p><b>M2-005</b>：面配置按钮分支已删除（面语义固定）。仍保留
+     * {@code id >= SIDE_BUTTON_BASE} 的兜底拦截，让旧客户端发来的 100+ id 直接被拒，
+     * 而不是落进下面的升级越界判断后表现为「点了没反应却也不报错」。</p>
      *
      * @return {@code true} = 升级成功（vanilla 用它决定是否需要额外同步）
      */
@@ -325,22 +286,8 @@ public class PowerCoreMenu extends AbstractContainerMenu {
         if (id < 0) {
             return false; // 负数不是任何按钮
         }
-        // M2-001-C1（SIDE_CONFIG_DESIGN §4.1）：面配置按钮 id = SIDE_BUTTON_BASE + Direction.ordinal()。
-        // 必须放在升级分支**之前**：100+ 的 id 会先被下面的升级越界检查挡掉（永远返回 false），
-        // 表现就是「点了面按钮没反应」。
         if (id >= SIDE_BUTTON_BASE) {
-            int dirIndex = id - SIDE_BUTTON_BASE;
-            Direction[] sides = Direction.values();
-            if (dirIndex < 0 || dirIndex >= sides.length) {
-                return false; // 伪造/越界包
-            }
-            if (this.core.isRemoved() || !this.core.getBlockPos().equals(this.corePos)) {
-                return false; // 绑定失效：与升级分支同一套防御
-            }
-            // 循环切换由 BE 负责（服务端权威，PLAN §7.1），并在这里完成 setChanged +
-            // level.invalidateCapabilities(pos)，让邻居丢弃旧的 capability 缓存。
-            this.core.cycleSideMode(sides[dirIndex]);
-            return true;
+            return false; // M2-005：面配置已删除；100+ 一律视为无效包
         }
         if (id >= UpgradeTree.all().size()) {
             return false; // 越界按钮 id（防伪造包）
@@ -446,16 +393,6 @@ public class PowerCoreMenu extends AbstractContainerMenu {
 
         @Override
         public int get(int index) {
-            if (index >= DATA_SIDE_0) {
-                // M2-001-C1：面模式槽。index - DATA_SIDE_0 就是 Direction.ordinal()
-                // （DOWN, UP, NORTH, SOUTH, WEST, EAST）。越界一律回 DISABLED。
-                int dirIndex = index - DATA_SIDE_0;
-                Direction[] sides = Direction.values();
-                if (dirIndex < 0 || dirIndex >= sides.length) {
-                    return SideMode.DISABLED.ordinal();
-                }
-                return core.getSideMode(sides[dirIndex]).ordinal();
-            }
             return switch (index) {
                 case DATA_CONTACT -> core.getContactPermille();
                 case DATA_EMA_RATE -> (int) Math.round(core.getEmaRate() * 1000.0D);
@@ -463,12 +400,10 @@ public class PowerCoreMenu extends AbstractContainerMenu {
                 case DATA_MODE -> modeOf(core);
                 default -> {
                     int nodeIndex = index - DATA_LEVEL_0;
-                    // 等级槽只占 [DATA_LEVEL_0, DATA_SIDE_0)。上面已拦掉 index >= DATA_SIDE_0，
-                    // 这里再按「面槽之前的槽数」夹一次：将来若节点数涨过 9 个，等级槽会撞进面槽，
-                    // 与其静默把等级当模式发出去，不如让越界等级读 0（GUI 顶多显示错等级，不会错模式）。
-                    // 当前节点数 = 9（0..8），levelSlots = 13 - 4 = 9，正好装得下 —— 再追加节点时
-                    // 必须同时把 DATA_SIDE_0 / DATA_COUNT 各 +1，否则新节点会恒读 0。
-                    int levelSlots = DATA_SIDE_0 - DATA_LEVEL_0;
+                    // 等级槽占 [DATA_LEVEL_0, DATA_COUNT)，容量 9（当前节点数就是 9，0..8）。
+                    // 再加节点时必须把 DATA_COUNT 一起 +1，否则新节点会恒读 0 —— 表现是
+                    // GUI 永远显示 Lv 0/x、玩家点了看不到变化（其实服务端已经升级成功）。
+                    int levelSlots = DATA_COUNT - DATA_LEVEL_0;
                     yield nodeIndex >= 0 && nodeIndex < UpgradeTree.size() && nodeIndex < levelSlots
                             ? core.getLevels()[nodeIndex] : 0;
                 }

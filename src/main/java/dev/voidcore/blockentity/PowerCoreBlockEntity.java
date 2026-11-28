@@ -12,7 +12,6 @@ import dev.voidcore.VoidCore;
 import dev.voidcore.VoidCoreConfig;
 import dev.voidcore.logic.CoreMath;
 import dev.voidcore.logic.Payments;
-import dev.voidcore.logic.SideMode;
 import dev.voidcore.logic.Upgrade;
 import dev.voidcore.logic.UpgradeCost;
 import dev.voidcore.logic.UpgradeTree;
@@ -66,9 +65,9 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     private static final String NBT_CARD = "card";
     private static final String NBT_FE = "fe";
     private static final String NBT_INPUT = "input";
-    /** M2-001-C1：六面 I/O 模式，{@code int[]}，内容 = {@link SideMode#ordinal()}，下标 = {@link Direction#ordinal()}。 */
-    private static final String NBT_SIDES = "sides";
     // 旧存档里的 "pending" 键已废弃：核心不再存物质，读档时直接忽略（缺失/存在都不影响）。
+    // M2-005 起 "sides"（六面 I/O 配置）同样废弃：面语义改成固定的「顶面进、四周出」，
+    // 玩家不再配置，所以读档时忽略该键（不报错、不迁移、不删除）。
 
     /** 富矿标签（PLAN §5.2，默认空集，由数据包扩展；判定在 {@link #consumeFromInputSlot}）。 */
     public static final TagKey<Item> RICH_FUEL =
@@ -110,9 +109,6 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
 
     /** “变化显著”阈值：低于这个量不去刷 {@code setChanged()}（PLAN §7，避免每 tick 落盘）。 */
     private static final double SIGNIFICANT = 1.0E-6D;
-
-    /** 六面数量（{@code Direction.values().length} 的编译期等价常量；枚举固定 6 个）。 */
-    private static final int DIRECTION_COUNT = 6;
 
     // ---- §5.3 状态变量（全部只在服务端写）-------------------------------------------------
     private double contact;
@@ -174,26 +170,9 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      */
     private ChemicalInputPort chemicalPort;
 
-    /**
-     * 六面 I/O 配置（M2-001-C1 / SIDE_CONFIG_DESIGN §1.2）：索引 = {@link Direction#ordinal()}，
-     * 值 = {@link SideMode}。默认全部 {@link SideMode#DISABLED}（§1.2：插卡/接管道后玩家自行配置）。
-     *
-     * <p><b>为什么不存 {@code null}</b>：{@code ModCapabilities} 的 provider 每 tick 都可能被邻居调用，
-     * 一旦解引用到 {@code null} 就是崩溃。数组初值显式填满，读档时也只在合法范围内覆盖。</p>
-     *
-     * <p><b>顺序契约</b>：下标就是 {@link Direction#ordinal()}，而 {@code Direction.values()} 的实际
-     * 顺序是 {@code DOWN, UP, NORTH, SOUTH, WEST, EAST}（0..5）—— **不是** N/S/E/W/U/D 的书写顺序。
-     * GUI 按钮、NBT、同步槽三者必须全部按这个顺序，任一处按字母序排就会整列错位。</p>
-     */
-    private final SideMode[] sideModes = new SideMode[DIRECTION_COUNT];
-
     public PowerCoreBlockEntity(BlockPos pos, BlockState state) {
         // 注意：ModBlockEntities 用的是 2 参构造引用 PowerCoreBlockEntity::new —— 这个签名不要改。
         super(ModBlockEntities.POWER_CORE.get(), pos, state);
-
-        // M2-001-C1：六个面默认 DISABLED。必须显式填满 —— new SideMode[6] 的元素是 null，
-        // 而 capability provider 会在任何时刻被邻居查询，null 解引用即崩。
-        java.util.Arrays.fill(this.sideModes, SideMode.DEFAULT);
 
         this.cardHandler = new ItemStackHandler(1) {
             @Override
@@ -762,16 +741,9 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // M2-001-B：FE 缓冲改 double，必须用 putDouble。旧存档里的同键 INT 值在 loadTag 里升级。
         tag.putDouble(NBT_FE, this.feStored);
 
-        // M2-001-C1：六面模式 → int[]（存 ordinal）。数组下标 = Direction.ordinal()，
-        // 也就是 Direction.values() 的顺序（DOWN, UP, NORTH, SOUTH, WEST, EAST），长度固定 6。
-        // 读档侧做长度/越界容忍（见 loadTag）；这里直接按数组本身写，不绕 Direction.values()，
-        // 避免「两个地方各自排一次序」这种迟早会不同步的写法。
-        int[] sides = new int[this.sideModes.length];
-        for (int i = 0; i < this.sideModes.length; i++) {
-            SideMode mode = this.sideModes[i];
-            sides[i] = (mode != null ? mode : SideMode.DEFAULT).ordinal();
-        }
-        tag.putIntArray(NBT_SIDES, sides);
+        // M2-005：面配置已删除（固定「顶面进、四周出」）。这里**什么都不写**，
+        // 旧存档里遗留的 "sides" 键在 loadTag 里被显式忽略（不再读取），
+        // 不报错也不迁移 —— 它已经没有任何语义了。
     }
 
     @Override
@@ -818,16 +790,9 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             this.inputHandler.deserializeNBT(registries, tag.getCompound(NBT_INPUT));
         }
 
-        // M2-001-C1：六面模式。旧存档（M1/M2-001-B 之前）**没有** "sides" 键 →
-        // getIntArray 返回空数组，copyLen == 0，保持构造时的全 DISABLED（这正是 §1.2 的默认）。
-        // 长度不足（未来若增减面/半截存档）只覆盖能对上的前缀；越界值（手改 NBT、降级、
-        // 未来枚举增删）用 SideMode.byOrdinal 夹回 DISABLED，绝不让数组里出现 null。
-        int[] loadedSides = tag.getIntArray(NBT_SIDES);
-        int sideCopyLen = Math.min(loadedSides.length, this.sideModes.length);
-        for (int i = 0; i < sideCopyLen; i++) {
-            this.sideModes[i] = SideMode.byOrdinal(loadedSides[i]);
-        }
-        // 多出来的部分（存档比当前面数长）直接丢弃；缺失的尾部保持默认 DISABLED。
+        // M2-005：旧存档里的 "sides" 键已被忽略 —— 面语义改成固定的「顶面进、四周出」，
+        // 玩家不再配置，所以这个键读进来也没有去处。刻意**不删**旧键、也不报错：
+        // 万一玩家降级回旧版本，旧代码仍能读到它（虽然值已无意义），不会崩。
     }
 
     /**
@@ -982,52 +947,42 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         return UpgradeTree.isUnlocked(this.levels, nodeId);
     }
 
-    // ---- 六面 I/O 配置（M2-001-C1 / SIDE_CONFIG_DESIGN §1.2 / §3.1 / §4）-------------------
+    // ---- 固定面语义（M2-005：用户裁决取代 AD-5 的可配置面）---------------------------------
 
     /**
-     * 某一面的当前模式。
+     * 输入面：**顶面固定输入物质**。
      *
-     * <p>{@code side == null} 返回 {@link SideMode#DISABLED}（= 不暴露任何能力）：
-     * 无面查询（“任意面”）在分面语义下没有任何确定答案，保守地当作不暴露。
-     * 这个返回值同时被 {@code ModCapabilities} 的两个 provider 用来做分面过滤。</p>
+     * <p>为什么固定而不是配置：用户原话「不用配置了，默认从顶部输入，四周输出电量，
+     * 原来的配置界面太突兀了」。可配置面在 GUI 里占了 6 个按钮 + 6 个同步槽 + NBT 键，
+     * 玩家还得逐面点一轮才能用；固定成「顶部进、四周出」后一步都不用配。</p>
      *
-     * @param side 物理面；{@code null} = 任意面查询
+     * <p>为什么只留顶面：用户原话「输入流体或其他种类时，玩家已经解锁从 ae 抽料的升级了，
+     * 前期输入物品完全够用」。即前期管道喂物品只走顶面；等到需要流体/化学品时，
+     * {@code ae_extract} 已经把供给转到 ME 网络上了，不需要多个物理输入面。</p>
      */
-    public SideMode getSideMode(@Nullable Direction side) {
-        if (side == null) {
-            return SideMode.DISABLED;
-        }
-        SideMode mode = this.sideModes[side.ordinal()];
-        return mode != null ? mode : SideMode.DISABLED;
+    private static final Direction INPUT_FACE = Direction.UP;
+
+    /**
+     * 该面是否接收物质（物品 / 流体 / 化学品）。
+     *
+     * <p>{@code side == null} 返回 {@code false}：无面查询（“任意面”）在单一输入面的
+     * 语义下没有确定答案，保守地不暴露 —— 避免同一块核心被一个「无面」查询重复计数。</p>
+     */
+    public static boolean isInputFace(@Nullable Direction side) {
+        return side == INPUT_FACE;
     }
 
     /**
-     * 循环切换某一面：{@code DISABLED → INPUT → FE_OUTPUT → DISABLED}（§4.1）。
+     * 该面是否输出 FE。
      *
-     * <p><b>必须</b>在改完之后 {@code level.invalidateCapabilities(pos)}：邻居（Flux Point、
-     * Mekanism 管道、漏斗）会把查到的 capability 实例缓存起来，不失效的话玩家点了按钮
-     * 却要等对方自己重新查询才生效，表现就是「面配置没反应」。{@code setChanged()} 只是让
-     * 存档落盘，两者不能互相替代。</p>
-     *
-     * @param side 物理面；{@code null} 视为无效请求，直接忽略
-     * @return 切换后的模式
+     * <p>除顶面以外的五个面全部输出（含 {@code side == null}：FE 是「谁都能抽」的单向出口，
+     * 无面查询返回同一个 handler 不会导致重复抽取 —— 抽取实扣 {@code feStored}，
+     * 多方同时抽只会更快抽干，不会凭空多出能量）。</p>
      */
-    public SideMode cycleSideMode(@Nullable Direction side) {
-        if (side == null) {
-            return SideMode.DISABLED;
-        }
-        SideMode next = getSideMode(side).next();
-        this.sideModes[side.ordinal()] = next;
-
-        setChanged();
-        // 网格节点能力（IN_WORLD_GRID_NODE_HOST）不受面配置影响，但同一 BE 的 cap 缓存是整体失效的，
-        // 多失效一次没有副作用。level 为 null（未加入世界/已移除）时跳过 —— 那时也没有邻居可缓存。
-        if (this.level != null) {
-            this.level.invalidateCapabilities(this.getBlockPos());
-        }
-        markForUpdate();
-        return next;
+    public static boolean isFeOutputFace(@Nullable Direction side) {
+        return side != INPUT_FACE;
     }
+
 
     /** {@code ae_extract} 是否已解锁（GUI / 诊断可用；等级 ≥ 1 即解锁）。 */
     public boolean isAeExtractUnlocked() {
