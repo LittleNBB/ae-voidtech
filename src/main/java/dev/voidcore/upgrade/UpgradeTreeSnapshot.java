@@ -54,6 +54,14 @@ public final class UpgradeTreeSnapshot {
     private final int maxEra;
 
     /**
+     * 快照代数：每次成功发布 +1，从 1 开始。
+     *
+     * <p><b>为什么需要</b>：客户端同步包要带版本号，否则客户端可能把「晚到的旧包」
+     * 覆盖到「已应用的新包」上（用户裁决 §4）。服务端用它单调递增，客户端只接受更新的。</p>
+     */
+    private final int generation;
+
+    /**
      * 唯一构造入口：输入必须来自 {@link UpgradeTreeValidator#validate(List)} 的产出。
      *
      * <p><b>为什么把「原始定义」和「校验结果」一起要求</b>：快照要做的事恰恰是
@@ -76,10 +84,23 @@ public final class UpgradeTreeSnapshot {
      */
     public static UpgradeTreeSnapshot from(List<UpgradeNode> allNodes,
                                            UpgradeTreeValidator.Result validation) {
-        return new UpgradeTreeSnapshot(allNodes, validation);
+        return new UpgradeTreeSnapshot(allNodes, validation, 1);
     }
 
-    private UpgradeTreeSnapshot(List<UpgradeNode> rawNodes, UpgradeTreeValidator.Result validation) {
+    /**
+     * 带代数地构造快照。{@code /reload} 成功发布新快照时用这个。
+     *
+     * @param generation 单调递增的代数（&gt;= 1），客户端据此拒绝过期包
+     */
+    public static UpgradeTreeSnapshot from(List<UpgradeNode> allNodes,
+                                           UpgradeTreeValidator.Result validation,
+                                           int generation) {
+        return new UpgradeTreeSnapshot(allNodes, validation, generation);
+    }
+
+    private UpgradeTreeSnapshot(List<UpgradeNode> rawNodes, UpgradeTreeValidator.Result validation,
+                                int generation) {
+        this.generation = Math.max(1, generation);
         Map<String, String> rawQuarantine = validation == null ? Map.of() : validation.quarantine();
 
         // 隔离清单：过滤 null 键后逐条拷贝（Map.copyOf 会丢顺序且对 null 敏感，
@@ -161,6 +182,24 @@ public final class UpgradeTreeSnapshot {
      * <p>这个集合是判定与 GUI 的唯一数据来源：被隔离的节点不在这里（§5.4），
      * 否则玩家会看到一个永远点不亮的节点 —— 它的前置已经被判为错误了。</p>
      */
+    /**
+     * 快照代数（单调递增，从 1 起）。客户端同步用它拒绝过期包。
+     */
+    public int generation() {
+        return this.generation;
+    }
+
+    /**
+     * 有效节点列表（不可变，按 id 首次出现顺序）。
+     *
+     * <p>与 {@link #allNodes()} 是同一份数据，两个名字是因为读法不同：
+     * {@code allNodes()} 强调「全部」，{@code validNodes()} 强调「已排除隔离节点」。
+     * 判定器与 Loader 用后者读起来更明确。</p>
+     */
+    public List<UpgradeNode> validNodes() {
+        return List.copyOf(this.byId.values());
+    }
+
     public Set<UpgradeNode> allNodes() {
         return this.allNodes;
     }

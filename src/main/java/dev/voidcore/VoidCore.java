@@ -9,12 +9,13 @@ import dev.voidcore.registry.ModCreativeTabs;
 import dev.voidcore.registry.ModDataComponents;
 import dev.voidcore.registry.ModItems;
 import dev.voidcore.registry.ModMenus;
-import dev.voidcore.registry.ModUpgradeNodes;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.event.AddReloadListenerEvent;
 import net.neoforged.neoforge.common.NeoForge;
-import dev.voidcore.upgrade.UpgradeNodeSelfCheck;
+import dev.voidcore.upgrade.UpgradeNodeLoader;
+import dev.voidcore.upgrade.UpgradeTreeHolder;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
@@ -58,8 +59,6 @@ public final class VoidCore {
         modEventBus.addListener(ModCapabilities::register);
 
         // 数据包注册表：voidcore:upgrade_node（data/voidcore/voidcore/upgrade_node/**/*.json）。
-        // 必须挂在 mod 事件总线的 DataPackRegistryEvent.NewRegistry 上；不是 DeferredRegister。
-        modEventBus.addListener(ModUpgradeNodes::register);
 
         // COMMON 配置 -> run/config/voidcore-common.toml（键表见 PLAN §5.3）。
         modContainer.registerConfig(ModConfig.Type.COMMON, VoidCoreConfig.SPEC);
@@ -107,7 +106,12 @@ public final class VoidCore {
         // 挂在游戏总线的 AddReloadListenerEvent 上（不是 mod 事件总线）：
         // 资源重载属于游戏生命周期，且 /reload 会再次触发，整合包作者改完不必重启。
         NeoForge.EVENT_BUS.addListener((AddReloadListenerEvent event) ->
-                event.addListener(new UpgradeNodeSelfCheck()));
+                event.addListener(new UpgradeNodeLoader()));
+
+        // 用户裁决 §3 第 6 条与验收场景「退出世界再进入」：服务器停止时清空快照，
+        // 避免上一个世界的升级树残留到下一个世界。
+        // 注意：只在这一个时机清理 —— 重载失败时**不能**清（那是「保留旧快照」的场景）。
+        NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> UpgradeTreeHolder.clear());
 
         LOGGER.info("{} loaded (modId={})", MOD_NAME, MODID);
     }
