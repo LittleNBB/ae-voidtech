@@ -97,7 +97,6 @@ public record UpgradeTreeSyncPayload(
 
                     List<String> all = ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()).decode(buf);
                     List<String> any = ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()).decode(buf);
-                    List<String> not = ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()).decode(buf);
 
                     int groupCount = ByteBufCodecs.VAR_INT.decode(buf);
                     List<UpgradeNode.PrereqGroup> groups = new ArrayList<>(groupCount);
@@ -108,6 +107,8 @@ public record UpgradeTreeSyncPayload(
                         groups.add(new UpgradeNode.PrereqGroup(groupNodes, minRequired));
                     }
 
+
+                    List<String> not = ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()).decode(buf);
                     int maxLevel = ByteBufCodecs.VAR_INT.decode(buf);
                     boolean eraPresent = buf.readBoolean();
                     Integer era = eraPresent ? ByteBufCodecs.VAR_INT.decode(buf) : null;
@@ -134,7 +135,6 @@ public record UpgradeTreeSyncPayload(
 
                     ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()).encode(buf, node.all());
                     ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()).encode(buf, node.any());
-                    ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()).encode(buf, node.notNodes());
 
                     ByteBufCodecs.VAR_INT.encode(buf, node.groups().size());
                     for (UpgradeNode.PrereqGroup group : node.groups()) {
@@ -143,12 +143,17 @@ public record UpgradeTreeSyncPayload(
                         ByteBufCodecs.VAR_INT.encode(buf, group.minRequired());
                     }
 
+                    // M2-045: notNodes must come AFTER groups. UpgradeNodeCodec orders
+                    // all/any/groups/not; this class had all/any/not/groups - the two
+                    // layouts never agreed, and nothing showed it until real data was
+                    // sent. Live client died with 'VarInt too big' on entering a world.
+                    ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()).encode(buf, node.notNodes());
+
                     ByteBufCodecs.VAR_INT.encode(buf, node.maxLevel());
                     buf.writeBoolean(node.era() != null);
                     if (node.era() != null) {
                         ByteBufCodecs.VAR_INT.encode(buf, node.era());
                     }
-                    ByteBufCodecs.STRING_UTF8.encode(buf, node.eraEntry() == null ? "" : node.eraEntry());
                     ByteBufCodecs.STRING_UTF8.encode(
                             buf, node.eraEntry() == null ? "" : node.eraEntry());
                     ByteBufCodecs.STRING_UTF8.encode(buf, node.note());
