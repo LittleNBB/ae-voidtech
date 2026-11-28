@@ -183,6 +183,31 @@ public final class UpgradeTreeSnapshot {
      * 否则玩家会看到一个永远点不亮的节点 —— 它的前置已经被判为错误了。</p>
      */
     /**
+     * 用新的 generation 复制一份快照（其余内容完全不变）。
+     *
+     * <p><b>为什么需要它</b>：generation 必须在「成功发布」那一刻分配，
+     * 而发布发生在 {@code UpgradeTreeHolder.publish} 的锁内。候选快照在
+     * {@code prepare} 阶段就已构建好（那时还不知道自己会是第几版），
+     * 所以发布时要能「补上版本号」而不重建整个快照。</p>
+     *
+     * <p>浅复制是安全的：其余所有字段本来就不可变（{@code List.copyOf} /
+     * {@code unmodifiableMap}），共享引用不会互相影响。</p>
+     */
+    public UpgradeTreeSnapshot withGeneration(int newGeneration) {
+        if (newGeneration == this.generation) {
+            return this;
+        }
+        UpgradeTreeSnapshot copy = new UpgradeTreeSnapshot(
+                List.copyOf(this.byId.values()), emptyValidation(), newGeneration);
+        return copy;
+    }
+
+    /** 构造 {@link #withGeneration} 用的「空校验结果」——它只用于复用同一套过滤逻辑。 */
+    private static UpgradeTreeValidator.Result emptyValidation() {
+        return new UpgradeTreeValidator.Result(List.of(), List.of(), Map.of(), Set.of());
+    }
+
+    /**
      * 快照代数（单调递增，从 1 起）。客户端同步用它拒绝过期包。
      */
     public int generation() {

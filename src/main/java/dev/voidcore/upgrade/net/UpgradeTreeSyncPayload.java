@@ -1,0 +1,224 @@
+package dev.voidcore.upgrade.net;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import com.mojang.serialization.Codec;
+
+import dev.voidcore.upgrade.UpgradeNode;
+import io.netty.buffer.ByteBuf;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
+
+/**
+ * 服务端 → 客户端的升级树同步包。
+ *
+ * <h2>为什么单独一个数据结构，而不是直接发 {@link UpgradeNode}</h2>
+ * 用户裁决 §二.2：「本轮不要直接将 {@code UpgradeNode} 的内部实现当成网络协议。」
+ *
+ * <p>{@link UpgradeNode} 里有 {@code source}（运行时元数据，客户端不需要）、
+ * {@code note}（调试用）、{@code enabled}（客户端只收有效节点，用不上）。
+ * 把它们搬上网络只会让协议与内部模型绑死 —— 以后改内部字段就要同步改协议版本。</p>
+ *
+ * <p>本包只带客户端画升级树真正需要的东西：节点 id、拓扑与时代、前置、等级上限与显示文本。
+ * 具体到 {@link UpgradeNode} 现在是全字段传（节点只有 9 个，几 KB），
+ * 但<b>协议是一层独立的类型</b>，将来要瘦身不必动内部模型。</p>
+ *
+ * <h2>大小约束（用户裁决 §三.4）</h2>
+ * 现在 9 个节点，整包几十 KB，远低于 Minecraft 的包上限（2 MiB）。
+ * 但**不能留一个没有上限的入口**：{@link #MAX_NODES} 在解码时直接拒绝超限包，
+ * 防止未来某个数据包塞进上万个节点把客户端打爆。
+ *
+ * <p>节点数真的涨到几百以后，再考虑分包 —— 那时改的是本类，
+ * 不影响 {@link UpgradeNode} 与 Validator。</p>
+ */
+public record UpgradeTreeSyncPayload(
+        int generation,
+        boolean available,
+        List<UpgradeNode> nodes) implements CustomPacketPayload {
+
+    /** 单包最多接受的节点数。超限视为恶意/损坏包，直接解码失败。 */
+    public static final int MAX_NODES = 4096;
+
+    /**
+     * Payload 类型 id：{@code voidcore:upgrade_tree_sync}（用户裁决 §1：独立于注册表）。
+     *
+     * <p><b>为什么不用 {@code CustomPacketPayload.createType(String)}</b>：
+     * 它内部是 {@code ResourceLocation.withDefaultNamespace(id)}，会落到 {@code minecraft:}
+     * 命名空间；而 NeoForge 的 {@code PayloadRegistrar} 明确拒绝注册 {@code minecraft:} 域的
+     * 自定义包（"Cannot register payload minecraft:... using the domain minecraft"）。
+     * 实机启动时才会暴露，编译与单测都发现不了。必须显式给 {@code voidcore:} 前缀。</p>
+     */
+    public static final CustomPacketPayload.Type<UpgradeTreeSyncPayload> TYPE =
+            new CustomPacketPayload.Type<>(
+                    net.minecraft.resources.ResourceLocation.fromNamespaceAndPath(
+                            dev.voidcore.VoidCore.MODID, "upgrade_tree_sync"));
+
+    /**
+     * 协议版本。
+     *
+     * <p>与 {@code generation} 是两个概念：{@code generation} 是「数据第几版」，
+     * 本值是「协议格式第几版」。格式变了才改这里。</p>
+     */
+    public static final String PROTOCOL_VERSION = "1";
+
+    // -----------------------------------------------------------------------
+    // 单个节点的线格式
+    // -----------------------------------------------------------------------
+
+    /**
+     * 节点的线格式：只包含客户端画树需要的字段。
+     *
+     * <p>用固定顺序手写而不是 {@code StreamCodec.composite}：字段有 14 个，
+     * composite 的泛型嵌套会非常难读，而手写的顺序是显式的、改起来一目了然。</p>
+     */
+    private static final StreamCodec<ByteBuf, UpgradeNode> NODE_CODEC =
+            new StreamCodec<>() {
+                @Override
+                public UpgradeNode decode(ByteBuf buf) {
+                    String id = ByteBufCodecs.STRING_UTF8.decode(buf);
+                    int layer = ByteBufCodecs.VAR_INT.decode(buf);
+                    UpgradeNode.Kind kind = UpgradeNode.Kind.fromId(ByteBufCodecs.STRING_UTF8.decode(buf));
+                    UpgradeNode.Role role = UpgradeNode.Role.fromId(ByteBufCodecs.STRING_UTF8.decode(buf));
+                    UpgradeNode.Pacing pacing = UpgradeNode.Pacing.fromId(ByteBufCodecs.STRING_UTF8.decode(buf));
+
+                    List<String> all = ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()).decode(buf);
+                    List<String> any = ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()).decode(buf);
+                    List<String> not = ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()).decode(buf);
+
+                    int groupCount = ByteBufCodecs.VAR_INT.decode(buf);
+                    List<UpgradeNode.PrereqGroup> groups = new ArrayList<>(groupCount);
+                    for (int i = 0; i < groupCount; i++) {
+                        List<String> groupNodes =
+                                ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()).decode(buf);
+                        int minRequired = ByteBufCodecs.VAR_INT.decode(buf);
+                        groups.add(new UpgradeNode.PrereqGroup(groupNodes, minRequired));
+                    }
+
+                    int maxLevel = ByteBufCodecs.VAR_INT.decode(buf);
+                    boolean eraPresent = buf.readBoolean();
+                    Integer era = eraPresent ? ByteBufCodecs.VAR_INT.decode(buf) : null;
+                    String eraEntry = ByteBufCodecs.STRING_UTF8.decode(buf);
+                    if (eraEntry.isEmpty()) {
+                        eraEntry = null;
+                    }
+                    String note = ByteBufCodecs.STRING_UTF8.decode(buf);
+
+                    // 客户端收到的都是「已通过校验的有效节点」，所以 enabled 恒为 true、
+                    // source 恒为 builtin（客户端不关心来源）。写死比传更省字节也更难出错。
+                    return new UpgradeNode(id, layer, kind, role, pacing,
+                            all, any, groups, not,
+                            maxLevel, true, era, eraEntry, note, "builtin");
+                }
+
+                @Override
+                public void encode(ByteBuf buf, UpgradeNode node) {
+                    ByteBufCodecs.STRING_UTF8.encode(buf, node.id());
+                    ByteBufCodecs.VAR_INT.encode(buf, node.layer());
+                    ByteBufCodecs.STRING_UTF8.encode(buf, node.kind().id());
+                    ByteBufCodecs.STRING_UTF8.encode(buf, node.role().id());
+                    ByteBufCodecs.STRING_UTF8.encode(buf, node.pacing().id());
+
+                    ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()).encode(buf, node.all());
+                    ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()).encode(buf, node.any());
+                    ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()).encode(buf, node.notNodes());
+
+                    ByteBufCodecs.VAR_INT.encode(buf, node.groups().size());
+                    for (UpgradeNode.PrereqGroup group : node.groups()) {
+                        ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list())
+                                .encode(buf, group.nodes());
+                        ByteBufCodecs.VAR_INT.encode(buf, group.minRequired());
+                    }
+
+                    ByteBufCodecs.VAR_INT.encode(buf, node.maxLevel());
+                    buf.writeBoolean(node.era() != null);
+                    if (node.era() != null) {
+                        ByteBufCodecs.VAR_INT.encode(buf, node.era());
+                    }
+                    ByteBufCodecs.STRING_UTF8.encode(buf, node.eraEntry() == null ? "" : node.eraEntry());
+                    ByteBufCodecs.STRING_UTF8.encode(buf, node.note());
+                }
+            };
+
+    // -----------------------------------------------------------------------
+    // 整包 Codec
+    // -----------------------------------------------------------------------
+
+    /**
+     * 整包编解码。
+     *
+     * <p><b>为什么不用 {@code StreamCodec.composite}：</b>需要校验节点数上限
+     * （{@link #MAX_NODES}），而 composite 的第四个参数是纯工厂、拿不到「先验证再构造」的机会。
+     * 手写 decode 能在构造前直接抛错。</p>
+     */
+    public static final StreamCodec<ByteBuf, UpgradeTreeSyncPayload> STREAM_CODEC =
+            new StreamCodec<>() {
+                @Override
+                public UpgradeTreeSyncPayload decode(ByteBuf buf) {
+                    int generation = ByteBufCodecs.VAR_INT.decode(buf);
+                    boolean available = buf.readBoolean();
+
+                    int count = ByteBufCodecs.VAR_INT.decode(buf);
+                    // 上限保护：拒绝超限包而不是尝试分配 —— 这是「不留没有大小约束的入口」（§三.4）
+                    if (count < 0 || count > MAX_NODES) {
+                        throw new IllegalArgumentException(
+                                "升级树同步包节点数非法：" + count + "（上限 " + MAX_NODES + "）");
+                    }
+
+                    List<UpgradeNode> nodes = new ArrayList<>(count);
+                    for (int i = 0; i < count; i++) {
+                        nodes.add(NODE_CODEC.decode(buf));
+                    }
+                    return new UpgradeTreeSyncPayload(generation, available, List.copyOf(nodes));
+                }
+
+                @Override
+                public void encode(ByteBuf buf, UpgradeTreeSyncPayload payload) {
+                    ByteBufCodecs.VAR_INT.encode(buf, payload.generation());
+                    buf.writeBoolean(payload.available());
+
+                    List<UpgradeNode> nodes = payload.nodes();
+                    if (nodes.size() > MAX_NODES) {
+                        // 编码侧也拦一次：宁可日志里报错，也不要发出对端一定解不开的包
+                        throw new IllegalArgumentException(
+                                "升级树同步包节点数超限：" + nodes.size() + "（上限 " + MAX_NODES + "）");
+                    }
+                    ByteBufCodecs.VAR_INT.encode(buf, nodes.size());
+                    for (UpgradeNode node : nodes) {
+                        NODE_CODEC.encode(buf, node);
+                    }
+                }
+            };
+
+    public UpgradeTreeSyncPayload {
+        nodes = nodes == null ? List.of() : List.copyOf(nodes);
+    }
+
+    /** 构造一个「服务器没有可用升级树」的包（用户裁决 §1：不能伪装成空树）。 */
+    public static UpgradeTreeSyncPayload unavailable(int generation) {
+        return new UpgradeTreeSyncPayload(generation, false, List.of());
+    }
+
+    /** 构造一个正常快照包。 */
+    public static UpgradeTreeSyncPayload of(int generation, List<UpgradeNode> nodes) {
+        return new UpgradeTreeSyncPayload(generation, true, nodes);
+    }
+
+    @Override
+    public CustomPacketPayload.Type<UpgradeTreeSyncPayload> type() {
+        return TYPE;
+    }
+
+    /**
+     * 协议 id（供日志与调试）。
+     *
+     * <p>刻意**不**复用原来的 {@code ResourceKey<Registry<...>>}：
+     * registry 已经取消，那个键表达的是「注册表身份」，用它当包 id 会把两个概念混在一起
+     * （用户裁决 §1 明确要求分开）。</p>
+     */
+    public static ResourceLocation id() {
+        return TYPE.id();
+    }
+}

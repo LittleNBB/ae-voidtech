@@ -14,6 +14,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.event.AddReloadListenerEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import dev.voidcore.upgrade.UpgradeNodeLoader;
+import dev.voidcore.upgrade.net.UpgradeTreeSyncSender;
 import dev.voidcore.upgrade.UpgradeTreeHolder;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.fml.ModContainer;
@@ -57,6 +58,14 @@ public final class VoidCore {
 
         // 能力注册（S1 为空实现；S3 起注册 AE2 网格宿主与 FE 存储，见 PLAN §6.1D / §6.5）。
         modEventBus.addListener(ModCapabilities::register);
+
+        // M2-016（方案 B 第 4 步）：升级树同步通道。
+        // playToClient —— 本包只允许服务端发往客户端。
+        modEventBus.addListener(UpgradeTreeSyncSender::registerPayloads);
+
+        // 同步的「发送时机」全部收敛在 UpgradeTreeSyncSender 里，这里只做挂载：
+        // 玩家登录 → 发当前已发布快照；发布成功 → 由 publish 内部广播。
+        NeoForge.EVENT_BUS.addListener(UpgradeTreeSyncSender::onPlayerJoin);
 
         // 数据包注册表：voidcore:upgrade_node（data/voidcore/voidcore/upgrade_node/**/*.json）。
 

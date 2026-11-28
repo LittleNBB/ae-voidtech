@@ -53,20 +53,6 @@ public final class UpgradeNodeLoader
     /** 节点 JSON 的数据目录（相对于 {@code data/<ns>/}）。 */
     public static final String DIRECTORY = "voidcore/upgrade_node";
 
-    /**
-     * 上一次发布的代数；每次成功发布 +1。
-     *
-     * <p><b>为什么是 static</b>：每次 {@code /reload} 都会
-     * {@code new UpgradeNodeLoader()}（{@code AddReloadListenerEvent} 每次新建 listener），
-     * 所以实例字段每轮都归零 —— 那会让 generation 永远停在 1，客户端也就无法
-     * 通过版本号拒绝过期包（用户裁决 §4 的同步要求）。
-     * 它必须跨实例、跨重载单调递增。</p>
-     *
-     * <p>用 {@code AtomicInteger} 而不是 {@code int}：读（日志/同步包）与写（发布）
-     * 可能不同线程，且它是个单调计数器，不需要锁。</p>
-     */
-    private static final java.util.concurrent.atomic.AtomicInteger LAST_GENERATION =
-            new java.util.concurrent.atomic.AtomicInteger(0);
 
     /**
      * {@code prepare()} 的产物：候选节点 + 逐文件诊断。
@@ -171,11 +157,11 @@ public final class UpgradeNodeLoader
         UpgradeTreeValidator.Result validation = UpgradeTreeValidator.validate(prepared.nodes());
 
         // 3) 构建候选快照（代数 +1）
-        // 代数取自跨实例的计数器（见 LAST_GENERATION 的注释）——
-        // 每次 /reload 都是新的 loader 实例，实例字段会归零。
-        int nextGeneration = LAST_GENERATION.get() + 1;
+        // 注意：这里**不**分配 generation。它表达的是「发布顺序」，必须在
+        // UpgradeTreeHolder.publish 的锁内取号，否则并发重载可能乱序（用户裁决 §三.1）。
+        // 候选快照先给 0，发布时由 withGeneration 补上真实版本号。
         UpgradeTreeSnapshot candidate =
-                UpgradeTreeSnapshot.from(prepared.nodes(), validation, nextGeneration);
+                UpgradeTreeSnapshot.from(prepared.nodes(), validation, 0);
 
         if (!candidate.ok()) {
             // 内置内容出错 = 致命（用户裁决 §3）。UpgradeTreeHolder.publish 会拒发并保留旧快照。
@@ -191,8 +177,6 @@ public final class UpgradeNodeLoader
 
         // 4) 原子发布：只有成功才推进代数与当前快照
         if (UpgradeTreeHolder.publish(candidate)) {
-            LAST_GENERATION.set(nextGeneration);
-
             // 发布后回读一次「当前快照里的实际内容」，用于确认**数据真的换新了**，
             // 而不只是 loader 又跑了一遍。整合包作者改完 JSON 用 /reload 验证时，
             // 这条日志是他能直接看到的最短反馈。

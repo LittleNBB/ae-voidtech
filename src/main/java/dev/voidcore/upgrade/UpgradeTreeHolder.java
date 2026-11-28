@@ -45,6 +45,23 @@ public final class UpgradeTreeHolder {
     private static final AtomicReference<UpgradeTreeSnapshot> CURRENT = new AtomicReference<>(null);
 
     /**
+     * generation 分配器。
+     *
+     * <p><b>为什么在 publish 的锁内分配</b>（用户裁决 §三.1）：generation 表达的是
+     * 「发布顺序」，不是「构建顺序」。如果像早先那样在 {@code prepare} 阶段就取号，
+     * 两个并发的重载可能「先取号的后发布」，客户端就会看到一个 generation 较小但内容更新的包，
+     * 按「只接受更大 generation」的规则直接丢掉 —— 数据永远更新不了。</p>
+     *
+     * <p>所以在 {@link #publish} 里、持有 {@link #PUBLISH_LOCK} 时才取号并赋值，
+     * 保证「谁先发布谁的号小」。</p>
+     */
+    private static final java.util.concurrent.atomic.AtomicLong GENERATION_SEQ =
+            new java.util.concurrent.atomic.AtomicLong(0);
+
+    /** 发布锁：generation 取号 + 快照换引用必须是一个原子动作。 */
+    private static final Object PUBLISH_LOCK = new Object();
+
+    /**
      * 发布一份**已校验**的快照，返回是否真的替换了。
      *
      * <p>调用点只有 {@link UpgradeNodeLoader#apply}，且那时已确认校验通过。</p>
@@ -82,15 +99,39 @@ public final class UpgradeTreeHolder {
             return false;
         }
 
-        // 走到这里：要么没有错误，要么错误全部来自被隔离节点
-        UpgradeTreeSnapshot previous = CURRENT.getAndSet(candidate);
+        // 走到这里：要么没有错误，要么错误全部来自被隔离节点。
+        //
+        // 关键：generation 在这里（锁内）分配，而不是在 prepare 阶段。
+        // 理由见 GENERATION_SEQ 的注释 —— 它表达的是「发布顺序」。
+        UpgradeTreeSnapshot published;
+        UpgradeTreeSnapshot previous;
+        synchronized (PUBLISH_LOCK) {
+            int generation = (int) (GENERATION_SEQ.incrementAndGet());
+            published = candidate.withGeneration(generation);
+            previous = CURRENT.getAndSet(published);
+        }
+
         VoidCore.LOGGER.info("[voidcore] 升级树已发布：{} 个节点（generation {}）{}",
-                candidate.validNodes().size(),
-                candidate.generation(),
+                published.validNodes().size(),
+                published.generation(),
                 previous == null ? "（首次）" : "（替换 generation " + previous.generation() + "）");
-        if (!candidate.quarantined().isEmpty()) {
+        if (!published.quarantined().isEmpty()) {
             VoidCore.LOGGER.warn("[voidcore] 已隔离 {} 个节点，其余节点正常工作",
-                    candidate.quarantined().size());
+                    published.quarantined().size());
+        }
+
+        // 发布成功 → 广播给在线玩家（用户裁决 §2 的严格顺序：
+        // 构建 → 校验 → 原子发布 → 生成新 generation → 广播）。
+        // 放在这里而不是调用方，是为了保证「发布成功」与「广播」不会有人漏掉一边。
+        //
+        // 注意：apply() 执行时服务器可能还不存在（首次加载早于 MinecraftServer 创建），
+        // 此时 getCurrentServer() 为 null，broadcast 内部会安全跳过 —— 玩家登录时还会再发一次。
+        try {
+            dev.voidcore.upgrade.net.UpgradeTreeSyncSender.broadcastAfterPublish();
+        } catch (Throwable t) {
+            // 广播失败绝不能影响「已经发布成功」这个事实
+            VoidCore.LOGGER.warn("[voidcore] 升级树广播失败（快照已发布，不影响服务端判定）：{}",
+                    t.toString());
         }
         return true;
     }
