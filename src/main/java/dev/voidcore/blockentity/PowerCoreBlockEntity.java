@@ -1185,23 +1185,30 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             player.displayClientMessage(Component.translatable("voidcore.msg.upgrade.max"), false);
             return false;
         }
-        // 双通道支付：ME 优先、失败回退背包；两通道都要求整单成功（Payments 内部保证不部分扣）。
+        // M2-037（修 P0-2）：【先算好 levelId，再扣料】。
+        //
+        // 原实现是「先 Payments.pay 扣料，再 idOf；idOf 返 null 就 return false」——
+        // 那条路径上材料已经扣掉，玩家什么都没得到，且没有退款。
+        // 注释当时写着「理论上不会返回 null」然后把退化分支留在那里，等于承认了漏洞。
+        //
+        // idOf 不依赖扣料（它只把 node.id() 转成 ResourceLocation），所以可以提前算。
+        // 提前之后，这条失败路径在支付【之前】就返回，材料根本没动过 —— 漏洞消失，
+        // 而不需要写一套退款逻辑。
+        ResourceLocation levelId = UpgradeTree.idOf(node.id());
+        if (levelId == null) {
+            // node.id() 来自快照，正常情况下必然能转；转不了说明数据异常。
+            // 此时【一格材料都还没扣】，直接返回是安全的。
+            player.displayClientMessage(Component.translatable("voidcore.msg.upgrade.locked"), false);
+            return false;
+        }
         if (!Payments.pay(player, this, cost)) {
             player.displayClientMessage(Component.translatable("voidcore.msg.upgrade.insufficient"), false);
             return false;
         }
-        // M2-006：按 ID 写入等级（契约 §2.1）。
-        // idOf 理论上不会返回 null（node.id() 是 UpgradeTree 自己的常量），但写路径上 setLevel
-        // 对 null 会抛 NPE —— 为了「玩家材料已扣、等级必须落下」，这里显式判空并退化成 locked 提示，
-        // 不把一次数据异常变成服务端崩溃（材料已扣的情形现实中无法触发，node 来自 byId 的表内项）。
-        ResourceLocation levelId = UpgradeTree.idOf(node.id());
-        if (levelId == null) {
-            player.displayClientMessage(Component.translatable("voidcore.msg.upgrade.locked"), false);
-            return false;
-        }
+        // 写等级：levelId 已在支付【之前】算好，此处不会再失败
+        this.levels.setLevel(levelId, current + 1);
         this.levels.setLevel(levelId, current + 1);
         setChanged();
-        markForUpdate();
         player.displayClientMessage(Component.translatable("voidcore.msg.upgrade.ok",
                 Component.translatable(node.nameKey() + ".name"), current + 1), false);
         return true;

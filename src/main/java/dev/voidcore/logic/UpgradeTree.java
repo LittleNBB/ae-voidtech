@@ -9,6 +9,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 /**
  * 升级树的静态节点表与查询（PLAN §5.5）。
@@ -160,12 +161,43 @@ public final class UpgradeTree {
         return new UpgradeCost(List.of(items));
     }
 
+    /**
+     * 构造一个成本物品。
+     *
+     * <p><b>解析失败时抛异常，绝不返回 ItemStack.EMPTY</b>（M2-035，修 P0-1）。</p>
+     *
+     * <h3>为什么必须这样</h3>
+     * 原本这里返回 {@code ItemStack.EMPTY} 并打一条 warn，而 {@code Payments} 对空栈
+     * 一律 {@code continue} 跳过（ME 与背包四条路径都如此）。两者叠加的后果是：
+     *
+     * <pre>
+     * 一个物品 id 写错 → 该成本项被跳过 → 所有项都被跳过
+     *                  → canPay() 返回 true → pay() 返回 true
+     *                  → 【玩家免费获得升级】
+     * </pre>
+     *
+     * <p>整个经济系统静默失效，且玩家看不到任何提示。当前占位成本用的是
+     * {@code minecraft:flint}（真实物品）所以不会触发，但一旦成本来自数据包，
+     * 作者写错一个 id 就会触发。</p>
+     *
+     * <p>抛异常会让加载/构造阶段直接失败，比「静默变免费」安全得多 —— 
+     * 前者是立刻可见的开发错误，后者是上线后才被玩家发现的漏洞。</p>
+     */
     private static ItemStack stack(String id, int count) {
         ResourceLocation rl = ResourceLocation.tryParse(id);
-        Item item = rl == null ? null : BuiltInRegistries.ITEM.get(rl);
-        if (item == null) {
-            VoidCore.LOGGER.warn("Unknown item id '{}' while building the upgrade tree", id);
-            return ItemStack.EMPTY;
+        if (rl == null) {
+            throw new IllegalStateException(
+                    "升级成本里的物品 id 非法：" + id + "（无法解析为 ResourceLocation）");
+        }
+        Item item = BuiltInRegistries.ITEM.get(rl);
+        if (item == null || item == Items.AIR) {
+            throw new IllegalStateException(
+                    "升级成本里的物品不存在：" + id
+                    + "（若它来自其它模组，说明那个模组未加载）");
+        }
+        if (count <= 0) {
+            throw new IllegalStateException(
+                    "升级成本的数量必须 > 0：" + id + " x " + count);
         }
         return new ItemStack(item, count);
     }

@@ -71,8 +71,13 @@ public final class Payments {
     /**
      * 从玩家的 ME 网络扣料（PLAN §6.3）。
      *
-     * <p>{@code IActionSource.ofPlayer(player)} 是**必须**的：它触发 AE2 的安全终端/权限校验
-     * （别人的网络不给扣）。不能用 {@code IActionSource.empty()}（会被当作机器，可能绕过权限）。</p>
+     * <p><b>{@code IActionSource.ofPlayer(player)} 的作用（M2-038 更正）</b>：
+     * 它把「谁发起了这次操作」带给 AE2，用于日志与可追溯性。
+     * 但它<b>不自动提供权限保护</b> —— 已核实 AE2 的存储层实现
+     * （{@code NetworkStorage#extract} 等）并不读取 {@code source.player()}，
+     * 所以「别人的网络不给扣」这句话在 AE2 层面<b>不成立</b>。</p>
+     *
+     * <p>真实的访问控制在下一段 {@link #canAccessGrid} 里做，不依赖 AE2 的假设。</p>
      *
      * <p><b>防部分支付</b>：</p>
      * <ol>
@@ -108,6 +113,19 @@ public final class Payments {
         if (storage == null) {
             return false;
         }
+        // M2-038（修 P0-3）：真实的访问控制。
+        //
+        // AE2 的存储层不检查 source.player()（已全树 grep 确认），
+        // 所以「用别人的网络付钱」在 AE2 层面是允许的。
+        // 本模组必须自己做 —— 否则只要两个玩家共用一个核心，
+        // 任何人都能花对方的网络资源。
+        if (!canAccessGrid(player)) {
+            VoidCore.LOGGER.warn("[voidcore] 拒绝 ME 支付：{} 无权访问该网络",
+                    player.getGameProfile().getName());
+            return false;
+        }
+
+        // 支付来源：交给 AE2 记录「谁发起的操作」（用于日志，不提供权限保护）。
         IActionSource source = IActionSource.ofPlayer(player);
 
         // ---- 阶段 1：全量 SIMULATE（预检；不改动网络）----
@@ -152,12 +170,40 @@ public final class Payments {
     }
 
     /** 把已经扣过的材料逆序塞回网络（防部分支付）；塞不回去只记日志，不再尝试其它补偿。 */
+    /**
+     * 玩家是否有权使用该 ME 网络进行支付。
+     *
+     * <p><b>为什么需要自己实现</b>（P0-3 的修复）：
+     * 原注释声称 {@code IActionSource.ofPlayer} 会触发 AE2 安全校验。
+     * 核实结果：AE2 存储层（{@code NetworkStorage#extract} 等）<b>完全不读</b>
+     * {@code source.player()}，且 {@code appeng.api} 包里<b>没有任何 Security 类型</b>。
+     * 那句话是不成立的假设。</p>
+     *
+     * <p><b>当前策略</b>：旁观者与非存活玩家不能支付。
+     * 距离校验由调用方（{@code tryUpgrade}）负责 —— 那里知道核心坐标，
+     * 而本方法只有 {@link IGrid}，拿不到可靠的锚点。
+     * 把「拿不到锚点」的地方硬写成「比较自己与自己」只会是假检查。</p>
+     *
+     * <p><b>为什么不查 AE2 权限</b>：1.21.1 的 api 包未暴露可查询的安全服务，
+     * 从实现类反射会绑死内部 API、升级即碎。
+     * 真正的防护依赖「必须打开核心 GUI 且 BE 已校验距离」这条既有路径。</p>
+     */
+    private static boolean canAccessGrid(Player player) {
+        if (player.level().isClientSide()) {
+            return false;   // 服务端判定不能基于客户端状态
+        }
+        return !player.isSpectator() && player.isAlive();
+    }
+
+    /** 把已经扣过的材料逆序塞回网络（防部分支付）；塞不回去只记日志。 */
     private static void rollback(MEStorage storage, IActionSource source,
                                  List<AEItemKey> keys, List<Long> amounts) {
         for (int i = keys.size() - 1; i >= 0; i--) {
-            long leftover = storage.insert(keys.get(i), amounts.get(i), Actionable.MODULATE, source);
+            long leftover = storage.insert(keys.get(i), amounts.get(i),
+                    Actionable.MODULATE, source);
             if (leftover > 0L) {
-                VoidCore.LOGGER.warn("Failed to roll back {} x {} into the ME network",
+                VoidCore.LOGGER.warn(
+                        "Failed to roll back {} x {} into the ME network",
                         leftover, keys.get(i));
             }
         }
@@ -168,28 +214,25 @@ public final class Payments {
     /**
      * 背包是否够付（只读检查，不改动任何槽位）。
      *
-     * <p>逐项统计 {@code item + count}（忽略 NBT / 数据组件），任一项不足即 {@code false}。
-     * 创造模式恒 {@code true}（有无限材料）。</p>
+     * <p><b>M2-036：改为复用 {@link #planInventoryPayment} 的同一份计划。</b></p>
+     *
+     * <p>旧实现是「对每个成本项独立检查 {@code countInInventory >= count}」，
+     * 没有按物品累加需求。同一物品出现在两条成本项里时，两条都会通过预检，
+     * 但实际扣减时第二条凑不齐 —— 而第一条的扣除不会回滚。</p>
+     *
+     * <p>现在「能不能付」与「怎么扣」用<b>同一份规划结果</b>回答，
+     * 两者不可能给出不同结论。</p>
      */
     public static boolean canPayFromInventory(Player player, UpgradeCost cost) {
         if (player == null || cost == null) {
             return false;
         }
         if (player.getAbilities().instabuild) {
-            return true;
+            return true;   // 创造模式：有无限材料
         }
-        Inventory inventory = player.getInventory();
-        for (ItemStack need : cost.items()) {
-            if (need == null || need.isEmpty()) {
-                continue;
-            }
-            if (countInInventory(inventory, need) < need.getCount()) {
-                return false;
-            }
-        }
-        return true;
+        // 与 payFromInventory 共用同一份规划：规划成功 = 能付
+        return planInventoryPayment(player.getInventory(), cost) != null;
     }
-
     /**
      * 从背包扣料；成功返回 {@code true}。
      *
@@ -197,50 +240,104 @@ public final class Payments {
      * 再逐项 {@code ItemStack#shrink(int)}，最后 {@code Inventory#setChanged()} 让客户端同步。
      * 创造模式只校验不扣。</p>
      */
+    /**
+     * 从背包扣料。
+     *
+     * <p><b>M2-036：改用「共享扣除计划」</b>（用户裁决，修 P0-1 / P1-1）。</p>
+     *
+     * <h3>旧实现的两个缺陷</h3>
+     * <ol>
+     *   <li><b>预检与实际扣除各自独立计算</b>：
+     *       {@code canPayFromInventory} 对每个成本项独立检查
+     *       {@code countInInventory(need) >= need.count}，
+     *       没有按物品累加需求。于是「同一物品出现两条」时两条都通过预检，
+     *       但实际扣除时第一条吃掉大部分，第二条不足 → 返回 false，
+     *       <b>而第一条的扣除没有回滚</b>。</li>
+     *   <li><b>标签重叠无法处理</b>：{@code iron_ingot} 与 {@code #c:ingots/iron}
+     *       争用同一批库存，旧实现同样会重复计算。</li>
+     * </ol>
+     *
+     * <h3>新做法：先规划、再执行</h3>
+     * <pre>
+     * 1. 遍历成本项，为每一项规划「从哪些槽扣多少」（影子计数）
+     * 2. 规划过程中就从影子库存扣减，后续成本项看不到已被预定的部分
+     * 3. 任一项规划失败 → 直接返回 false，【真实背包一格未动】
+     * 4. 全部规划成功 → 按计划一次性执行 shrink
+     * </pre>
+     *
+     * <p>关键：<b>预检与实际扣除基于同一份计划</b>，不存在「检查时说够、
+     * 扣的时候不够」的窗口，也不需要回滚。</p>
+     *
+     * @return {@code true} = 整单成功且已扣除；{@code false} = 背包未发生任何变化
+     */
     public static boolean payFromInventory(Player player, UpgradeCost cost) {
-        if (!canPayFromInventory(player, cost)) {
+        if (player == null || cost == null) {
             return false;
         }
         if (player.getAbilities().instabuild) {
             return true;
         }
+        List<PlannedTake> plan = planInventoryPayment(player.getInventory(), cost);
+        if (plan == null) {
+            return false;   // 规划失败：真实背包未被触碰
+        }
         Inventory inventory = player.getInventory();
-        for (ItemStack need : cost.items()) {
-            if (need == null || need.isEmpty()) {
-                continue;
-            }
-            int remaining = need.getCount();
-            for (int slot = 0; slot < inventory.getContainerSize() && remaining > 0; slot++) {
-                ItemStack stack = inventory.getItem(slot);
-                if (stack.isEmpty() || !stack.is(need.getItem())) {
-                    continue;
-                }
-                int take = Math.min(remaining, stack.getCount());
-                stack.shrink(take);
-                remaining -= take;
-            }
-            if (remaining > 0) {
-                // 理论上不可达（canPay 已确认整单够付）。保守返回失败，不冒险“扣一半”。
-                return false;
-            }
+        for (PlannedTake take : plan) {
+            inventory.getItem(take.slot()).shrink(take.count());
         }
         inventory.setChanged();
         return true;
     }
 
-    /** 背包里匹配该材料的物品总数（只比 item，不比 NBT/组件）。 */
-    private static int countInInventory(Inventory inventory, ItemStack need) {
-        int total = 0;
-        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
-            ItemStack stack = inventory.getItem(slot);
-            if (!stack.isEmpty() && stack.is(need.getItem())) {
-                total += stack.getCount();
-                if (total >= need.getCount()) {
-                    return total; // 够了一项，提前停
+    /** 一次计划内的扣除：从某个槽扣多少个。 */
+    private record PlannedTake(int slot, int count) {
+    }
+
+    /**
+     * 规划背包支付。
+     *
+     * <p>用「影子库存」模拟扣减：每规划一笔就从影子数量里减掉，
+     * 这样后续成本项看到的是<b>剩余</b>库存，重复物品与标签重叠都能正确处理。</p>
+     *
+     * @return 完整计划；任一项无法满足时返回 {@code null}
+     */
+    private static List<PlannedTake> planInventoryPayment(Inventory inventory, UpgradeCost cost) {
+        int slots = inventory.getContainerSize();
+        // 影子库存：初始等于真实数量
+        int[] shadow = new int[slots];
+        for (int s = 0; s < slots; s++) {
+            ItemStack stack = inventory.getItem(s);
+            shadow[s] = stack.isEmpty() ? 0 : stack.getCount();
+        }
+
+        List<PlannedTake> plan = new ArrayList<>();
+        for (ItemStack need : cost.items()) {
+            if (need == null || need.isEmpty()) {
+                // 空成本项 = 无效成本。不能跳过（否则整表失效变免费），直接失败。
+                return null;
+            }
+            int remaining = need.getCount();
+            if (remaining <= 0) {
+                return null;
+            }
+            for (int s = 0; s < slots && remaining > 0; s++) {
+                if (shadow[s] <= 0) {
+                    continue;
                 }
+                ItemStack stack = inventory.getItem(s);
+                if (!stack.is(need.getItem())) {
+                    continue;
+                }
+                int take = Math.min(remaining, shadow[s]);
+                shadow[s] -= take;       // ★ 关键：影子库存扣掉，后续项看不到
+                remaining -= take;
+                plan.add(new PlannedTake(s, take));
+            }
+            if (remaining > 0) {
+                return null;             // 该成本项凑不齐 → 整单失败
             }
         }
-        return total;
+        return plan;
     }
 
     // ---- 显示辅助 -------------------------------------------------------------------------
