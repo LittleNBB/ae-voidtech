@@ -7,8 +7,8 @@
   "enabled": true,
   "note": "输出上限：每级 +50%（成本为占位值，数值平衡留待整合包作者）",
   "costs": [
-    { "item": "minecraft:iron_ore", "count": 12 },
-    { "item": "minecraft:diamond_ore", "count": 2 },
+    { "tag": "c:ingots/iron", "count": 12 },
+    { "tag": "c:gems/diamond", "count": 2 },
     { "item": "minecraft:redstone_block", "count": 8 }
   ],
   "prerequisites": {

@@ -7,7 +7,7 @@
   "enabled": true,
   "note": "解锁从 ME 网络主动抽取：改变核心的供给方式（成本为占位值）",
   "costs": [
-    { "item": "minecraft:quartz", "count": 32 }
+    { "tag": "c:gems/quartz", "count": 32 }
   ],
   "prerequisites": {
     "all": [

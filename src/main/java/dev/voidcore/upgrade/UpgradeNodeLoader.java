@@ -186,6 +186,13 @@ public final class UpgradeNodeLoader
                         live.generation(),
                         live.validNodes().size(),
                         sampleNotes(live));
+        // TEMP-TAGPROBE
+        try {
+            var ps = dev.voidcore.upgrade.server.ServerUpgradeAccess.all();
+            VoidCore.LOGGER.info("[TAGPROBE] all()={}", ps.size());
+        } catch (Throwable t) {
+            VoidCore.LOGGER.error("[TAGPROBE] {}", t.toString());
+        }
             }
         }
     }

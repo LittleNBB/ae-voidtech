@@ -67,8 +67,6 @@ public final class VoidCore {
         // 玩家登录 → 发当前已发布快照；发布成功 → 由 publish 内部广播。
         NeoForge.EVENT_BUS.addListener(UpgradeTreeSyncSender::onPlayerJoin);
 
-        // 数据包注册表：voidcore:upgrade_node（data/voidcore/voidcore/upgrade_node/**/*.json）。
-
         // COMMON 配置 -> run/config/voidcore-common.toml（键表见 PLAN §5.3）。
         modContainer.registerConfig(ModConfig.Type.COMMON, VoidCoreConfig.SPEC);
 

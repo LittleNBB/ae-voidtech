@@ -154,31 +154,73 @@ List.of(), maxLevel, true, era, eraEntry, note, "builtin");
 ...（共 8 个）
 ```
 
-**根因**：1.21.1 的 `c:` 通用标签**不是 NeoForge 本体提供的**。
-我查了 `neoforge-21.1.249-userdev.jar`，**里面没有任何 `tags/item/c/` 条目**；
-AE2 源码里也没有提供 `c:ingots/iron`。
+### 5.5.2 🔴 我的第一次诊断是错的
 
-它们由**各个模组自己在 `data/c/tags/item/` 下声明**，而本项目这个开发环境里
-没有任何模组提供它们。
+我最初判断「NeoForge 里没有任何 `c:` 标签」，据此把 9 个 JSON 全改成原版物品。
+**那个判断是错的** —— 我的 jar 搜索匹配式写错了。
 
-**我上一轮的错误**：把 `c:` 标签写进 9 个 JSON 时，**没有验证它们真的存在**。
-设计文档说「1.21.1 用 `c:` 命名空间」是对的（那是**约定**），
-但「本项目环境里有这些标签」是**我没有验证的假设**。
+实际核查（`neoforge-21.1.249-sources.jar`）：
 
-### 5.5.2 修复
+```
+data/c/tags/ 下的子目录：
+  block: 134   item: 277   fluid: 13   worldgen: 94   entity_type: 6
+```
 
-9 个 JSON 的 `c:` 标签全部改成**原版真实物品**：
+**277 个 `c:` item 标签真实存在**，且我用的六个全在：
+`c:ingots/iron`、`c:ingots/copper`、`c:ingots/gold`、
+`c:gems/quartz`、`c:gems/diamond`、`c:dusts/redstone`。
 
-| 原标签 | 改为 |
-|---|---|
-| `c:ingots/iron` | `minecraft:iron_ore` |
-| `c:ingots/copper` | `minecraft:copper_ore` |
-| `c:gems/quartz` | `minecraft:quartz` |
-| `c:gems/diamond` | `minecraft:diamond_ore` |
-| `c:ingots/gold` | `minecraft:gold_ore` |
-| `c:dusts/redstone` | `minecraft:redstone` |
+`c:ingots/iron.json` 的内容：
 
-### 5.5.3 二次验证结果（通过）
+```json
+{"values": ["minecraft:iron_ingot", {"id": "#forge:ingots/iron", "required": false}]}
+```
+
+### 5.5.3 真正的根因：**展开时机太早**
+
+加诊断后拿到决定性对照：
+
+```
+[PROBE2]    AddReloadListenerEvent 阶段:  present=true  size=0
+[TAGPROBE3] ServerStartedEvent 之后:      present=true  size=1
+```
+
+**标签存在且已被绑定，但内容还没填充。** 我在构建升级树时展开标签，
+那个时间点（数据包重载阶段）标签内容仍为空。
+
+这是**生命周期问题**，不是「标签不存在」。
+
+### 5.5.4 正确修法：**惰性展开**
+
+`UpgradeCost` 不再在构建时展开，改为保存原始 `CostEntry`，
+在 `items()` 被调用时（支付时）才展开：
+
+```java
+public static UpgradeCost ofEntries(List<CostEntry> entries)  // 懒展开
+public List<ItemStack> items()      // 此时才解析标签
+public boolean unusable()           // 标签空 → 买不了（不是免费）
+```
+
+`ServerUpgradeAccess.buildCosts()` 只传 `CostEntry`，不展开。
+
+### 5.5.5 最终验证（通过）
+
+服务器启动后实测所有 9 个节点的 L1 成本：
+
+| 节点 | 标签来源 | 展开结果 |
+|---|---|---|
+| `chemical_input` | `c:ingots/gold` | **minecraft:gold_ingot × 8** |
+| `fluid_input` | `c:ingots/copper` | **minecraft:copper_ingot × 16** |
+| `ae_extract` | `c:gems/quartz` | **minecraft:quartz × 32** |
+| `era2_entry` | `c:gems/diamond` | **minecraft:diamond × 8** |
+| `output` | `c:ingots/iron` | **minecraft:iron_ingot × 12** |
+
+**`gold_ingot` 而不是 `gold_ore`** —— 这是我中途误改的值，
+现在被标签解引用成正确物品，证明标签真的生效了。
+
+全部 `unusable=false`，零错误。
+
+### 5.5.6 二次验证结果（旧，已作废）
 
 ```
 [PROBE] ae_extract cost entry -> 1 stack(s): minecraft:quartz x32

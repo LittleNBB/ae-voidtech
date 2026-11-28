@@ -7,7 +7,7 @@
   "enabled": true,
   "note": "解锁流体输入：资源类型扩展，不算主要机制（成本为占位值）",
   "costs": [
-    { "item": "minecraft:copper_ore", "count": 16 }
+    { "tag": "c:ingots/copper", "count": 16 }
   ],
   "prerequisites": {
     "all": [

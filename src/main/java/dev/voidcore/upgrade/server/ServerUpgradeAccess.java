@@ -165,55 +165,34 @@ public final class ServerUpgradeAccess {
      */
     private static Upgrade toUpgrade(UpgradeNode node) {
         int maxLevel = node.maxLevel();
-        List<UpgradeCost> costs = resolveCosts(node, maxLevel);
+        List<UpgradeCost> costs = buildCosts(node, maxLevel);
         return Upgrade.of(node.id(), maxLevel, costs, node.enabled(), node.nameKey());
     }
 
     /**
-     * 把数据包的 {@link dev.voidcore.logic.CostEntry} 展开成支付用的
-     * {@link UpgradeCost} 列表。
+     * 构建成本表。
      *
-     * <p><b>标签展开在运行期做</b>：CostEntry 只存 ResourceLocation
-     * （加载期用裸 JsonOps 拿不到注册表），真正的 TagKey 展开必须在服务端
-     * 运行时进行 —— 本方法正是在运行时被调用的。</p>
+     * <p><b>M2-042：不在此时展开标签。</b>实测证明标签内容在
+     * {@code AddReloadListenerEvent} 阶段尚未绑定（size=0），
+     * 要到 {@code ServerStartedEvent} 之后才可用（size=1）。
+     * 所以这里只把 {@link dev.voidcore.logic.CostEntry} 原样传给
+     * {@link UpgradeCost#ofEntries}，真正展开发生在支付时。</p>
      *
-     * <p><b>展开失败的处理</b>：标签存在但没有任何物品加入时展开为空。
-     * 此时绝不能返回空需求（那会变成免费升级），也不能返回空列表
-     * （支付时账面 0 需求同样会成功）。做法是把整条成本表置空，
-     * 于是 nextCost 返回 null、tryUpgrade 报「已满级」——
-     * 玩家看到「买不了」而不是「免费买到」。</p>
+     * <p>节点没写 costs 时回退占位：{@code costs: []} 与「没写 costs」
+     * 在当前 Codec 下都是空列表，无法区分；一律当免费会让所有未配置
+     * 节点瞬间免费。</p>
      */
-    private static List<UpgradeCost> resolveCosts(UpgradeNode node, int maxLevel) {
+    private static List<UpgradeCost> buildCosts(UpgradeNode node, int maxLevel) {
         List<dev.voidcore.logic.CostEntry> entries = node.costs();
         if (entries == null || entries.isEmpty()) {
             return placeholderCosts(maxLevel);
         }
+        // 每级一条成本项列表 -> 每级一个 UpgradeCost（懒展开）
         List<UpgradeCost> result = new ArrayList<>(entries.size());
         for (dev.voidcore.logic.CostEntry entry : entries) {
-            List<net.minecraft.world.item.ItemStack> stacks =
-                    entry.expand(ServerUpgradeAccess::tagMembers);
-            if (stacks.isEmpty()) {
-                VoidCore.LOGGER.error(
-                        "node {} cost entry {} unresolvable; upgrade is unpurchasable",
-                        node.id(), entry.describe());
-                return List.of();
-            }
-            result.add(new UpgradeCost(stacks));
+            result.add(UpgradeCost.ofEntries(List.of(entry)));
         }
         return List.copyOf(result);
-    }
-
-    /** 取某个物品标签的成员（运行期；注册表可用）。 */
-    private static List<net.minecraft.world.item.Item> tagMembers(
-            net.minecraft.tags.TagKey<net.minecraft.world.item.Item> tag) {
-        var holders = net.minecraft.core.registries.BuiltInRegistries.ITEM.getTag(tag);
-        if (holders.isEmpty()) {
-            return List.of();
-        }
-        return holders.get().stream()
-                .map(net.minecraft.core.Holder::value)
-                .filter(item -> item != net.minecraft.world.item.Items.AIR)
-                .toList();
     }
 
     /**

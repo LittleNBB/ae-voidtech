@@ -8,8 +8,8 @@
   "note": "吞吐上限：每级 +1 个/秒（成本为占位值，数值平衡留待整合包作者）",
   "costs": [
     { "item": "minecraft:iron_ingot", "count": 8 },
-    { "item": "minecraft:copper_ore", "count": 16 },
-    { "item": "minecraft:redstone", "count": 24 }
+    { "tag": "c:ingots/copper", "count": 16 },
+    { "tag": "c:dusts/redstone", "count": 24 }
   ],
   "prerequisites": {
     "all": [

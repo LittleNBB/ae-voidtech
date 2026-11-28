@@ -7,7 +7,7 @@
   "enabled": true,
   "note": "解锁化学品输入：资源类型扩展（成本为占位值）",
   "costs": [
-    { "item": "minecraft:gold_ore", "count": 8 }
+    { "tag": "c:ingots/gold", "count": 8 }
   ],
   "prerequisites": {
     "all": [
