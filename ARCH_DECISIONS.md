@@ -592,12 +592,75 @@ public static final MultiTypeCapability<IChemicalHandler> CHEMICAL =
 - 连线**只从 `prerequisites` 来**，不从 `layout` 邻近关系推
 - 布局必须支持任意 DAG，**不假设三列**
 
-### 取代的旧规则
+### 6. 【2026-11-28 补充裁决】所有连接只能向上 ⬆️
+
+> 用户原话：「所有分支只能向上延伸」，作为**硬性约束**。
+
+**形式化**：`∀ 边 (A → B): layer(B) > layer(A)`
+
+| 规则 | 说明 |
+|---|---|
+| 虚空核心在最底部 | `layer = 0` |
+| 时代节点在更高位置 | 时代越大 `layer` 越大 |
+| 每条依赖边从低层指向高层 | 禁止向下的边 |
+| **禁止同层连接** | 平级不能互相依赖 |
+| 布局衔接不够用空节点占位 | 但空节点不能掩盖依赖设计问题 |
+
+> ⚠️ **这是独立于「无环」的第二条硬规则。**
+> **DAG 无环 ≠ 布局向上**：一条 `A(L3) → B(L1)` 的边无环但向下。
+> 校验器必须**分别检查**循环 + 层序，出错信息也应不同。
+
+`layer` 是**独立数据**，不从 `prerequisites` 推导（位置与依赖必须分离）。
+
+### 7. 【2026-11-28 补充裁决】`pacingRole` 独立于 `nodeType`
+
+> 用户原话：「不能因为一个节点属于 `system` 就自动判定为重大机制，
+> 也不能因为它是 `content` 就自动判定为普通解锁。**要根据它实际改变了什么玩法来判断**。」
+
+新增第四个正交维度：
+
+| 值 | 含义 | 缓冲要求 |
+|---|---|---|
+| `major_mechanism` | 改变核心玩法规则/供给方式 | ✅ 必须有数值缓冲 |
+| `minor_unlock` | 普通功能或资源类型解锁 | ❌ 不要求 |
+| `numeric_progression` | 数值成长节点 | —（本身即缓冲） |
+| `milestone` | 时代/阶段里程碑 | 由时代入口规则约束 |
+
+**典型反例**：`ae_extract`、`fluid_input`、`chemical_input`、`nuclear_input`
+**四个都是 `system`**，但只有 `ae_extract` 是 `major_mechanism`（它把「手动投料」变成「网络自动供料」）。
+
+**缓冲规则改为**：
+```
+if (node.pacingRole == major_mechanism):
+    → 与最近上游 major_mechanism 之间必须有 numeric_progression
+```
+
+**这修正了首版样例的两条假警告**（`fluid_input` / `chemical_input` 被误判为节奏问题）。
+原则：**不要为消除警告而删规则，要修正规则的判据。**
+
+### 8. 【2026-11-28 补充裁决】占位节点与禁用节点
+
+**两类占位要分开**：
+
+| 类型 | 用途 | 约束 |
+|---|---|---|
+| 布局占位 | 只为连线/层级衔接 | 无成本、无效果、不可购买 |
+| 拓扑验证节点 | 测多层分支/分岔再分岔/AND 汇合 | 有依赖关系，但 `enabled=false` 且标注样例专用 |
+
+**硬规则**：**启用中的真实节点不得依赖占位节点**（删占位内容会把实际升级树弄断）。
+
+**`enabled=false` 不等于校验器完全忽略**：占位节点仍参与拓扑测试（可达性/分叉/汇合），
+只是不进购买与效果计算。
+
+**禁用原因必须标注**，且区分「将来会做」（`idle` / `module`）与「永不进游戏」（`ph_*`）。
+
+### 9. 取代的旧规则
 
 `规划.txt:583`「每时代每分支至少一个规则质变节点」—— 该表述中「分支」有歧义
-（是 `category` 还是 `topology`），已被本条取代。
+（是 `category` 还是 `topology`），已被 AD-16 取代。
 
-**新口径**：每个时代有明确的主要机制质变，分布在主干和重要支路中，**不要求三个 `category` 各自拥有一条独立机制主干**。
+**新口径**：每个时代有明确的主要机制质变（`pacingRole = major_mechanism`），
+分布在主干和重要支路中，**不要求三个 `category` 各自拥有一条独立机制主干**。
 
 > `规划.txt` 是工作稿，**不改动原文**，以 AD-16 为准。
 
@@ -605,7 +668,10 @@ public static final MultiTypeCapability<IChemicalHandler> CHEMICAL =
 
 - `UPGRADE_TREE_GRAPH_DESIGN.md` —— 拓扑模型与结构
 - `UPGRADE_CONTENT_API.md` —— 作者视角的节点 JSON 写法与校验规则
-- `docs/tree-topology.png` —— 拓扑示意图
+- `DAG_SAMPLE_9NODES.md` —— 16 节点样例（9 启用 + 7 禁用）
+- `docs/tree-topology.png` —— 拓扑示意
+- `docs/tree-sample-16.png` —— 样例实际拓扑
+- `tools/validate_dag_sample.py` —— 12 项校验器
 
 ---
 
