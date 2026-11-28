@@ -33,7 +33,7 @@ NODES = [
     ("output",      2, 250, "circle", "输出",       "×3",               True),
     ("idle",        2, 430, "circle", "静默",       "禁用:效果未设计",  False),
     ("fluid_input", 2, 860, "diamond","流体",       "minor_unlock",     True),
-    ("era2_entry",  7, 560, "junc",   "时代Ⅱ入口",  "AND+OR",           True),
+    ("era2_entry",  7, 560, "junc",   "时代Ⅱ入口",  "AND + OR",         True),
     ("chemical",    4, 860, "diamond","化学品",     "minor_unlock",     True),
     ("module",      8, 700, "diamond","模块",       "禁用:系统未设计",  False),
     ("ph_a",        3, 150, "diamond","ph_a",       "样例:二次分岔",    False),

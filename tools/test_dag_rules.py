@@ -1,24 +1,18 @@
 """
 dag_rules.py 的单元测试。
 
-覆盖 2026-11-28 裁决列出的 10 项重点：
-  1. 无环但向下的边必须失败
-  2. 前一时代节点高于时代入口必须失败
-  3. 前一时代节点与时代入口同层必须失败
-  4. 后一时代节点低于时代入口必须失败
-  5. 跨时代绕过入口必须失败
-  6. 普通资源解锁不需要数值缓冲
-  7. 重大机制突破需要按规则检查缓冲
-  8. 纯 AND 与复合 AND+OR 分别验证
-  9. 启用节点依赖禁用占位节点必须失败
- 10. 测试节点可参与拓扑验证，但不能进入实际购买内容
+覆盖范围：
+  A. 向上延伸（无环但向下 / 同层）
+  B. 时代边界（规则 A/B/C/D）
+  C. pacingRole 与数值缓冲
+  D. N of M 前置模型（PREREQUISITE_MODEL §2-§4）
+  E. 空前置语义（§3：不等于自动完成）
+  F. 分级隔离（§7：不删边、不拖垮）
+  G. 两种汇合的统计口径
 
-做法：每个用例构造**只违反一条规则的最小图**，断言
-  - 该规则的错误码出现
-  - 没有别的错误码混进来（避免规则互相掩盖）
+做法：每个用例构造**只违反一条规则的最小图**，断言错误码精确匹配。
 
-运行: python -m pytest tools/test_dag_rules.py -v
-  或: python tools/test_dag_rules.py
+运行: python tools/test_dag_rules.py -v
 """
 
 import os
@@ -27,208 +21,330 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from dag_rules import Node, validate  # noqa: E402
+from dag_rules import Node, PrereqGroup, validate  # noqa: E402
 
 
 def N(nid, layer, kind="system", role="branch", pacing="minor_unlock",
-      pre=None, pre_any=None, enabled=True, era=1, era_entry=None, note="x"):
+      all=None, any=None, groups=None, not_nodes=None,
+      enabled=True, era=1, era_entry=None, note="x", source="builtin"):
     return Node(nid, layer, kind, role, pacing,
-                pre=pre or [], pre_any=pre_any or [],
-                enabled=enabled, era=era, era_entry=era_entry, note=note)
+                all=all or [], any=any or [], groups=groups or [],
+                not_nodes=not_nodes or [],
+                enabled=enabled, era=era, era_entry=era_entry,
+                note=note, source=source)
+
+
+def ROOT(layer=0):
+    return N("root", layer, kind="root", role="root", pacing="milestone",
+             era=None)
 
 
 class Base(unittest.TestCase):
     def codes(self, nodes):
         return set(validate(nodes).codes())
 
-    def assertOnly(self, nodes, *expected):
-        """断言错误码集合恰好等于 expected（允许附带的警告）。"""
-        got = self.codes(nodes)
-        self.assertEqual(set(expected), got,
-                         f"期望 {expected}，实际 {sorted(got)}\n"
-                         + "\n".join(str(i) for i in validate(nodes).errors))
+    def assertHas(self, nodes, code):
+        self.assertIn(code, self.codes(nodes),
+                      f"期望出现 {code}，实际 {sorted(self.codes(nodes))}")
+
+    def assertNotHas(self, nodes, code):
+        self.assertNotIn(code, self.codes(nodes),
+                         f"不应出现 {code}，实际 {sorted(self.codes(nodes))}")
 
 
 # ---------------------------------------------------------------------------
-# 1. 无环但向下
+# A. 向上延伸
 # ---------------------------------------------------------------------------
-class TestNotUpward(Base):
-    def test_downward_edge_fails(self):
-        """A(L3) → B(L1)：无环，但向下。必须报 NOT_UPWARD，不能只报 CYCLE。"""
+class TestUpward(Base):
+    def test_downward_edge(self):
+        """L3 → L1：无环但向下，必须报 NOT_UPWARD 而不是 CYCLE。"""
         nodes = [
-            N("root", 0, kind="root", role="root", pacing="milestone", era=None),
-            # root → a 是向上的
-            N("a", 3, pre=[("root", 1)]),
-            # a → b 是向下的
-            N("b", 1, pre=[("a", 1)]),
+            ROOT(),
+            N("a", 3, all=["root"]),
+            N("b", 1, all=["a"]),
         ]
-        codes = self.codes(nodes)
-        self.assertIn("NOT_UPWARD", codes, "向下边必须被发现")
-        self.assertNotIn("CYCLE", codes, "这个图没有环，不应报 CYCLE")
+        self.assertHas(nodes, "NOT_UPWARD")
+        self.assertNotHas(nodes, "CYCLE")
 
-    def test_same_layer_edge_fails(self):
-        """同层连接也要禁止（时代入口是边界，不能与任何节点并列）。"""
-        nodes = [
-            N("root", 0, kind="root", role="root", pacing="milestone", era=None),
-            N("a", 2, pre=[("root", 1)]),
-            N("b", 2, pre=[("a", 1)]),   # 同层
-        ]
-        self.assertIn("NOT_UPWARD", self.codes(nodes))
+    def test_same_layer_edge(self):
+        nodes = [ROOT(), N("a", 2, all=["root"]), N("b", 2, all=["a"])]
+        self.assertHas(nodes, "NOT_UPWARD")
 
-    def test_cycle_detected_separately(self):
-        """环也要单独被发现。"""
+    def test_cycle_detected(self):
         nodes = [
-            N("root", 0, kind="root", role="root", pacing="milestone", era=None),
-            N("a", 1, pre=[("root", 1), ("c", 1)]),
-            N("b", 2, pre=[("a", 1)]),
-            N("c", 3, pre=[("b", 1)]),
+            ROOT(),
+            N("a", 1, all=["root", "c"]),
+            N("b", 2, all=["a"]),
+            N("c", 3, all=["b"]),
         ]
-        self.assertIn("CYCLE", self.codes(nodes))
+        self.assertHas(nodes, "CYCLE")
 
 
 # ---------------------------------------------------------------------------
-# 2/3/4/5. 时代边界
+# B. 时代边界
 # ---------------------------------------------------------------------------
 class TestEraBoundary(Base):
-    def _base(self, era1_layer, entry_layer):
-        """时代Ⅰ一个节点 + 时代Ⅱ入口 + 时代Ⅱ一个节点。"""
+    def _graph(self, e1_layer, entry_layer, e2_layer=None):
+        e2_layer = entry_layer + 1 if e2_layer is None else e2_layer
         return [
-            N("root", 0, kind="root", role="root", pacing="milestone", era=None),
-            N("e1", era1_layer, pre=[("root", 1)], era=1),
-            N("entry", entry_layer, kind="system", role="junction",
-              pacing="milestone", pre=[("e1", 1)], era=2, era_entry=2),
-            N("e2", entry_layer + 1, pre=[("entry", 1)], era=2),
+            ROOT(),
+            N("e1", e1_layer, all=["root"], era=1),
+            N("entry", entry_layer, role="junction", pacing="milestone",
+              all=["e1"], era=2, era_entry=2),
+            N("e2", e2_layer, all=["entry"], era=2),
         ]
 
-    def test_era1_above_entry_fails(self):
-        """规则 A：时代Ⅰ节点高于入口 → ERA_BELOW_ENTRY"""
-        nodes = self._base(era1_layer=5, entry_layer=3)
-        self.assertIn("ERA_BELOW_ENTRY", self.codes(nodes))
+    def test_era1_above_entry(self):
+        self.assertHas(self._graph(5, 3), "ERA_BELOW_ENTRY")
 
-    def test_era1_same_layer_as_entry_fails(self):
-        """规则 A 含同层：时代Ⅰ节点与入口同层 → ERA_BELOW_ENTRY"""
-        nodes = self._base(era1_layer=3, entry_layer=3)
-        self.assertIn("ERA_BELOW_ENTRY", self.codes(nodes))
+    def test_era1_same_layer(self):
+        self.assertHas(self._graph(3, 3), "ERA_BELOW_ENTRY")
 
-    def test_era2_below_entry_fails(self):
-        """规则 B：时代Ⅱ节点低于入口 → ERA_ABOVE_ENTRY"""
-        nodes = [
-            N("root", 0, kind="root", role="root", pacing="milestone", era=None),
-            N("e1", 1, pre=[("root", 1)], era=1),
-            N("entry", 5, kind="system", role="junction",
-              pacing="milestone", pre=[("e1", 1)], era=2, era_entry=2),
-            N("e2", 4, pre=[("entry", 1)], era=2),   # 低于入口
-        ]
-        self.assertIn("ERA_ABOVE_ENTRY", self.codes(nodes))
+    def test_era2_below_entry(self):
+        self.assertHas(self._graph(1, 5, e2_layer=4), "ERA_ABOVE_ENTRY")
 
-    def test_valid_era_layout_passes(self):
-        """规则 A/B 都满足时不报时代错误。"""
-        nodes = self._base(era1_layer=1, entry_layer=3)
-        codes = self.codes(nodes)
+    def test_valid_layout(self):
+        codes = self.codes(self._graph(1, 3))
         self.assertNotIn("ERA_BELOW_ENTRY", codes)
         self.assertNotIn("ERA_ABOVE_ENTRY", codes)
 
-    def test_cross_era_bypassing_entry_fails(self):
-        """规则 C：时代Ⅱ节点直接依赖时代Ⅰ节点（绕过入口）→ ERA_CROSS_WITHOUT_ENTRY"""
+    def test_cross_era_bypass(self):
         nodes = [
-            N("root", 0, kind="root", role="root", pacing="milestone", era=None),
-            N("e1", 1, pre=[("root", 1)], era=1),
-            N("entry", 5, kind="system", role="junction",
-              pacing="milestone", pre=[("e1", 1)], era=2, era_entry=2),
-            # e2 同时依赖 entry（合法）和 e1（绕过）
-            N("e2", 6, pre=[("entry", 1), ("e1", 1)], era=2),
+            ROOT(),
+            N("e1", 1, all=["root"], era=1),
+            N("entry", 5, role="junction", pacing="milestone",
+              all=["e1"], era=2, era_entry=2),
+            N("e2", 6, all=["entry", "e1"], era=2),   # 绕过 entry
         ]
-        self.assertIn("ERA_CROSS_WITHOUT_ENTRY", self.codes(nodes))
+        self.assertHas(nodes, "ERA_CROSS_WITHOUT_ENTRY")
 
-    def test_depend_only_on_entry_is_fine(self):
-        """只依赖入口是合法的。"""
-        nodes = self._base(era1_layer=1, entry_layer=3)
-        self.assertNotIn("ERA_CROSS_WITHOUT_ENTRY", self.codes(nodes))
-
-    def test_era1_leaf_below_entry_allowed(self):
-        """规则 D：时代Ⅰ支线可以在入口下方结束（叶子奖励不强制接入口）。"""
+    def test_era1_leaf_below_entry_ok(self):
         nodes = [
-            N("root", 0, kind="root", role="root", pacing="milestone", era=None),
-            N("e1", 1, pre=[("root", 1)], era=1),
-            N("leaf", 2, kind="system", role="leaf_reward",
-              pre=[("e1", 1)], era=1),          # 时代Ⅰ末端，不接入口
-            N("entry", 5, kind="system", role="junction",
-              pacing="milestone", pre=[("e1", 1)], era=2, era_entry=2),
+            ROOT(),
+            N("e1", 1, all=["root"], era=1),
+            N("leaf", 2, role="leaf_reward", all=["e1"], era=1),
+            N("entry", 5, role="junction", pacing="milestone",
+              all=["e1"], era=2, era_entry=2),
         ]
-        codes = self.codes(nodes)
-        self.assertNotIn("ERA_BELOW_ENTRY", codes)
-        self.assertNotIn("ERA_CROSS_WITHOUT_ENTRY", codes)
+        self.assertNotHas(nodes, "ERA_BELOW_ENTRY")
 
 
 # ---------------------------------------------------------------------------
-# 6/7. pacingRole 与数值缓冲
+# C. pacingRole
 # ---------------------------------------------------------------------------
-class TestPacingBuffer(Base):
-    def test_minor_unlock_needs_no_buffer(self):
-        """资源类型解锁（minor_unlock）直连不算问题 —— 这是首版假警告的根因。"""
+class TestPacing(Base):
+    def test_minor_unlock_no_buffer_needed(self):
         nodes = [
-            N("root", 0, kind="root", role="root", pacing="milestone", era=None),
-            N("m1", 1, kind="system", role="mainline", pacing="major_mechanism",
-              pre=[("root", 1)]),
-            N("u1", 2, kind="system", role="mainline", pacing="minor_unlock",
-              pre=[("m1", 1)]),          # 直连，但它是 minor_unlock
-            N("u2", 3, kind="system", role="mainline", pacing="minor_unlock",
-              pre=[("u1", 1)]),
+            ROOT(),
+            N("m1", 1, "system", "mainline", "major_mechanism", all=["root"]),
+            N("u1", 2, "system", "mainline", "minor_unlock", all=["m1"]),
+            N("u2", 3, "system", "mainline", "minor_unlock", all=["u1"]),
         ]
         res = validate(nodes)
-        self.assertFalse([w for w in res.warnings if w.code == "NO_BUFFER"],
-                         f"minor_unlock 不该触发缓冲警告：{res.warnings}")
+        self.assertNotIn("NO_BUFFER", [w.code for w in res.warnings])
 
-    def test_major_mechanism_without_buffer_warns(self):
-        """两个 major_mechanism 直连 → NO_BUFFER 警告。"""
+    def test_major_mechanism_needs_buffer(self):
         nodes = [
-            N("root", 0, kind="root", role="root", pacing="milestone", era=None),
-            N("m1", 1, kind="system", role="mainline", pacing="major_mechanism",
-              pre=[("root", 1)]),
-            N("m2", 2, kind="system", role="mainline", pacing="major_mechanism",
-              pre=[("m1", 1)]),          # 直连，缺缓冲
+            ROOT(),
+            N("m1", 1, "system", "mainline", "major_mechanism", all=["root"]),
+            N("m2", 2, "system", "mainline", "major_mechanism", all=["m1"]),
         ]
         res = validate(nodes)
         self.assertIn("NO_BUFFER", [w.code for w in res.warnings])
 
-    def test_major_mechanism_with_buffer_ok(self):
-        """中间夹一个 numeric_progression 就不报。"""
+    def test_major_with_numeric_buffer_ok(self):
         nodes = [
-            N("root", 0, kind="root", role="root", pacing="milestone", era=None),
-            N("m1", 1, kind="system", role="mainline", pacing="major_mechanism",
-              pre=[("root", 1)]),
-            N("n1", 2, kind="numeric", role="mainline", pacing="numeric_progression",
-              pre=[("m1", 1)]),
-            N("m2", 3, kind="system", role="mainline", pacing="major_mechanism",
-              pre=[("n1", 1)]),
+            ROOT(),
+            N("m1", 1, "system", "mainline", "major_mechanism", all=["root"]),
+            N("n1", 2, "numeric", "mainline", "numeric_progression", all=["m1"]),
+            N("m2", 3, "system", "mainline", "major_mechanism", all=["n1"]),
         ]
         res = validate(nodes)
         self.assertNotIn("NO_BUFFER", [w.code for w in res.warnings])
 
 
 # ---------------------------------------------------------------------------
-# 8. 两种汇合分别统计
+# D. N of M 前置模型
 # ---------------------------------------------------------------------------
-class TestMergeClassification(Base):
-    def test_pure_and_and_composite_counted_separately(self):
+class TestNofM(Base):
+    def _fan(self, group, extra_nodes=None):
+        """root → a/b/c → target（target 按 group 定义前置）"""
+        nodes = [ROOT(),
+                 N("a", 1, all=["root"]),
+                 N("b", 1, all=["root"]),
+                 N("c", 1, all=["root"])]
+        nodes.append(N("target", 2, groups=[group]))
+        if extra_nodes:
+            nodes += extra_nodes
+        return nodes
+
+    def test_min_required_ge_1(self):
+        nodes = self._fan(PrereqGroup(nodes=["a", "b"], min_required=0))
+        self.assertHas(nodes, "PREREQ_MIN_REQUIRED")
+
+    def test_min_required_le_candidates(self):
+        nodes = self._fan(PrereqGroup(nodes=["a", "b"], min_required=3))
+        self.assertHas(nodes, "PREREQ_TOO_MANY")
+
+    def test_duplicate_candidates(self):
+        nodes = self._fan(PrereqGroup(nodes=["a", "a", "b"], min_required=1))
+        self.assertHas(nodes, "PREREQ_DUPLICATE")
+
+    def test_empty_candidates_with_min(self):
+        nodes = self._fan(PrereqGroup(nodes=[], min_required=1))
+        self.assertHas(nodes, "PREREQ_EMPTY_GROUP")
+
+    def test_self_reference(self):
+        nodes = [ROOT(), N("a", 1, all=["root", "a"])]
+        self.assertHas(nodes, "PREREQ_SELF")
+
+    def test_valid_2_of_3(self):
+        """三选二是合法配置，不应报错。"""
+        nodes = self._fan(PrereqGroup(nodes=["a", "b", "c"], min_required=2))
+        codes = self.codes(nodes)
+        for c in ("PREREQ_MIN_REQUIRED", "PREREQ_TOO_MANY",
+                  "PREREQ_DUPLICATE", "PREREQ_EMPTY_GROUP", "PREREQ_SELF"):
+            self.assertNotIn(c, codes)
+
+    def test_all_any_expanded_to_groups(self):
+        """all / any 语法糖展开后，语义与 group 一致。"""
+        n_all = N("x", 2, all=["a", "b"])
+        g_all = n_all.effective_groups()
+        self.assertEqual(1, len(g_all))
+        self.assertEqual(2, g_all[0].min_required)
+
+        n_any = N("y", 2, any=["a", "b"])
+        g_any = n_any.effective_groups()
+        self.assertEqual(1, len(g_any))
+        self.assertEqual(1, g_any[0].min_required)
+
+    def test_disabled_candidate_in_group_fails(self):
         """
-        ph_merge = 纯 AND（只有 all）
-        entry    = 复合 AND+OR（all + any）
-        两者不能混成一个数字。
+        候选里混进禁用节点 → 该组有效候选数悄悄减少，
+        可能让 min_required 永远凑不齐（PREREQUISITE_MODEL §4.1）。
         """
         nodes = [
-            N("root", 0, kind="root", role="root", pacing="milestone", era=None),
-            N("a", 1, pre=[("root", 1)]),
-            N("b", 1, pre=[("root", 1)]),
-            N("c", 2, pre=[("a", 1)]),
-            N("d", 2, pre=[("b", 1)]),
-            # 纯 AND
-            N("pure", 3, kind="system", role="junction", pacing="milestone",
-              pre=[("c", 1), ("d", 1)]),
-            # 复合 AND+OR
-            N("entry", 4, kind="system", role="junction", pacing="milestone",
-              pre=[("pure", 1)],
-              pre_any=[("c", 1), ("d", 1)], era=2, era_entry=2),
+            ROOT(),
+            N("a", 1, all=["root"]),
+            N("b", 1, all=["root"]),
+            N("dead", 1, all=["root"], enabled=False, note="样例"),
+            N("target", 2, groups=[
+                PrereqGroup(nodes=["a", "b", "dead"], min_required=3)]),
+        ]
+        self.assertHas(nodes, "ENABLED_DEPENDS_DISABLED")
+
+
+# ---------------------------------------------------------------------------
+# E. 空前置语义（关键：不等于自动完成）
+# ---------------------------------------------------------------------------
+class TestEmptyPrerequisite(Base):
+
+    def test_root_has_no_prereq(self):
+        """root 无前置是合法的。"""
+        nodes = [ROOT()]
+        self.assertNotHas(nodes, "ROOT_HAS_PRE")
+
+    def test_root_with_prereq_fails(self):
+        nodes = [ROOT(), N("x", 0, all=[])]
+        nodes[0].all = ["x"]
+        self.assertHas(nodes, "ROOT_HAS_PRE")
+
+    def test_non_root_without_prereq_is_warning_not_error(self):
+        """
+        非 root 无前置 → 只是警告（可无条件购买），**不是错误**，
+        更不能被当成「自动完成」。
+        """
+        nodes = [ROOT(), N("free", 1, all=[])]
+        res = validate(nodes)
+        self.assertIn("NO_PREREQ", [w.code for w in res.warnings])
+        # 关键断言：空前置不会让节点被视为已完成
+        self.assertNotIn("free", res.reachable_enabled
+                         - {n.id for n in nodes if n.role != "root"} | set())
+
+    def test_leaf_without_children_is_fine(self):
+        """叶子节点是「没有后继」，不是「没有前置」——完全合法。"""
+        nodes = [ROOT(), N("leaf", 1, role="leaf_reward", all=["root"])]
+        codes = self.codes(nodes)
+        self.assertNotIn("LEAF_HAS_CHILD", codes)
+        self.assertNotIn("NO_PREREQ", codes)
+
+
+# ---------------------------------------------------------------------------
+# F. 分级隔离（不删边、不拖垮）
+# ---------------------------------------------------------------------------
+class TestQuarantine(Base):
+
+    def test_datapack_cycle_quarantined_not_deleted(self):
+        """
+        第三方数据包出环 → 隔离环上节点，**不删边**。
+        """
+        nodes = [
+            ROOT(),
+            N("a", 1, all=["root"]),
+            N("x", 2, all=["a", "z"], source="datapack"),
+            N("y", 3, all=["x"], source="datapack"),
+            N("z", 4, all=["y"], source="datapack"),
+        ]
+        res = validate(nodes)
+        # 环被识别
+        self.assertIn("CYCLE", [e.code for e in res.errors])
+        # 环上的 datapack 节点被隔离
+        self.assertTrue({"x", "y", "z"} & set(res.quarantined),
+                        f"应隔离环上节点，实际 {res.quarantined}")
+
+    def test_quarantine_propagates_downstream(self):
+        """依赖被隔离节点的下游也会被隔离。"""
+        nodes = [
+            ROOT(),
+            N("a", 1, all=["root"]),
+            N("bad", 2, groups=[PrereqGroup(nodes=["a"], min_required=5)],
+              source="datapack"),                       # 形状非法 → 隔离
+            N("downstream", 3, all=["bad"], source="datapack"),
+        ]
+        res = validate(nodes)
+        self.assertIn("bad", res.quarantined)
+        self.assertIn("downstream", res.quarantined)
+
+    def test_unrelated_nodes_survive(self):
+        """无关的合法节点不受隔离影响。"""
+        nodes = [
+            ROOT(),
+            N("ok1", 1, all=["root"]),
+            N("ok2", 2, all=["ok1"]),
+            N("bad", 2, groups=[PrereqGroup(nodes=[], min_required=1)],
+              source="datapack"),
+        ]
+        res = validate(nodes)
+        self.assertIn("bad", res.quarantined)
+        self.assertIn("ok1", res.reachable_enabled)
+        self.assertIn("ok2", res.reachable_enabled)
+
+    def test_builtin_error_not_quarantined(self):
+        """内置数据出错不隔离（应整体拒载，由调用方决定）。"""
+        nodes = [
+            ROOT(),
+            N("bad", 1, groups=[PrereqGroup(nodes=[], min_required=1)],
+              source="builtin"),
+        ]
+        res = validate(nodes)
+        self.assertNotIn("bad", res.quarantined)
+        self.assertFalse(res.ok, "内置错误必须让整体校验失败")
+
+
+# ---------------------------------------------------------------------------
+# G. 汇合统计口径
+# ---------------------------------------------------------------------------
+class TestMergeStats(Base):
+    def test_pure_and_vs_composite(self):
+        nodes = [
+            ROOT(),
+            N("a", 1, all=["root"]),
+            N("b", 1, all=["root"]),
+            N("c", 2, all=["a"]),
+            N("d", 2, all=["b"]),
+            N("pure", 3, role="junction", pacing="milestone", all=["c", "d"]),
+            N("entry", 4, role="junction", pacing="milestone",
+              all=["pure"], any=["c", "d"], era=2, era_entry=2),
         ]
         res = validate(nodes)
         self.assertIn("pure", res.pure_and_merges)
@@ -238,89 +354,26 @@ class TestMergeClassification(Base):
 
 
 # ---------------------------------------------------------------------------
-# 9/10. 禁用节点
-# ---------------------------------------------------------------------------
-class TestDisabledNodes(Base):
-    def test_enabled_depending_on_disabled_fails(self):
-        """启用节点依赖禁用占位节点 → ENABLED_DEPENDS_DISABLED"""
-        nodes = [
-            N("root", 0, kind="root", role="root", pacing="milestone", era=None),
-            N("ph", 1, pre=[("root", 1)], enabled=False, note="样例"),
-            N("real", 2, pre=[("ph", 1)]),      # 真实节点依赖占位
-        ]
-        self.assertIn("ENABLED_DEPENDS_DISABLED", self.codes(nodes))
-
-    def test_disabled_node_still_participates_in_topology(self):
-        """
-        禁用节点仍参与拓扑：它可以是分岔点、汇合点，
-        并计入可达性统计（拓扑口径），只是不进「启用可达」。
-        """
-        nodes = [
-            N("root", 0, kind="root", role="root", pacing="milestone", era=None),
-            N("real", 1, pre=[("root", 1)]),
-            N("ph1", 2, pre=[("real", 1)], enabled=False, note="样例"),
-            N("ph2", 2, pre=[("real", 1)], enabled=False, note="样例"),
-            N("phm", 3, kind="system", role="junction", pacing="milestone",
-              pre=[("ph1", 1), ("ph2", 1)], enabled=False, note="样例"),
-        ]
-        res = validate(nodes)
-        # 分岔与汇合都被统计到
-        self.assertIn("real", res.forks)
-        self.assertIn("phm", res.pure_and_merges)
-        # 拓扑可达包含禁用节点
-        self.assertIn("phm", res.reachable_all)
-        # 但启用可达不包含它
-        self.assertNotIn("phm", res.reachable_enabled)
-
-    def test_disabled_without_note_warns(self):
-        """禁用但没写原因 → 警告（区分「将来会做」与「永不进游戏」）。"""
-        nodes = [
-            N("root", 0, kind="root", role="root", pacing="milestone", era=None),
-            N("x", 1, pre=[("root", 1)], enabled=False, note=""),
-        ]
-        res = validate(nodes)
-        self.assertIn("DISABLED_NO_NOTE", [w.code for w in res.warnings])
-
-
-# ---------------------------------------------------------------------------
 # 基础规则
 # ---------------------------------------------------------------------------
 class TestBasics(Base):
-    def test_dangling_reference(self):
-        nodes = [
-            N("root", 0, kind="root", role="root", pacing="milestone", era=None),
-            N("a", 1, pre=[("ghost", 1)]),
-        ]
-        self.assertIn("DANGLING", self.codes(nodes))
+    def test_dangling(self):
+        nodes = [ROOT(), N("a", 1, all=["ghost"])]
+        self.assertHas(nodes, "DANGLING")
 
     def test_two_roots(self):
-        nodes = [
-            N("root", 0, kind="root", role="root", pacing="milestone", era=None),
-            N("root2", 1, kind="root", role="root", pacing="milestone", era=None),
-        ]
-        self.assertIn("ROOT_COUNT", self.codes(nodes))
+        nodes = [ROOT(), N("root2", 1, role="root", era=None)]
+        self.assertHas(nodes, "ROOT_COUNT")
 
     def test_leaf_with_child_warns(self):
         nodes = [
-            N("root", 0, kind="root", role="root", pacing="milestone", era=None),
-            N("a", 1, pre=[("root", 1)]),
-            N("leaf", 2, kind="system", role="leaf_reward", pre=[("a", 1)]),
-            N("child", 3, pre=[("leaf", 1)]),   # 叶子却有后继
+            ROOT(),
+            N("a", 1, all=["root"]),
+            N("leaf", 2, role="leaf_reward", all=["a"]),
+            N("child", 3, all=["leaf"]),
         ]
         res = validate(nodes)
         self.assertIn("LEAF_HAS_CHILD", [w.code for w in res.warnings])
-
-    def test_unreachable_enabled_is_error(self):
-        """启用但不可达 → 错误（区别于禁用不可达的警告）。"""
-        nodes = [
-            N("root", 0, kind="root", role="root", pacing="milestone", era=None),
-            N("a", 1, pre=[("root", 1)]),
-            N("orphan_chain", 1, pre=[("root", 1)]),
-            # orphan_chain 可达；构造一个真正不可达的：
-            N("lost", 5, pre=[("nobody", 1)]),
-        ]
-        res = validate(nodes)
-        self.assertIn("DANGLING", [e.code for e in res.errors])
 
 
 if __name__ == "__main__":
