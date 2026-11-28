@@ -4,11 +4,9 @@
   "item.voidcore.void_core_panel": "Void Core Upgrade Terminal",
   "item.voidcore.void_compat_card": "Void FE Compatibility Card",
   "itemGroup.voidcore": "Void Core",
-
   "item.voidcore.void_core_panel.tooltip.unbound": "Unbound: right-click a Power Core to bind",
   "item.voidcore.void_core_panel.tooltip.linked": "Bound: %1$s (%2$s, %3$s, %4$s)",
   "item.voidcore.void_compat_card.tooltip": "Installed in a Power Core: output becomes FE instead of AE",
-
   "gui.voidcore.title": "Void Core - Upgrade Terminal",
   "gui.voidcore.contact": "Contact: %s%%",
   "gui.voidcore.output": "Output: %s AE/t",
@@ -29,7 +27,6 @@
   "gui.voidcore.upgrade.button": "Upgrade %1$s/%2$s",
   "gui.voidcore.upgrade.lv": "Lv %1$s/%2$s",
   "gui.voidcore.upgrade.max": "Maxed",
-
   "voidcore.upgrade.bandwidth": "Void Throughput",
   "voidcore.upgrade.contact": "Contact Depth",
   "voidcore.upgrade.output": "Output Multiplier",
@@ -39,7 +36,6 @@
   "voidcore.upgrade.fluid_input": "Fluid Infusion",
   "voidcore.upgrade.chemical_input": "Chemical Infusion",
   "voidcore.upgrade.nuclear_input": "Nuclear Corrosion",
-
   "voidcore.upgrade.bandwidth.name": "Void Throughput",
   "voidcore.upgrade.contact.name": "Contact Depth",
   "voidcore.upgrade.output.name": "Output Multiplier",
@@ -49,7 +45,6 @@
   "voidcore.upgrade.fluid_input.name": "Fluid Infusion",
   "voidcore.upgrade.chemical_input.name": "Chemical Infusion",
   "voidcore.upgrade.nuclear_input.name": "Nuclear Corrosion",
-
   "voidcore.upgrade.bandwidth.1": "Placeholder text",
   "voidcore.upgrade.bandwidth.2": "Placeholder text",
   "voidcore.upgrade.bandwidth.3": "Placeholder text",
@@ -66,7 +61,6 @@
   "voidcore.upgrade.fluid_input.1": "Placeholder text",
   "voidcore.upgrade.chemical_input.1": "Placeholder text",
   "voidcore.upgrade.nuclear_input.1": "Placeholder text",
-
   "voidcore.msg.genesis.ok": "The obsidian sinks, and the void looks back through the crack.",
   "voidcore.msg.genesis.missing": "Conditions unmet: bedrock below, six materials in the middle block, obsidian two blocks above; then left-click the obsidian to compress.",
   "voidcore.msg.linked": "Bound to Power Core: %1$s (%2$s, %3$s, %4$s)",
@@ -81,7 +75,12 @@
   "voidcore.msg.upgrade.stale": "The upgrade tree has changed. Reopen the panel, then try again.",
   "voidcore.msg.upgrade.unavailable": "The upgrade tree is not available right now.",
   "voidcore.msg.upgrade.ok": "Upgraded: %1$s -> Lv %2$s",
-
   "voidcore.msg.panel.unbound": "This terminal is not bound to any Power Core yet: right-click a Power Core first.",
-  "voidcore.msg.panel.link_broken": "Binding lost: the target is no longer a Power Core; the binding has been cleared."
+  "voidcore.msg.panel.link_broken": "Binding lost: the target is no longer a Power Core; the binding has been cleared.",
+  "gui.voidcore.cost.title": "Required materials",
+  "gui.voidcore.cost.item": "%1$s x %2$d",
+  "gui.voidcore.cost.tag": "%1$s x %2$d (any matching item)",
+  "gui.voidcore.cost.free": "No materials",
+  "gui.voidcore.cost.hint": "Hover this row for the full list",
+  "gui.voidcore.cost.count": "%s item(s)"
 }

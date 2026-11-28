@@ -3,6 +3,7 @@ package dev.voidcore.client;
 import dev.voidcore.VoidCore;
 import dev.voidcore.compat.mekanism.MekanismCompat;
 import dev.voidcore.logic.Upgrade;
+import dev.voidcore.logic.UpgradeCost;
 import dev.voidcore.logic.UpgradeTree;
 import dev.voidcore.upgrade.client.ClientTreeState;
 import net.minecraft.resources.ResourceLocation;
@@ -181,6 +182,12 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
      */
     private static final int MAX_ROWS = 7;
 
+    /** 成本摘要的起始 X（相对 leftPos）。留在 Lv 右侧、卡槽底板左侧。 */
+    private static final int COST_X = LV_RIGHT + 6;
+
+    /** 成本摘要最多画几个「物品 × 数量」组，超出显示 +N。 */
+    private static final int COST_MAX_SHOWN = 2;
+
     /** 升级按钮：右侧固定几何（契约 §2 未冻结，沿用旧值：110 起、56 宽、右沿 166）。 */
     private static final int BTN_X = 110;
     private static final int BTN_W = 56;
@@ -344,13 +351,51 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
                         || !UpgradeTree.CHEMICAL_INPUT.equals(node.id()))
                 .filter(node -> hasMekanism
                         || !UpgradeTree.NUCLEAR_INPUT.equals(node.id()))
-                // 转成 GUI 使用的 Upgrade：等级上限来自数据包，成本仍是占位（尚未数据化）
+                // 转成 GUI 使用的 Upgrade：等级上限与成本**都来自数据包**（M2-044）。
+                //
+                // 旧写法用 placeholderCostsForMigration 造占位成本，导致 GUI 与服务端
+                // 支付的完全是两份数据 —— 界面显示 flint x 1，实际扣 iron_ingot x 8。
+                //
+                // 现在直接取 node.costs()：一条 CostEntry 对应一级，与
+                // ServerUpgradeAccess.buildCosts() 是同一个数据来源。
+                // 注意 UpgradeCost.ofEntries 是惰性的（标签要等服务端启动后才绑完），
+                // 客户端只拿它显示「要求什么」，绝不调 items() 做展开 ——
+                // 客户端没有标签绑定上下文，展开必然为空。
                 .map(node -> Upgrade.of(node.id(), node.maxLevel(),
-                        UpgradeTree.placeholderCostsForMigration(node.maxLevel()),
+                        buildDisplayCosts(node),
                         node.enabled(), node.nameKey()))
                 .sorted(java.util.Comparator.comparing(Upgrade::id))
                 .toList();
     }
+
+    /**
+     * 把节点的 {@link dev.voidcore.logic.CostEntry} 列表转成 GUI 用的
+     * {@link UpgradeCost} 列表。
+     *
+     * <p><b>一条 CostEntry = 一级</b>，与 {@code ServerUpgradeAccess.buildCosts()}
+     * 完全同构 —— GUI 展示的成本与服务端扣的成本来自同一份数据包定义。</p>
+     *
+     * <p><b>不展开、不合并</b>：
+     * <ul>
+     *   <li>不调 {@code items()}：标签在客户端没有绑定上下文，展开必然为空；
+     *       而且 {@code items()} 会丢失「这是标签」这个信息。</li>
+     *   <li>不合并语义不同的项：{@code iron_ingot x8} 与 {@code #c:ingots/iron x8}
+     *       可能匹配同一批物品，但它们是<b>两条独立要求</b>，合并会骗玩家。</li>
+     * </ul></p>
+     */
+    private static List<UpgradeCost> buildDisplayCosts(
+            dev.voidcore.upgrade.UpgradeNode node) {
+        java.util.List<dev.voidcore.logic.CostEntry> entries = node.costs();
+        if (entries == null || entries.isEmpty()) {
+            return List.of();
+        }
+        List<UpgradeCost> out = new java.util.ArrayList<>(entries.size());
+        for (dev.voidcore.logic.CostEntry entry : entries) {
+            out.add(UpgradeCost.ofEntries(List.of(entry)));
+        }
+        return List.copyOf(out);
+    }
+
 
     /**
      * 按钮点击：发**购买请求包**（不是 clickMenuButton）。
@@ -535,7 +580,100 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
             guiGraphics.drawString(this.font, nameText, x + COL_X, rowY, VoidPalette.OUTLINE, false);
             // 次文字用 SHADOW（07:32「底部 2px 阴影/次文字」），不用自创的 #707070。
             guiGraphics.drawString(this.font, lv, x + lvX, rowY, VoidPalette.SHADOW, false);
+
+            // M2-044：在每行右侧画本级的成本摘要（悬停显示详情）。
+            drawRowCost(guiGraphics, node, level, x + COST_X, rowY, mouseX, mouseY,
+                    x + COL_X, x + LV_RIGHT);
         }
+    }
+
+    /**
+     * 画一行的成本摘要，并在悬停时把完整清单塞进 tooltip。
+     *
+     * <p><b>为什么摘要 + tooltip 两层</b>：行宽只有 ~70px，一个
+     * {@code iron_ingot x8} 就占满了。摘要画前 2 项，完整清单放 tooltip。</p>
+     *
+     * <p><b>数量不经过 ItemStack</b>：{@code ItemStack.CODEC} 的 count 上限是 99
+     * （{@code ExtraCodecs.intRange(1,99)}），但成本数量设计上允许到
+     * {@code CostEntry.MAX_COUNT=2304}。所以这里<b>只把数量当文字画</b>，
+     * 不复用任何 ItemStack 的序列化路径。</p>
+     */
+    private void drawRowCost(GuiGraphics g, Upgrade node, int level,
+                             int costX, int rowY, int mouseX, int mouseY,
+                             int rowLeft, int rowRight) {
+        UpgradeCost cost = node.nextCost(level);
+        if (cost == null) {
+            return;   // 已满级：不画成本
+        }
+        java.util.List<dev.voidcore.logic.CostEntry> entries = cost.entries();
+        if (entries.isEmpty()) {
+            // 空成本 = 免费解锁。明确画出来，不能留白让玩家以为是「没显示」。
+            g.drawString(this.font,
+                    Component.translatable("gui.voidcore.cost.free"),
+                    costX, rowY, VoidPalette.SHADOW, false);
+            return;
+        }
+
+        // 摘要：前 COST_MAX_SHOWN 项，超出补 +N
+        StringBuilder sb = new StringBuilder();
+        int shown = Math.min(COST_MAX_SHOWN, entries.size());
+        for (int k = 0; k < shown; k++) {
+            if (sb.length() > 0) {
+                sb.append(" ");
+            }
+            sb.append(shortName(entries.get(k)));
+        }
+        if (entries.size() > shown) {
+            sb.append(" +").append(entries.size() - shown);
+        }
+        String text = sb.toString();
+
+        // 裁剪到可用宽度，防止压到卡槽底板上
+        int maxWidth = Math.max(0, rowRight - costX);
+        if (maxWidth > 0 && this.font.width(text) > maxWidth) {
+            text = this.font.plainSubstrByWidth(
+                    text, Math.max(0, maxWidth - ELLIPSIS_WIDTH)) + ELLIPSIS;
+        }
+        g.drawString(this.font, text, costX, rowY, VoidPalette.SHADOW, false);
+
+        // 悬停：完整清单
+        boolean hovered = mouseX >= costX && mouseX < costX + this.font.width(text)
+                && mouseY >= rowY - 1 && mouseY < rowY + 9;
+        if (hovered) {
+            g.renderComponentTooltip(this.font, buildCostTooltip(entries), mouseX, mouseY);
+        }
+    }
+
+    /** 摘要用的短名：物品用 path，标签用 #path（不擅自展开成具体物品）。 */
+    private static String shortName(dev.voidcore.logic.CostEntry entry) {
+        String head = entry.isTag()
+                ? "#" + entry.tag().getPath()
+                : entry.item().getPath();
+        return head + " x" + entry.count();
+    }
+
+    /**
+     * 完整成本清单（tooltip）。
+     *
+     * <p><b>标签保留为标签</b>：{@code #c:ingots/iron} 可能包含多种物品，
+     * 展开成其中任意一个都是在骗玩家。tooltip 里额外说明
+     * 「任意匹配物品均可」。</p>
+     */
+    private static List<Component> buildCostTooltip(
+            java.util.List<dev.voidcore.logic.CostEntry> entries) {
+        List<Component> lines = new java.util.ArrayList<>();
+        lines.add(Component.translatable("gui.voidcore.cost.title"));
+        for (dev.voidcore.logic.CostEntry entry : entries) {
+            if (entry.isTag()) {
+                lines.add(Component.translatable("gui.voidcore.cost.tag",
+                        "#" + entry.tag(), entry.count()));
+            } else {
+                lines.add(Component.translatable("gui.voidcore.cost.item",
+                        entry.item().toString(), entry.count()));
+            }
+        }
+        lines.add(Component.translatable("gui.voidcore.cost.hint"));
+        return lines;
     }
 
     /** 每帧按服务端同步过来的等级刷新按钮可用性（满级置灰，不本地猜等级）。 */

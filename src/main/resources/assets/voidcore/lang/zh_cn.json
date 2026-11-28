@@ -4,11 +4,9 @@
   "item.voidcore.void_core_panel": "虚空核心升级面板",
   "item.voidcore.void_compat_card": "虚空兼容卡",
   "itemGroup.voidcore": "虚空核心",
-
   "item.voidcore.void_core_panel.tooltip.unbound": "未绑定：右键发电核心以绑定",
   "item.voidcore.void_core_panel.tooltip.linked": "已绑定：%1$s (%2$s, %3$s, %4$s)",
   "item.voidcore.void_compat_card.tooltip": "装入发电核心后，输出由 AE 转为 FE",
-
   "gui.voidcore.title": "虚空核心 · 升级面板",
   "gui.voidcore.contact": "联系度：%s%%",
   "gui.voidcore.output": "输出：%s AE/t",
@@ -29,7 +27,6 @@
   "gui.voidcore.upgrade.button": "升级 %1$s/%2$s",
   "gui.voidcore.upgrade.lv": "Lv %1$s/%2$s",
   "gui.voidcore.upgrade.max": "已满级",
-
   "voidcore.upgrade.bandwidth": "虚空吞吐",
   "voidcore.upgrade.contact": "联系深度",
   "voidcore.upgrade.output": "输出倍增",
@@ -39,7 +36,6 @@
   "voidcore.upgrade.fluid_input": "流体灌注",
   "voidcore.upgrade.chemical_input": "化学品灌注",
   "voidcore.upgrade.nuclear_input": "核废料侵蚀",
-
   "voidcore.upgrade.bandwidth.name": "虚空吞吐",
   "voidcore.upgrade.contact.name": "联系深度",
   "voidcore.upgrade.output.name": "输出倍增",
@@ -49,7 +45,6 @@
   "voidcore.upgrade.fluid_input.name": "流体灌注",
   "voidcore.upgrade.chemical_input.name": "化学品灌注",
   "voidcore.upgrade.nuclear_input.name": "核废料侵蚀",
-
   "voidcore.upgrade.bandwidth.1": "占位文本",
   "voidcore.upgrade.bandwidth.2": "占位文本",
   "voidcore.upgrade.bandwidth.3": "占位文本",
@@ -66,7 +61,6 @@
   "voidcore.upgrade.fluid_input.1": "占位文本",
   "voidcore.upgrade.chemical_input.1": "占位文本",
   "voidcore.upgrade.nuclear_input.1": "占位文本",
-
   "voidcore.msg.genesis.ok": "黑曜石凹陷下去，虚空从裂缝里回望你。",
   "voidcore.msg.genesis.missing": "条件不成立：基岩上方两格放黑曜石，中间那格放六种材料，再左键黑曜石压缩。",
   "voidcore.msg.linked": "已绑定发电核心：%1$s (%2$s, %3$s, %4$s)",
@@ -81,7 +75,12 @@
   "voidcore.msg.upgrade.stale": "升级树已更新，请重新打开界面后再试。",
   "voidcore.msg.upgrade.unavailable": "升级树当前不可用。",
   "voidcore.msg.upgrade.ok": "升级完成：%1$s → Lv %2$s",
-
   "voidcore.msg.panel.unbound": "这块面板还没有绑定任何发电核心：先右键一个发电核心。",
-  "voidcore.msg.panel.link_broken": "绑定已失效：目标不再是发电核心，绑定已清除。"
+  "voidcore.msg.panel.link_broken": "绑定已失效：目标不再是发电核心，绑定已清除。",
+  "gui.voidcore.cost.title": "所需材料",
+  "gui.voidcore.cost.item": "%1$s × %2$d",
+  "gui.voidcore.cost.tag": "%1$s × %2$d（任意匹配物品均可）",
+  "gui.voidcore.cost.free": "无需材料",
+  "gui.voidcore.cost.hint": "悬停此行查看完整清单",
+  "gui.voidcore.cost.count": "%s 项"
 }
