@@ -68,7 +68,7 @@
 | 项 | 状态 |
 | --- | --- |
 | project-compass 插件 | 用户已安装；对两个参考库产出 `.project-compass/{scan.json, ir.json}` |
-| 参考分析文档 | 外部 AI 产出 `参考资料与实现要点/`（3 篇：索引、Flux 通量粉尘机制、ae2lt 架构范式） |
+| 参考分析文档 | 技术实现 `参考资料与实现要点/`（8 篇，索引在 `00-索引.md`）；美术与反馈 `美术与表现设计/`（12 篇，索引在 `00-美术索引.md`） |
 | 参考库版本 | Flux-Networks 分支 `1.21` / `ea8b6e0`；AE2-Lightning-Tech-Reborn 分支 `main` / `f1a5844b` |
 | 环境固化 | Gradle 腾讯镜像、JDK21 路径、7890 代理已写进 `gradle.properties`（见 NOTES.md） |
 

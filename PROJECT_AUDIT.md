@@ -46,7 +46,8 @@ X:\AI\AI对话\我的世界模组开发\
 ├─ 参考模组\
 │  ├─ Flux-Networks\               参考库，git 分支 1.21，HEAD ea8b6e0，工作区干净
 │  ├─ AE2-Lightning-Tech-Reborn\   参考库，git 分支 main，HEAD f1a5844b，工作区干净
-│  └─ 参考资料与实现要点\          00-索引.md / 01-FluxNetworks-通量粉尘机制.md / 02-ae2lt-架构范式.md
+│  ├─ 参考资料与实现要点\          00-索引.md / 01-FluxNetworks-通量粉尘机制.md / 02-ae2lt-架构范式.md（技术实现，余 8 篇）
+│  └─ 美术与表现设计\              00-美术索引.md / 01-AE系列UI美术资源生成规范.md / 02..11（美术与反馈，12 篇 + images\）
 └─ void-core\                      ← 实际项目（**不是 git 仓库**）
    ├─ 规划.txt                    850 行，2026-11-27 17:23 修改（最新）
    ├─ PLAN.md                    1,022 行，2026-11-26 21:36（84,044 B）
@@ -342,7 +343,8 @@ Mod List:
 | `PLAN.md`（1,022 行） | A 环 | 设计权威文档：机制、注册表、AE2 签名、切片、风险 |
 | `NOTES.md` | lead | 构建环境、代码地图、不变式、M2 清单、验证记录 |
 | `README.md` | B 环 | 构建/运行/目录说明 |
-| `参考资料与实现要点/`（3 篇） | 外部 AI（project-compass） | Flux 通量粉尘机制、ae2lt 架构范式、索引 |
+| `参考资料与实现要点/`（8 篇） | 外部 AI（project-compass）+ 后续研究 | 技术实现：Flux 通量粉尘、ae2lt 架构、OmniSequence、AE2 官方源码、Mekanism FE、Applied Flux、TrashCans、索引 |
+| `美术与表现设计/`（12 篇 + 3 图） | 本轮（2026-11-28） | 美术与反馈：AE 像素规范、Blockbench、缓动参数、粒子、音效、镜头、拟人化、验收清单；索引为 `00-美术索引.md` |
 
 ---
 
