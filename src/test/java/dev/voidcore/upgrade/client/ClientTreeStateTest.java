@@ -220,6 +220,55 @@ class ClientTreeStateTest {
         }
     }
 
+    // ---- 5.5 GUI 失效通知（用户裁决 §5）--------------------------------------------
+
+    @Nested
+    @DisplayName("5.5 GUI 变更通知")
+    class ChangeNotification {
+
+        @Test
+        @DisplayName("accept 成功 → 版本号递增（GUI 会重建）")
+        void bumpOnAccept() {
+            int before = ClientTreeState.changeVersion();
+            ClientTreeState.accept(ClientUpgradeTreeSnapshot.of(1, List.of(node("a"))));
+            assertTrue(ClientTreeState.changeVersion() > before,
+                    "接受新快照后 GUI 必须能察觉变化");
+        }
+
+        @Test
+        @DisplayName("被丢弃的包 → 版本号不变（GUI 不必重建）")
+        void noBumpOnReject() {
+            ClientTreeState.accept(ClientUpgradeTreeSnapshot.of(5, List.of(node("a"))));
+            int before = ClientTreeState.changeVersion();
+
+            ClientTreeState.accept(ClientUpgradeTreeSnapshot.of(3, List.of(node("old"))));
+            assertEquals(before, ClientTreeState.changeVersion(),
+                    "过期包被丢弃时不该触发 GUI 重建");
+        }
+
+        @Test
+        @DisplayName("markUnavailable → 版本号递增（状态变了，GUI 也要重建）")
+        void bumpOnUnavailable() {
+            ClientTreeState.accept(ClientUpgradeTreeSnapshot.of(1, List.of(node("a"))));
+            int before = ClientTreeState.changeVersion();
+
+            ClientTreeState.markUnavailable(2);
+            assertTrue(ClientTreeState.changeVersion() > before,
+                    "状态转 UNAVAILABLE 后 GUI 必须重建，否则继续显示已失效的树");
+        }
+
+        @Test
+        @DisplayName("reset → 版本号递增（断连/换服后 GUI 必须清空）")
+        void bumpOnReset() {
+            ClientTreeState.accept(ClientUpgradeTreeSnapshot.of(1, List.of(node("a"))));
+            int before = ClientTreeState.changeVersion();
+
+            ClientTreeState.reset();
+            assertTrue(ClientTreeState.changeVersion() > before,
+                    "reset 后 GUI 必须重建，不能留着上一个服务器的树");
+        }
+    }
+
     // ---- 6. 状态与快照同源（防止撕裂读）----------------------------------------------
 
     @Nested

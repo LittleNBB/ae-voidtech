@@ -164,6 +164,7 @@ public final class ClientTreeState {
             }
             State next = new State(Status.READY, incoming, incoming.generation());
             if (STATE.compareAndSet(current, next)) {
+                VERSION_BUMP.incrementAndGet();   // 通知 GUI 重建（§5）
                 return true;
             }
             // CAS 失败 = 网络线程与别的写者并发，重读后按最新代数重新比较。
@@ -191,6 +192,7 @@ public final class ClientTreeState {
             int watermark = Math.max(current.watermark(), Math.max(serverGeneration, 0));
             State next = new State(Status.UNAVAILABLE, ClientUpgradeTreeSnapshot.empty(), watermark);
             if (STATE.compareAndSet(current, next)) {
+                VERSION_BUMP.incrementAndGet();   // 状态变了，GUI 也要重建（§5）
                 return;
             }
         }
@@ -210,5 +212,54 @@ public final class ClientTreeState {
      */
     public static void reset() {
         STATE.set(new State(Status.LOADING, ClientUpgradeTreeSnapshot.empty(), 0));
+        VERSION_BUMP.incrementAndGet();
+    }
+
+    // -----------------------------------------------------------------------
+    // GUI 失效通知（用户裁决 §5）
+    // -----------------------------------------------------------------------
+
+    /**
+     * 快照变更版本号：**只要状态或快照被替换就递增**。
+     *
+     * <h3>为什么需要它</h3>
+     * 用户裁决 §5 点名了 {@code PowerCoreScreen.visibleNodes} 这类缓存：
+     * 它长期持有 {@code Upgrade} 对象，`/reload` 之后仍会渲染旧节点。
+     *
+     * <p>本计数器给 GUI 一个**极低成本的变更检测**：界面在 {@code render} 里比一次
+     * {@code int}，不同就重建本地缓存。比让网络线程反向去戳 GUI 安全得多 ——
+     * 后者会引入客户端类依赖、跨线程操作 UI，而且界面没打开时还得处理「戳不到」的情况。</p>
+     *
+     * <h3>为什么用单独计数器，不直接用 generation</h3>
+     * `generation` 只反映「服务端发布了第几版」，它**不会**因为
+     * {@code markUnavailable} 或 {@code reset} 而变化（那两者不改变代数，
+     * 后者还会归零）。但 GUI 在 UNAVAILABLE 与 reset 之后同样必须重建 ——
+     * 否则会继续显示已经不成立的树。所以变更检测必须覆盖**状态变化**，不只是数据变化。
+     *
+     * <h3>GUI 的正确用法</h3>
+     * <pre>{@code
+     * private int cachedVersion = -1;
+     *
+     * void refreshIfStale() {
+     *     if (ClientTreeState.changeVersion() == cachedVersion) {
+     *         return;                       // 没变，什么都不做
+     *     }
+     *     cachedVersion = ClientTreeState.changeVersion();
+     *     this.visibleNodeIds = ClientTreeState.snapshot().nodes().stream()
+     *             .map(UpgradeNode::id)     // ★ 只缓存 id，不缓存节点对象
+     *             .toList();
+     * }
+     * }</pre>
+     */
+    private static final java.util.concurrent.atomic.AtomicInteger VERSION_BUMP =
+            new java.util.concurrent.atomic.AtomicInteger(0);
+
+    /**
+     * 快照/状态的变更版本号（单调递增，每次替换 +1）。
+     *
+     * <p>GUI 缓存 {@code int} 并在渲染时比较，不同即重建。见 {@link #VERSION_BUMP} 的注释。</p>
+     */
+    public static int changeVersion() {
+        return VERSION_BUMP.get();
     }
 }
