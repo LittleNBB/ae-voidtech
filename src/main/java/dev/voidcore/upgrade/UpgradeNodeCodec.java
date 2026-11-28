@@ -142,6 +142,8 @@ public final class UpgradeNodeCodec {
                     }
                     writeNullableUtf(buf, node.eraEntry());
                     buf.writeUtf(node.note());
+                    // M2-043：成本随节点下发，两处线格式共用 CostEntry.writeList
+                    dev.voidcore.logic.CostEntry.writeList(buf, node.costs());
                 }
 
                 @Override
@@ -175,13 +177,12 @@ public final class UpgradeNodeCodec {
                     Integer era = buf.readBoolean() ? Integer.valueOf(buf.readVarInt()) : null;
                     String eraEntry = readNullableUtf(buf);
                     String note = buf.readUtf();
+                    // M2-043：成本随节点下发，与写入侧顺序严格一致
+                    List<dev.voidcore.logic.CostEntry> costs =
+                            dev.voidcore.logic.CostEntry.readList(buf);
                     // source 传 null：紧凑构造器补 "builtin"（加载层之后按来源覆写）。
-                    // costs 发空表：**线格式本轮刻意不变**。成本要在 GUI 上显示需要先改协议，
-                    // 而同一套线格式有两处手写编解码（本类 + net/UpgradeTreeSyncPayload 的
-                    // NODE_CODEC），只改一处会让两端字节布局错位 —— 那比「客户端暂时看不到
-                    // 成本」严重得多。协议升级与 GUI 成本显示列为后续独立改动。
-                    return new UpgradeNode(id, layer, kind, role, pacing, all, any, groups, notNodes,
-                            List.of(), maxLevel, enabled, era, eraEntry, note, null);
+                    return new UpgradeNode(id, layer, kind, role, pacing, all, any, groups,
+                            notNodes, costs, maxLevel, enabled, era, eraEntry, note, null);
                 }
             };
 

@@ -113,3 +113,60 @@ M6 最难手动构造。可行的做法：
 
 > 成本数据化是独立一步：`UpgradeCost` 含 `ItemStack`，需要 `RegistryOps` + `ItemStack.CODEC`，
 > 比纯 JSON Codec 复杂。做完之后 `placeholderCostsForMigration` 可以删除。
+
+---
+
+## M2-043：成本网络同步（**需实机客户端**）
+
+### 改了什么
+
+两处手写线格式都加上了 `costs` 字段，并统一调用 `CostEntry.writeList/readList`：
+
+| 位置 | 类型 |
+|---|---|
+| `UpgradeNodeCodec.STREAM_CODEC` | `RegistryFriendlyByteBuf` |
+| `UpgradeTreeSyncPayload.NODE_CODEC` | 裸 `ByteBuf`（经 `asFriendly()` 转换） |
+
+字节布局：`[hasItem][item?][hasTag][tag?][count]`，写在 `note` 之后。
+
+### 已验证（服务端）
+
+| 项 | 结果 |
+|---|---|
+| 构建 | ✅ BUILD SUCCESSFUL |
+| 单元测试 | ✅ 146 passed |
+| 服务端启动 | ✅ 无异常，9 节点正常发布 |
+| 标签展开（服务端） | ✅ 9 节点全部展开成功 |
+
+### **未验证：客户端真的收到了成本**
+
+**这是本次改动的核心风险点，必须实机确认。**
+
+| # | 场景 | 通过标准 |
+|---|---|---|
+| 1 | 进入游戏，打开升级 GUI | 不崩溃、不卡死 |
+| 2 | GUI 显示某节点成本 | 显示**数据包里的真实材料**（如 `iron_ingot × 8`），不是占位的 `flint × 1` |
+| 3 | 玩家背包放齐材料，点升级 | 扣的是**显示的那些材料** |
+| 4 | `/reload` 后再开 GUI | 成本更新为新配置 |
+
+### 为什么无法用单元测试覆盖
+
+`test` 源集**没有 Minecraft 依赖**（`testRuntimeClasspath` 只有 JUnit）。
+`CostEntry` 依赖 `StreamCodec`，所以在测试里连 `Class.forName` 都会失败：
+
+```
+java.lang.NoClassDefFoundError: net/minecraft/network/codec/StreamCodec
+```
+
+我曾写过一个反射版的字节布局测试，**实测三个用例全部失败**，确认此路不通后删除。
+**这是一个诚实的限制，不是遗漏。**
+
+### 具体风险
+
+| 风险 | 后果 | 概率 |
+|---|---|---|
+| 两处布局字段顺序不一致 | **整包解析失败**，客户端收不到任何节点 | 低（已共用同一套方法） |
+| `asFriendly()` 类型转换失败 | 抛 `IllegalStateException`，同步失败 | 低（已加显式检查） |
+| GUI 仍用 `placeholderCostsForMigration` | 显示与实收不符 | **中**（GUI 侧未改） |
+
+> 第三项是当前最可能的实际问题：GUI 的显示代码还没改成读 `node.costs()`。

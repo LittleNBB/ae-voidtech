@@ -218,6 +218,70 @@ public record CostEntry(
      * {@link DecoderException} —— 网络包内容损坏时断开连接，
      * 而不是让异常以不受控的形式穿过 netty 管线。</p>
      */
+    /**
+     * 裸 {@link ByteBuf} 编解码（M2-043）。
+     *
+     * <p><b>为什么需要两份</b>：项目里有两处手写线格式 ——
+     * {@code UpgradeNodeCodec.STREAM_CODEC} 用 {@code RegistryFriendlyByteBuf}，
+     * {@code UpgradeTreeSyncPayload.NODE_CODEC} 用裸 {@code ByteBuf}。
+     * 两者字段顺序必须一致，否则两端字节错位、整包解析失败。</p>
+     *
+     * <p>把「写/读一个成本项」的字节布局统一到本方法，两处只调它，
+     * 就不会出现「只改了一处」的事故。</p>
+     *
+     * <p><b>字节布局</b>：
+     * {@code [hasItem:bool][item:rl?][hasTag:bool][tag:rl?][count:varint]}</p>
+     */
+    public static void writeTo(net.minecraft.network.FriendlyByteBuf buf, CostEntry entry) {
+        buf.writeBoolean(entry.item() != null);
+        if (entry.item() != null) {
+            writeResourceLocation(buf, entry.item());
+        }
+        buf.writeBoolean(entry.tag() != null);
+        if (entry.tag() != null) {
+            writeResourceLocation(buf, entry.tag());
+        }
+        buf.writeVarInt(entry.count());
+    }
+
+    private static void writeResourceLocation(net.minecraft.network.FriendlyByteBuf buf,
+            ResourceLocation id) {
+        buf.writeUtf(id.toString());
+    }
+
+    private static ResourceLocation readResourceLocation(net.minecraft.network.FriendlyByteBuf buf) {
+        return ResourceLocation.parse(buf.readUtf());
+    }
+    /** 与 {@link #writeTo} 严格配对的读取。 */
+    public static CostEntry readFrom(net.minecraft.network.FriendlyByteBuf buf) {
+        ResourceLocation itemId = buf.readBoolean() ? readResourceLocation(buf) : null;
+        ResourceLocation tagId = buf.readBoolean() ? readResourceLocation(buf) : null;
+        int count = buf.readVarInt();
+        try {
+            return new CostEntry(itemId, tagId, count);
+        } catch (IllegalArgumentException e) {
+            throw new DecoderException("voidcore: 非法的成本项: " + e.getMessage(), e);
+        }
+    }
+
+    /** 成本项列表的字节编解码（先写长度）。 */
+    public static void writeList(net.minecraft.network.FriendlyByteBuf buf, java.util.List<CostEntry> list) {
+        buf.writeVarInt(list.size());
+        for (CostEntry e : list) {
+            writeTo(buf, e);
+        }
+    }
+
+    public static java.util.List<CostEntry> readList(net.minecraft.network.FriendlyByteBuf buf) {
+        int n = buf.readVarInt();
+        java.util.List<CostEntry> out = new java.util.ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            out.add(readFrom(buf));
+        }
+        return java.util.List.copyOf(out);
+    }
+
+    /** 带注册表上下文的 StreamCodec（网络同步用）。 */
     public static final StreamCodec<RegistryFriendlyByteBuf, CostEntry> STREAM_CODEC =
             new StreamCodec<RegistryFriendlyByteBuf, CostEntry>() {
 

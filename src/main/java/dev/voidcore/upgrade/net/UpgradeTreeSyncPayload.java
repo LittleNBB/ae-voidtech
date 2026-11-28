@@ -116,14 +116,12 @@ public record UpgradeTreeSyncPayload(
                         eraEntry = null;
                     }
                     String note = ByteBufCodecs.STRING_UTF8.decode(buf);
-
-                    // 客户端收到的都是「已通过校验的有效节点」，所以 enabled 恒为 true、
-                    // source 恒为 builtin（客户端不关心来源）。写死比传更省字节也更难出错。
-                    // costs 同理本轮不上线：线格式没带它（见 UpgradeNodeCodec 的同处说明），
-                    // 客户端侧取到空表，仅影响「GUI 暂时不显示成本」。
+                    // M2-043：成本随节点下发（与 UpgradeNodeCodec 共用同一套字节布局）
+                    java.util.List<dev.voidcore.logic.CostEntry> costs =
+                            dev.voidcore.logic.CostEntry.readList(asFriendly(buf));
                     return new UpgradeNode(id, layer, kind, role, pacing,
                             all, any, groups, not,
-                            List.of(), maxLevel, true, era, eraEntry, note, "builtin");
+                            costs, maxLevel, true, era, eraEntry, note, "builtin");
                 }
 
                 @Override
@@ -151,10 +149,30 @@ public record UpgradeTreeSyncPayload(
                         ByteBufCodecs.VAR_INT.encode(buf, node.era());
                     }
                     ByteBufCodecs.STRING_UTF8.encode(buf, node.eraEntry() == null ? "" : node.eraEntry());
+                    ByteBufCodecs.STRING_UTF8.encode(
+                            buf, node.eraEntry() == null ? "" : node.eraEntry());
                     ByteBufCodecs.STRING_UTF8.encode(buf, node.note());
+                    // M2-043：成本必须在 note 之后写，与 decode 顺序严格一致
+                    dev.voidcore.logic.CostEntry.writeList(asFriendly(buf), node.costs());
                 }
             };
 
+
+    /**
+     * 把裸 {@code ByteBuf} 视作 {@code FriendlyByteBuf}。
+     *
+     * <p>整包 codec 的泛型是 {@code ByteBuf}，但 {@code CostEntry} 的读写
+     * 用的是 {@code FriendlyByteBuf} 的 writeVarInt/writeUtf。两者操作同一段字节，
+     * 类型上需要一次显式转换。</p>
+     */
+    private static net.minecraft.network.FriendlyByteBuf asFriendly(ByteBuf buf) {
+        if (buf instanceof net.minecraft.network.FriendlyByteBuf friendly) {
+            return friendly;
+        }
+        throw new IllegalStateException(
+                "voidcore: 成本编解码需要 FriendlyByteBuf，实际收到 "
+                        + buf.getClass().getName());
+    }
     // -----------------------------------------------------------------------
     // 整包 Codec
     // -----------------------------------------------------------------------
