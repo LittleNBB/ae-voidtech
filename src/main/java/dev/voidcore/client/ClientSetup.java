@@ -24,5 +24,7 @@ public final class ClientSetup {
     @SubscribeEvent
     public static void onRegisterMenuScreens(RegisterMenuScreensEvent event) {
         event.register(ModMenus.POWER_CORE.get(), PowerCoreScreen::new);
+        // 虚空升级终端（M2-046）：升级树 GUI
+        event.register(ModMenus.UPGRADE_TREE.get(), UpgradeTreeScreen::new);
     }
 }

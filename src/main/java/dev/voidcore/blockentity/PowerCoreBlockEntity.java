@@ -230,11 +230,10 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
                 return Math.max(1, (int) throughputPerTick());
             }
 
-            /** 工具类物品不当燃料（面板、兼容卡）。 */
+            /** 工具类物品不当燃料（兼容卡）。 */
             @Override
             public boolean isItemValid(int slot, ItemStack stack) {
-                return !stack.is(ModItems.VOID_COMPAT_CARD.get())
-                        && !stack.is(ModItems.VOID_CORE_PANEL.get());
+                return !stack.is(ModItems.VOID_COMPAT_CARD.get());
             }
 
             @Override
@@ -700,9 +699,9 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         if (this.level == null || this.level.isClientSide()) {
             return false;
         }
-        if (stack.is(ModItems.VOID_COMPAT_CARD.get()) || stack.is(ModItems.VOID_CORE_PANEL.get())) {
-            // 工具类物品不当燃料：面板在方块层已拦截，兼容卡 M1 还没有插入途径（M2 才做卡槽交互），
-            // 这里兜底，避免右键把卡直接烧掉。
+        if (stack.is(ModItems.VOID_COMPAT_CARD.get())) {
+            // 工具类物品不当燃料：兼容卡要插进卡槽，右键把它烧掉显然不是玩家想要的。
+            // （原先这里还挡 void_core_panel，该物品已按用户裁决废弃，判定随之删除。）
             return false;
         }
 

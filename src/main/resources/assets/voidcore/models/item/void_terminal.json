@@ -1,0 +1,9 @@
+{
+  "parent": "ae2:item/crafting_terminal",
+  "textures": {
+    "front": "voidcore:block/void_terminal_medium",
+    "front_bright": "voidcore:block/void_terminal_bright",
+    "front_medium": "voidcore:block/void_terminal_medium",
+    "front_dark": "voidcore:block/void_terminal_dark"
+  }
+}

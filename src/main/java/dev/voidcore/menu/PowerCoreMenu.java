@@ -148,6 +148,21 @@ public class PowerCoreMenu extends AbstractContainerMenu {
     private final ContainerData data;
 
     /**
+     * 只读标志（用户裁决 2026-11：「发电核心点开只能查看状态，在虚空升级终端里才能查看升级」）。
+     *
+     * <p><b>为什么由服务端写进 buffer 而不是客户端自己猜</b>：客户端没有 BE，无法区分
+     * 「空手右键核心」得到的<b>状态页</b>和「未来虚空升级终端」开出的<b>可升级页</b> ——
+     * 两者是同一个 {@code MenuType}（{@code voidcore:power_core}）。所以 readOnly 是
+     * 服务端在开窗时写进附加数据的第二个字段，客户端按<b>同样顺序</b>读回
+     * （{@link #PowerCoreMenu(int, Inventory, FriendlyByteBuf)}）。</p>
+     *
+     * <p>它<b>不只是</b>界面开关：{@link #getCoreForPurchase()} 与 {@link #clickMenuButton(int)}
+     * 在只读时一律拒绝，所以即使有人伪造购买包，状态页也不是升级入口。这一层是服务端权威
+     * （PLAN §7.1），不能只靠客户端不画按钮。</p>
+     */
+    private final boolean readOnly;
+
+    /**
      * 客户端卡槽的占位 handler（仅客户端非 null，契约 §7.2）。
      *
      * <p>客户端没有真实 BE，但<b>槽位数量必须与服务端一致</b>：vanilla 的点击包按
@@ -161,20 +176,44 @@ public class PowerCoreMenu extends AbstractContainerMenu {
     @Nullable
     private final IItemHandler clientCardPlaceholder;
 
-    /** 服务端构造（{@code SimpleMenuProvider} 用）。 */
+    // ---- 构造（readOnly 的传法见各构造的注释）-------------------------------------------
+
+    /**
+     * 服务端构造（{@code SimpleMenuProvider} 用）。
+     *
+     * <p><b>保留 3 参重载并默认 {@code readOnly = true}</b>：不传 flag 的调用方只可能是
+     * 「开窗看状态」这条路径，给 {@code false} 会让所有忘记传参的地方悄悄变成可升级。
+     * 未来虚空升级终端必须显式传 {@code false}，那是一次有意的、看得见的选择。</p>
+     */
     public PowerCoreMenu(int containerId, Inventory playerInventory, PowerCoreBlockEntity core) {
-        this(containerId, playerInventory, core.getBlockPos(), new CoreData(core), core);
+        this(containerId, playerInventory, core.getBlockPos(), new CoreData(core), core, true);
+    }
+
+    /**
+     * 服务端构造（显式 readOnly）。
+     *
+     * @param readOnly {@code true} = 只读状态页（空手右键发电核心）；
+     *                 {@code false} = 可升级页（未来的虚空升级终端）
+     */
+    public PowerCoreMenu(int containerId, Inventory playerInventory, PowerCoreBlockEntity core,
+                         boolean readOnly) {
+        this(containerId, playerInventory, core.getBlockPos(), new CoreData(core), core, readOnly);
     }
 
     /**
      * 客户端构造，由 {@code IMenuTypeExtension.create(PowerCoreMenu::new)} 调用：
-     * 从 buffer 里读回核心坐标，再用 {@code SimpleContainerData} 接收同步值。
+     * 从 buffer 里读回核心坐标<b>与 readOnly 标志</b>，再用 {@code SimpleContainerData} 接收同步值。
      *
-     * <p>注意：入参类型写成 {@link FriendlyByteBuf}（而不是 {@code RegistryFriendlyByteBuf}），
+     * <p>读取顺序必须与服务端写手顺序逐字节一致（{@code writeBlockPos} → {@code writeBoolean}），
+     * 否则会读到垃圾数据，表现为「客户端菜单参数全是乱的」。</p>
+     *
+     * <p>入参类型写成 {@link FriendlyByteBuf}（而不是 {@code RegistryFriendlyByteBuf}），
      * 这样方法引用对两种 SAM 签名都兼容。</p>
      */
     public PowerCoreMenu(int containerId, Inventory playerInventory, FriendlyByteBuf buf) {
-        this(containerId, playerInventory, buf.readBlockPos(), new SimpleContainerData(DATA_COUNT), null);
+        this(containerId, playerInventory, buf.readBlockPos(), new SimpleContainerData(DATA_COUNT), null,
+                // 只读标志先读出来再交给私有构造：它必须和 writeBlockPos 顺序对齐（见上）。
+                buf.readBoolean());
     }
 
     /**
@@ -186,11 +225,12 @@ public class PowerCoreMenu extends AbstractContainerMenu {
      * 客户端与服务端不可能出现数量差。</p>
      */
     private PowerCoreMenu(int containerId, Inventory playerInventory, BlockPos corePos,
-                          ContainerData data, @Nullable PowerCoreBlockEntity core) {
+                          ContainerData data, @Nullable PowerCoreBlockEntity core, boolean readOnly) {
         super(ModMenus.POWER_CORE.get(), containerId);
         this.corePos = corePos;
         this.core = core;
         this.data = data;
+        this.readOnly = readOnly;
 
         // ---- 槽位（index 0..36，契约 §7.1）---------------------------------------------------
         // 卡槽：服务端接 BE 的真实 handler；客户端接占位 handler（同上文 clientCardPlaceholder）。
@@ -259,6 +299,18 @@ public class PowerCoreMenu extends AbstractContainerMenu {
         return corePos;
     }
 
+    /**
+     * 本菜单是否为<b>只读状态页</b>（用户裁决：「发电核心点开只能查看状态」）。
+     *
+     * <p>屏幕层据此跳过全部升级控件的创建与点击处理；服务端的
+     * {@link #getCoreForPurchase()} / {@link #clickMenuButton} 也据此拒绝购买请求。
+     * 客户端与服务端拿到的是<b>同一个值</b>（服务端开窗时写进 buffer 的第二个字段），
+     * 所以界面形态与服务端策略不会分叉。</p>
+     */
+    public boolean isReadOnly() {
+        return readOnly;
+    }
+
     public int getData(int index) {
         return data.get(index);
     }
@@ -286,10 +338,17 @@ public class PowerCoreMenu extends AbstractContainerMenu {
      * 那等于允许远程升级任意方块实体。这里返回的 {@code core} 只在这个菜单
      * 服务端注册时被赋过值，客户端无法伪造。</p>
      *
-     * @return 服务端菜单对应的核心；客户端菜单或已失效时返回 {@code null}
+     * <p><b>只读菜单一律返回 {@code null}</b>：空手右键核心得到的是状态页，
+     * 它<b>不是</b>升级入口（用户裁决：升级只能在虚空升级终端里做）。这道闸门放在服务端，
+     * 所以客户端不管怎么伪造购买包都买不到 —— 光靠「屏幕上不画按钮」是客户端自慰。</p>
+     *
+     * @return 服务端菜单对应的核心；客户端菜单、只读菜单或已失效时返回 {@code null}
      */
     @Nullable
     public PowerCoreBlockEntity getCoreForPurchase() {
+        if (readOnly) {
+            return null;   // 状态页不是升级终端：服务端直接拒绝（见方法与类注释）
+        }
         if (this.core == null || this.core.isRemoved()) {
             return null;
         }
@@ -301,6 +360,9 @@ public class PowerCoreMenu extends AbstractContainerMenu {
 
     @Override
     public boolean clickMenuButton(Player player, int id) {
+        if (readOnly) {
+            return false; // 只读状态页没有任何按钮；任何按钮包都是伪造的，直接拒
+        }
         if (player == null || this.core == null) {
             return false; // 客户端实例：永远不该走到这里（clickMenuButton 只在服务端被调）
         }
@@ -340,7 +402,7 @@ public class PowerCoreMenu extends AbstractContainerMenu {
             return false;
         }
         if (level != player.level()) {
-            // 跨维度：开窗时 VoidCorePanelItem 已按 link.crossDimension 校验过，这里不再用距离判定。
+            // 跨维度：开窗时 VoidCoreConfig.LINK_CROSS_DIMENSION 已在开窗路径上校验过，这里不再用距离判定。
             return true;
         }
         double maxDistance = VoidCoreConfig.LINK_MAX_DISTANCE.get();

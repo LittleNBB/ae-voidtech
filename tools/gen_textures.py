@@ -365,7 +365,8 @@ def main():
 
     # 物品图标
     outputs["item/void_compat_card.png"] = (draw_card_icon(SPACE), "item")
-    outputs["item/void_core_panel.png"] = (draw_panel_icon(SPACE), "item")
+    # item/void_core_panel.png 已删除：void_core_panel 物品按用户裁决废弃，
+    # 不再生成它的贴图（否则每次跑本脚本都会把删掉的文件又写回来）。
     outputs["item/power_core.png"] = (draw_bare_item(SPACE), "item")
 
     print("\n=== 写入 + 自检 ===")

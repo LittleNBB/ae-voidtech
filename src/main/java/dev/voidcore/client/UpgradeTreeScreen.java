@@ -1,0 +1,1185 @@
+package dev.voidcore.client;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
+
+import org.jetbrains.annotations.Nullable;
+
+import dev.voidcore.VoidCore;
+import dev.voidcore.logic.CostEntry;
+import dev.voidcore.menu.UpgradeTreeMenu;
+import dev.voidcore.upgrade.UpgradeNode;
+import dev.voidcore.upgrade.UpgradePlayerState;
+import dev.voidcore.upgrade.client.ClientTreeState;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.player.Inventory;
+import net.neoforged.neoforge.network.PacketDistributor;
+
+/**
+ * 虚空升级终端的<b>升级树画布</b>（TERMINAL_ARCHITECTURE.md §3；数据接口按
+ * {@code UPGRADE_TREE_GRAPH_DESIGN.md} §8）。
+ *
+ * <p>形态参考 FTB Quests 的树视图 + AE 终端的观感：可拖动、可缩放、可平移，
+ * 视口外的内容一律裁掉。美术只做毛胚 —— 全部用 {@link GuiGraphics#fill} 画方块/线段/
+ * 多边形，<b>零 PNG</b>，颜色只取自 {@link VoidPalette}（未新增任何色）。</p>
+ *
+ * <h2>§8 的三条硬约束（本类的实现方式）</h2>
+ * <table border="1">
+ *   <caption>硬约束与落点</caption>
+ *   <tr><th>约束</th><th>本类怎么保证</th></tr>
+ *   <tr><td>连线<b>只</b>从 {@code prerequisites} 来</td>
+ *       <td>{@link #drawEdges} 唯一的数据源是 {@link UpgradeNode#allPrereqIds()}
+ *           （= {@code all + any + groups}），<b>没有</b>任何按 {@code layer} 邻近或
+ *           数组相邻补线的分支。前置 id 在布局里查不到就整条不画 ——
+ *           宁可少一条线，也不画一条不存在的依赖。</td></tr>
+ *   <tr><td>颜色<b>只</b>表达状态</td>
+ *       <td>{@link #fillOf} / {@link #borderOf} 的入参只有 {@link NodeState}，
+ *           函数体内<b>不出现</b> {@code category}、{@code kind}、{@code role} 作配色依据。
+ *           {@code kind} 只决定<b>形状</b>与 {@code RULE} 的<b>尺寸</b>（§8.1「尺寸更大，不靠颜色」）。</td></tr>
+ *   <tr><td>布局支持任意 DAG</td>
+ *       <td>纵向 = {@code layer}，横向 = 同层内按 {@code id} 排序后居中排开；
+ *           没有「三列」概念，分岔 / 汇合 / 断头都是同一个算法画出来的。</td></tr>
+ * </table>
+ *
+ * <h2>坐标从哪来（⚠ 临时方案，等数据包补字段后替换）</h2>
+ * <p>{@link UpgradeNode} 只有 {@code layer}，<b>没有</b> {@code lane} / {@code order}
+ * （{@code UPGRADE_TREE_GRAPH_DESIGN.md} §5.0 的 {@code layout} 三字段数据包尚未提供）。
+ * 所以：</p>
+ * <ul>
+ *   <li><b>纵向</b>：{@code worldY = -layer * }{@value #LAYER_STEP}（层号越大越靠上，
+ *       与 §1.0「所有连接只能向上、核心在最底部」一致）。</li>
+ *   <li><b>横向</b>：同一层内按 {@code id} <b>字典序</b>排序，取第 {@code i} 个
+ *       （共 {@code n} 个）→ {@code worldX = (i - (n-1)/2) * }{@value #LANE_STEP}。</li>
+ * </ul>
+ * <p><b>为什么按 id 排</b>：它是当前唯一稳定且与两端一致的排序键 ——
+ * 服务端 {@code ServerUpgradeAccess.all()} 也按 id 排，于是「第几个节点」这个槽位号
+ * 在客户端与服务端指的是同一个节点（等级槽 {@link UpgradeTreeMenu#levelOfSlot} 依赖它）。
+ * <b>代价</b>：同层新增一个 id 靠前的节点，会让整层左右重排。这是临时方案的已知缺陷，
+ * 不是 bug；数据包补上 {@code lane}/{@code order} 之后，本类只替换
+ * {@link #buildLayout} 里算 {@code worldX} 的那一行即可，其余（连线、命中测试、裁剪）
+ * 全部只看算出来的坐标，不需要动。</p>
+ *
+ * <h2>视图变换（可拖动 / 缩放 / 平移）</h2>
+ * <pre>
+ * screen = viewCenter + pan + world * zoom
+ * zoom   ∈ [0.5, 2.0]，初始 1.0
+ * </pre>
+ * <table border="1">
+ *   <caption>输入绑定</caption>
+ *   <tr><th>输入</th><th>行为</th></tr>
+ *   <tr><td>左键按住<b>空白处</b>拖动</td><td>平移（{@code pan += 鼠标增量}）</td></tr>
+ *   <tr><td><b>滚轮</b></td><td><b>缩放</b>，以鼠标位置为中心（不是屏幕中心）：
+ *       {@code pan = mouse - viewCenter - world * newZoom}，保证指针下的那个世界点不动</td></tr>
+ *   <tr><td><b>Ctrl + 滚轮</b></td><td><b>上下滚动</b>（拖动之外的第二种平移）</td></tr>
+ *   <tr><td><b>Shift + 滚轮</b></td><td>左右滚动</td></tr>
+ *   <tr><td>左键<b>点节点</b></td><td>可购买 → 发 {@code UpgradeBuyRequestPayload}；
+ *       其它状态 → 不发包，原因写在 tooltip 里（不静默失败）</td></tr>
+ * </table>
+ *
+ * <p><b>为什么滚动用 Ctrl+滚轮而不是直接滚轮</b>：树视图里「滚轮 = 缩放」是 FTB / 地图类
+ * 界面的肌肉记忆，改成滚动会让每一个想放大的人都先缩小一次。所以把平移放在修饰键上，
+ * 两者都能做到，且不互相抢。</p>
+ *
+ * <h2>终端条件（探针在 {@link UpgradeTreeMenu}，本类不认识终端方块）</h2>
+ * <ul>
+ *   <li><b>终端未接入 ME 网络</b>（{@code DATA_TERMINAL_ONLINE == 0}）→ 视口中央显示
+ *       「终端未接入网络」，<b>节点与连线全部不绘制</b>。</li>
+ *   <li><b>核心未连接网络</b>（{@code DATA_CORE_ONLINE == 0}）→ 视口中央显示
+ *       「核心未连接网络」，<b>节点与连线全部不绘制</b>（§任务 6 的硬要求）。</li>
+ *   <li>两者都在线才画树。判定值来自
+ *       {@code VoidUpgradeTerminalBlockEntity#isCoreOnline()}，经
+ *       {@link UpgradeTreeMenu#liveData} 注入 —— 本类<b>零</b>对该 BE 类型的编译期依赖。</li>
+ * </ul>
+ *
+ * <h2>状态判定（客户端近似，服务端才是权威）</h2>
+ * <p>客户端对 {@code prerequisites} / {@code not} 做只读求值，用于上色与 tooltip；
+ * 真正的「能不能买」由服务端 {@code UpgradeBuyRequestPayload} 处理器按当下快照重新判定。
+ * 时代门禁用「已解锁的时代入口中最大的 era，没有入口时按 1」近似
+ * （与 {@code UpgradePlayerState#era()} 的口径同源，但没有网络兜底时可能滞后）。
+ * 因此本类的「可购买」是<b>提示</b>，不是授权 —— 点下去仍可能被服务端拒绝并回一条提示。</p>
+ *
+ * <p>本次<b>不</b>新增贴图、<b>不</b>引入 GUI 库、<b>不</b>改 {@code PowerCoreScreen} /
+ * {@code PowerCoreMenu} / {@code UpgradeNode} / 网络协议。</p>
+ */
+public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> {
+
+    // ---- 面板几何（由窗口决定；AE 的 176 是「物品容器」的硬规格，树画布不是容器）------------
+
+    /** 面板最小 / 最大宽高（超出就夹取，避免小窗口画到屏幕外）。 */
+    private static final int MIN_W = 200;
+    private static final int MIN_H = 160;
+    private static final int MAX_W = 420;
+    private static final int MAX_H = 300;
+    /** 面板与窗口边缘的留白。 */
+    private static final int WINDOW_MARGIN = 12;
+
+    /** 头部（标题 + 在线状态）高度。 */
+    private static final int HEADER_H = 16;
+    /** 视口与面板边缘的内缩。 */
+    private static final int VIEW_PAD = 4;
+    /** 底部提示行占用的高度。 */
+    private static final int FOOTER_H = 12;
+
+    // ---- 树空间度量（世界单位；乘 zoom 后才是像素）---------------------------------------
+
+    /** 层间距：每层 44 个世界单位。层号越大越靠上（{@code worldY} 为负）。 */
+    private static final double LAYER_STEP = 44.0D;
+    /** 同层间距：每个节点 40 个世界单位。 */
+    private static final double LANE_STEP = 40.0D;
+    /** 普通节点半径（世界单位）。 */
+    private static final double NODE_RADIUS = 9.0D;
+    /** {@code Kind.RULE} 的半径：§8.1「重要突破 → 尺寸更大，不靠颜色」。 */
+    private static final double RULE_RADIUS = 13.0D;
+
+    // ---- 缩放 ---------------------------------------------------------------------------
+
+    /** 最小 / 最大缩放。 */
+    private static final float MIN_ZOOM = 0.5F;
+    private static final float MAX_ZOOM = 2.0F;
+    /** 每格滚轮的缩放系数。 */
+    private static final float ZOOM_STEP = 1.1F;
+    /** Ctrl / Shift + 滚轮 的滚动步长（像素）。 */
+    private static final double SCROLL_STEP = 24.0D;
+
+    /** 左键的 button 值（{@code GLFW.GLFW_MOUSE_BUTTON_LEFT}；不引 GLFW 常量以免多一个依赖面）。 */
+    private static final int MOUSE_LEFT = 0;
+
+    /** 当前缩放；0.5 ~ 2.0。 */
+    private float zoom = 1.0F;
+
+    /** 平移（屏幕像素，相对视口中心）。 */
+    private double panX;
+    private double panY;
+
+    /**
+     * 拖动状态：按住左键在空白处平移。
+     *
+     * <p>字段名刻意<b>不叫</b> {@code dragging}：{@code AbstractContainerScreen} 有一个同名的
+     * {@code protected boolean dragging}（原版用来做「按住左键拖过多个槽位分裂物品」）。
+     * 同名会遮蔽父类字段 —— 编译能过，但父类方法读到的永远是父类那份，
+     * 于是「我在画布上拖了一下，界面却开始分裂槽位物品」这类问题会非常难查。</p>
+     */
+    private boolean panning;
+    private double lastDragX;
+    private double lastDragY;
+
+    // ---- 布局缓存 -------------------------------------------------------------------------
+
+    /**
+     * 布局结果：节点 → 世界坐标 + 半径 + 等级槽位号。
+     *
+     * @param slot 该节点在「按 id 排序的节点表」里的下标，用于
+     *             {@link UpgradeTreeMenu#levelOfSlot(int)} 读等级
+     */
+    private record NodeView(UpgradeNode node, double worldX, double worldY,
+                            double radius, int slot) {
+    }
+
+    /** 当前布局（{@code id → 视图}），{@link #syncLayout()} 重建。 */
+    private Map<String, NodeView> layout = Map.of();
+    /** 布局的绘制顺序（按 layer 升序、同层按 id），保证下层先画、上层压在上面。 */
+    private List<NodeView> drawOrder = List.of();
+    /** 世界坐标包围盒，用于首次居中与「树为空」判定。 */
+    private double boundsMinX;
+    private double boundsMaxX;
+    private double boundsMinY;
+    private double boundsMaxY;
+    /** 上次构建布局时的 {@link ClientTreeState#changeVersion()}；-1 = 还没建过。 */
+    private int observedChangeVersion = -1;
+    /** 布局是否已经建过（空快照也要建一次，否则每帧都会重排）。 */
+    private boolean layoutBuilt;
+    /** 首次布局是否已经居中到视口（避免每帧重置玩家拖过的位置）。 */
+    private boolean centered;
+
+    public UpgradeTreeScreen(UpgradeTreeMenu menu, Inventory playerInventory, Component title) {
+        super(menu, playerInventory, title);
+        this.imageWidth = MIN_W;
+        this.imageHeight = MIN_H;
+    }
+
+    // ---- 生命周期 -------------------------------------------------------------------------
+
+    /**
+     * 面板尺寸按窗口计算：树要尽量大的画布，但绝不超出窗口（小窗口下夹到最小值，
+     * 此时视口变小、树照常可拖动查看）。
+     *
+     * <p>必须在 {@code super.init()} <b>之前</b>写 {@code imageWidth/imageHeight}：
+     * {@code AbstractContainerScreen.init()} 用它们算 {@code leftPos/topPos}，
+     * 赋晚了就会出现「面板按新尺寸画、但整体位置还是按旧尺寸居中」的错位。</p>
+     */
+    @Override
+    protected void init() {
+        this.imageWidth = Mth.clamp(this.width - WINDOW_MARGIN, MIN_W, MAX_W);
+        this.imageHeight = Mth.clamp(this.height - WINDOW_MARGIN, MIN_H, MAX_H);
+        super.init();
+        this.syncLayout();
+        this.centered = false;
+        this.centerOnTree();
+    }
+
+    // ---- 布局（⚠ 临时：layer 分层 + 同层 id 排序）-----------------------------------------
+
+    /**
+     * 把快照里的节点排成树空间坐标。
+     *
+     * <p>⚠ <b>这是临时方案</b>（见类注释）：{@code lane}/{@code order} 尚未进数据包，
+     * 同层按 {@code id} 字典序横向排开；数据包补字段后只替换本方法里算 {@code worldX}
+     * 的那一行即可。</p>
+     *
+     * <p>三个刻意的性质：</p>
+     * <ol>
+     *   <li><b>不做「三列」假设</b>：只按 {@code layer} 分组，组内数量任意。</li>
+     *   <li><b>不读 category</b>：排队顺序只看 id，与内容分类无关（§8 第二条）。</li>
+     *   <li><b>坐标与连线解耦</b>：本方法只产生坐标，{@link #drawEdges} 只读
+     *       {@code prerequisites}。改布局不会凭空长出连线，反之亦然。</li>
+     * </ol>
+     */
+    private void buildLayout(List<UpgradeNode> nodes) {
+        // 槽位号 = 按 id 排序后的下标（与 ServerUpgradeAccess.all() 同一规则）。
+        List<UpgradeNode> sortedById = new ArrayList<>(nodes);
+        sortedById.sort(Comparator.comparing(UpgradeNode::id));
+
+        // 预建 id → 槽位号：用 indexOf 会变成 O(n²)，而这条路径在 /reload 后也会重跑。
+        Map<String, Integer> slotById = new LinkedHashMap<>();
+        for (int i = 0; i < sortedById.size(); i++) {
+            slotById.put(sortedById.get(i).id(), i);
+        }
+
+        // layer → 该层节点（同层再按 id 排，保证横向顺序稳定）
+        TreeMap<Integer, List<UpgradeNode>> byLayer = new TreeMap<>();
+        for (UpgradeNode node : sortedById) {
+            byLayer.computeIfAbsent(node.layer(), k -> new ArrayList<>()).add(node);
+        }
+
+        Map<String, NodeView> views = new LinkedHashMap<>();
+        List<NodeView> order = new ArrayList<>(sortedById.size());
+        double minX = Double.POSITIVE_INFINITY;
+        double maxX = Double.NEGATIVE_INFINITY;
+        double minY = Double.POSITIVE_INFINITY;
+        double maxY = Double.NEGATIVE_INFINITY;
+
+        for (Map.Entry<Integer, List<UpgradeNode>> entry : byLayer.entrySet()) {
+            List<UpgradeNode> layerNodes = entry.getValue();
+            layerNodes.sort(Comparator.comparing(UpgradeNode::id));
+            int count = layerNodes.size();
+            for (int i = 0; i < count; i++) {
+                UpgradeNode node = layerNodes.get(i);
+                // ⚠ 临时横向规则：同层按 id 排序后居中排开（无 lane/order 时的唯一稳定解）。
+                double worldX = (i - (count - 1) / 2.0D) * LANE_STEP;
+                // 纵向：layer 0 在最底部，层号越大越靠上。
+                double worldY = -entry.getKey() * LAYER_STEP;
+                double radius = node.kind() == UpgradeNode.Kind.RULE ? RULE_RADIUS : NODE_RADIUS;
+
+                NodeView view = new NodeView(node, worldX, worldY, radius,
+                        slotById.getOrDefault(node.id(), 0));
+                views.put(node.id(), view);
+                order.add(view);
+
+                minX = Math.min(minX, worldX - radius);
+                maxX = Math.max(maxX, worldX + radius);
+                minY = Math.min(minY, worldY - radius);
+                maxY = Math.max(maxY, worldY + radius);
+            }
+        }
+
+        this.layout = views;
+        this.drawOrder = List.copyOf(order);
+        this.boundsMinX = minX;
+        this.boundsMaxX = maxX;
+        this.boundsMinY = minY;
+        this.boundsMaxY = maxY;
+    }
+
+    /**
+     * 快照变了就重建布局（{@code /reload} 之后自觉跟上，不需要玩家关掉重开）。
+     *
+     * <p>用 {@link ClientTreeState#changeVersion()} 而不是每帧重排：树的形状只在数据变化时变，
+     * 玩家拖动/缩放时布局必须保持不变，否则「正在拖的图突然重排」。</p>
+     */
+    private void syncLayout() {
+        int version = ClientTreeState.changeVersion();
+        if (this.layoutBuilt && version == this.observedChangeVersion) {
+            return;
+        }
+        this.observedChangeVersion = version;
+        this.layoutBuilt = true;
+        buildLayout(ClientTreeState.snapshot().nodes());
+        this.centered = false;
+    }
+
+    /** 把整棵树的包围盒居中到视口（只在首次布局 / 重建后调用，不覆盖玩家拖过的位置）。 */
+    private void centerOnTree() {
+        if (this.centered || this.layout.isEmpty()) {
+            return;
+        }
+        double worldCenterX = (this.boundsMinX + this.boundsMaxX) / 2.0D;
+        double worldCenterY = (this.boundsMinY + this.boundsMaxY) / 2.0D;
+        this.panX = -worldCenterX * this.zoom;
+        this.panY = -worldCenterY * this.zoom;
+        this.centered = true;
+    }
+
+    // ---- 视图变换 -------------------------------------------------------------------------
+
+    private int viewLeft() {
+        return this.leftPos + VIEW_PAD;
+    }
+
+    private int viewTop() {
+        return this.topPos + HEADER_H;
+    }
+
+    private int viewRight() {
+        return this.leftPos + this.imageWidth - VIEW_PAD;
+    }
+
+    private int viewBottom() {
+        return this.topPos + this.imageHeight - FOOTER_H;
+    }
+
+    private double viewCenterX() {
+        return (viewLeft() + viewRight()) / 2.0D;
+    }
+
+    private double viewCenterY() {
+        return (viewTop() + viewBottom()) / 2.0D;
+    }
+
+    /** 世界 → 屏幕 X。 */
+    private double toScreenX(double worldX) {
+        return viewCenterX() + this.panX + worldX * this.zoom;
+    }
+
+    /** 世界 → 屏幕 Y。 */
+    private double toScreenY(double worldY) {
+        return viewCenterY() + this.panY + worldY * this.zoom;
+    }
+
+    /** 屏幕 → 世界 X（缩放中心计算与命中测试都用它）。 */
+    private double toWorldX(double screenX) {
+        return (screenX - viewCenterX() - this.panX) / this.zoom;
+    }
+
+    private double toWorldY(double screenY) {
+        return (screenY - viewCenterY() - this.panY) / this.zoom;
+    }
+
+    private boolean inViewport(double mouseX, double mouseY) {
+        return mouseX >= viewLeft() && mouseX < viewRight()
+                && mouseY >= viewTop() && mouseY < viewBottom();
+    }
+
+    /**
+     * 以鼠标位置为中心缩放（不是以屏幕中心）。
+     *
+     * <p>算法：先把指针位置换算成世界坐标 {@code w}，缩放后反解平移量，使
+     * {@code toScreen(w)} 仍等于原指针位置。若直接改 zoom 不动 pan，视图会朝左上角
+     * 「跑掉」，放大时想看的那个节点会移出视口 —— 这是缩放交互最常见的手感缺陷。</p>
+     */
+    private void zoomAt(double mouseX, double mouseY, float factor) {
+        float newZoom = Mth.clamp(this.zoom * factor, MIN_ZOOM, MAX_ZOOM);
+        if (newZoom == this.zoom) {
+            return;
+        }
+        double worldX = toWorldX(mouseX);
+        double worldY = toWorldY(mouseY);
+        this.zoom = newZoom;
+        this.panX = mouseX - viewCenterX() - worldX * this.zoom;
+        this.panY = mouseY - viewCenterY() - worldY * this.zoom;
+    }
+
+    // ---- 交互 -----------------------------------------------------------------------------
+
+    /**
+     * 左键：点节点 → 购买；点空白 → 开始拖动。
+     *
+     * <p>「点节点」与「拖动」按<b>按下位置</b>区分（不是松开时）。这样在节点上按下、
+     * 拖到别处松开不会误触发购买 —— 树视图里节点很密，误触购买的代价是玩家花钱。</p>
+     */
+    @Override
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        // ⚠ 顺序很重要：必须先处理本类自己的命中，再交给 super。
+        // 原版 AbstractContainerScreen.mouseClicked 在「点在 GUI 内」时**总是返回 true**
+        // （它要处理槽位点击与焦点），先调 super 会把每一次节点点击都吃掉，
+        // 表现为「树能显示、怎么点都不买」。
+        if (button == MOUSE_LEFT && this.treeVisible() && inViewport(mouseX, mouseY)) {
+            NodeView hovered = nodeAt(mouseX, mouseY);
+            if (hovered != null) {
+                this.tryBuy(hovered.node());
+                return true;
+            }
+            // 空白处按下 = 开始平移。同时把事件咽掉，避免原版拿它去做槽位拖拽
+            // （本菜单零槽位，但父类仍会去更新 focused slot）。
+            this.panning = true;
+            this.lastDragX = mouseX;
+            this.lastDragY = mouseY;
+            return true;
+        }
+        return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    /** 拖动：只认「在空白处按下的左键」，节点上按下不会平移。 */
+    @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX,
+                               double dragY) {
+        if (this.panning && button == MOUSE_LEFT) {
+            this.panX += mouseX - this.lastDragX;
+            this.panY += mouseY - this.lastDragY;
+            this.lastDragX = mouseX;
+            this.lastDragY = mouseY;
+            return true;
+        }
+        return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (button == MOUSE_LEFT) {
+            this.panning = false;
+        }
+        return super.mouseReleased(mouseX, mouseY, button);
+    }
+
+    /**
+     * 滚轮：缩放（默认） / Ctrl+滚轮 上下滚动 / Shift+滚轮 左右滚动。
+     *
+     * <p>缩放只在指针位于视口内时生效：在面板头部或底部提示行上滚轮不该改变树的状态。</p>
+     */
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (!this.treeVisible() || !inViewport(mouseX, mouseY)) {
+            return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+        }
+        if (scrollY == 0.0D) {
+            return true;
+        }
+        if (hasControlDown()) {
+            this.panY += scrollY * SCROLL_STEP;
+            return true;
+        }
+        if (hasShiftDown()) {
+            this.panX += scrollY * SCROLL_STEP;
+            return true;
+        }
+        this.zoomAt(mouseX, mouseY, scrollY > 0.0D ? ZOOM_STEP : 1.0F / ZOOM_STEP);
+        return true;
+    }
+
+    /** 命中测试：屏幕坐标 → 最近的节点（用世界半径算，缩放后判定圈也跟着缩放）。 */
+    @Nullable
+    private NodeView nodeAt(double mouseX, double mouseY) {
+        NodeView best = null;
+        double bestDist = Double.POSITIVE_INFINITY;
+        for (NodeView view : this.drawOrder) {
+            double dx = mouseX - toScreenX(view.worldX());
+            double dy = mouseY - toScreenY(view.worldY());
+            double radius = view.radius() * this.zoom;
+            if (dx * dx + dy * dy <= radius * radius) {
+                double dist = dx * dx + dy * dy;
+                if (dist < bestDist) {
+                    bestDist = dist;
+                    best = view;
+                }
+            }
+        }
+        return best;
+    }
+
+    /**
+     * 点击节点：<b>只有</b>状态为 {@link NodeState#PURCHASABLE} 才发包。
+     *
+     * <p>「不可购买 → 无反应」但<b>不静默</b>：原因写在 tooltip 里（{@link #nodeTooltip}），
+     * 玩家悬停就能读到「缺什么 / 时代未到 / 已被排除」。静默丢弃是错的 ——
+     * 玩家会以为点击没被识别。</p>
+     *
+     * <p>包里的身份用 {@link ResourceLocation}（稳定）+ 当前 {@code generation}：
+     * 服务端先比版本再按 id 查节点，最后交给核心重新验证并计价。本类<b>不做</b>本地扣料预测。</p>
+     */
+    private void tryBuy(UpgradeNode node) {
+        if (this.minecraft == null || this.minecraft.gameMode == null) {
+            return;
+        }
+        NodeState state = stateOf(node);
+        if (state != NodeState.PURCHASABLE) {
+            return;
+        }
+        int generation = ClientTreeState.snapshot().generation();
+        PacketDistributor.sendToServer(
+                new dev.voidcore.upgrade.net.UpgradeBuyRequestPayload(
+                        generation, toResourceLocation(node.id())));
+    }
+
+    /**
+     * 节点 id → {@link ResourceLocation}。
+     *
+     * <p>数据包节点 id 有两种写法：本命名空间的<b>裸名</b>（{@code "bandwidth"}，
+     * 见 {@code UpgradeNodeLoader#idFromPath}）与带命名空间的
+     * {@code "othermod:path"}。直接 {@code tryParse("bandwidth")} 会得到
+     * {@code minecraft:bandwidth} —— 少一次判断就会把购买请求指向一个不存在的节点，
+     * 服务端只会回「尚未解锁」，症状是「点什么都买不了」。</p>
+     */
+    private static ResourceLocation toResourceLocation(String id) {
+        if (id != null && id.indexOf(':') >= 0) {
+            ResourceLocation parsed = ResourceLocation.tryParse(id);
+            if (parsed != null) {
+                return parsed;
+            }
+        }
+        return ResourceLocation.fromNamespaceAndPath(VoidCore.MODID, id == null ? "" : id);
+    }
+
+    // ---- 状态判定 -------------------------------------------------------------------------
+
+    /** §8.1 的六种视觉状态（{@code RULE} 只改尺寸，不改颜色，所以不在这里单列）。 */
+    private enum NodeState {
+        /** 已满级：最亮填充。 */
+        MAXED,
+        /** 已解锁未满级：中亮填充。 */
+        UNLOCKED,
+        /** 可购买：边框高亮。 */
+        PURCHASABLE,
+        /** 前置未满足：暗淡 + 锁。 */
+        LOCKED,
+        /** 不可达成（{@code not} 成立 / {@code enabled=false}）：最暗。 */
+        UNREACHABLE
+    }
+
+    /**
+     * 本帧缓存的时代近似值（{@code -1} = 本帧还没算）。
+     *
+     * <p>为什么按帧缓存：{@link #stateOf} 对每个节点都要问一次时代，而
+     * {@link #approximateEra()} 本身要遍历全部节点 —— 不缓存就是每帧 O(n²) 的重复计算。
+     * 等级来自菜单同步值、树的形状来自快照，两者都不是在「同一帧中途」变的，
+     * 所以一帧一个值是安全的。</p>
+     */
+    private int frameEra = -1;
+
+    /** 某节点的等级（按 id 排序后的槽位号取菜单同步值；0 表示还没买过）。 */
+    private int levelOf(UpgradeNode node) {
+        NodeView view = this.layout.get(node.id());
+        return view == null ? 0 : this.menu.levelOfSlot(view.slot());
+    }
+
+    /**
+     * 客户端近似的当前时代：已解锁的时代入口里最大的 {@code era}；没有入口时按 1。
+     *
+     * <p>与服务端 {@link dev.voidcore.upgrade.UpgradePlayerState#era()} 的口径同源
+     * （「已解锁的最高时代入口的 era」），但没有网络兜底，所以<b>只用于上色</b>。
+     * 真正的时代门禁在服务端判定器里（{@code UpgradeUnlockEvaluator} 第②层）。</p>
+     */
+    private int approximateEra() {
+        if (this.frameEra >= 0) {
+            return this.frameEra;
+        }
+        int era = 0;
+        for (NodeView view : this.drawOrder) {
+            if (view.node().isEraEntry() && levelOf(view.node()) >= 1) {
+                era = Math.max(era, view.node().eraRank());
+            }
+        }
+        // 没有任何已解锁入口时按时代Ⅰ：与 UpgradePlayerState#fresh() 的初值一致
+        // （0 是「未初始化」，用它会让所有非 root 节点被画成锁定态）。
+        this.frameEra = era == 0 ? UpgradePlayerState.FIRST_ERA : era;
+        return this.frameEra;
+    }
+
+    /**
+     * 判定节点的视觉状态。
+     *
+     * <p>顺序与 {@code UpgradeUnlockEvaluator} 保持一致：硬门禁（enabled）→ {@code not}
+     * → 满级 → 已解锁 → 时代 → 前置。顺序错了会出现「一个被 {@code not} 排除的节点
+     * 显示成可购买」这种自相矛盾的画面（判定器注释里同一条理由）。</p>
+     */
+    private NodeState stateOf(UpgradeNode node) {
+        // ① enabled=false：占位 / 未启用。参与拓扑（所以要画、要能当连线端点），
+        //    但永不参与购买 —— §5.0.4 明确它**不是**「已完成」，所以按最暗的不可达成态。
+        if (!node.enabled()) {
+            return NodeState.UNREACHABLE;
+        }
+        int level = levelOf(node);
+        int max = Math.max(1, node.maxLevel());
+        // ② not 排除条件：第一版只表达「该节点已达 1 级」，成立即永久不可满足。
+        if (notActive(node)) {
+            return NodeState.UNREACHABLE;
+        }
+        if (level >= max) {
+            return NodeState.MAXED;
+        }
+        if (level >= 1) {
+            return NodeState.UNLOCKED;
+        }
+        // ③ 时代门禁必须在条件之前（判定器 §3.3）：否则「跨代但条件齐全」会被画成可买。
+        if (approximateEra() < node.eraRank()) {
+            return NodeState.LOCKED;
+        }
+        return prereqsSatisfied(node) ? NodeState.PURCHASABLE : NodeState.LOCKED;
+    }
+
+    /** {@code not} 条件是否成立（只按「引用节点 ≥ 1 级」判定，与判定器的 NOT_FORBIDDEN_LEVEL 同值）。 */
+    private boolean notActive(UpgradeNode node) {
+        for (String notId : node.notNodes()) {
+            NodeView ref = this.layout.get(notId);
+            if (ref != null && this.menu.levelOfSlot(ref.slot()) >= 1) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 前置是否全部满足：走 {@link UpgradeNode#effectiveGroups()} 的 N-of-M 统一逻辑。
+     *
+     * <p>只有当该组 {@code satisfied >= minRequired} 时才通过；<b>空前置视为满足</b>
+     * （{@code PREREQUISITE_MODEL.md} §3.1：空前置只表示「没有门槛」，不等于已完成 ——
+     * 这里判的是「能不能买」，所以空前置正是可买）。</p>
+     */
+    private boolean prereqsSatisfied(UpgradeNode node) {
+        List<UpgradeNode.PrereqGroup> groups = node.effectiveGroups();
+        if (!node.hasAnyPrereq() || groups.isEmpty()) {
+            return true;
+        }
+        for (UpgradeNode.PrereqGroup group : groups) {
+            int satisfied = 0;
+            for (String candidate : group.nodes()) {
+                NodeView ref = this.layout.get(candidate);
+                if (ref != null && this.menu.levelOfSlot(ref.slot()) >= 1) {
+                    satisfied++;
+                }
+            }
+            if (satisfied < group.minRequired()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // ---- 配色（唯一依据 = 状态；§8.1）------------------------------------------------------
+
+    /** 填充色。入参只有状态 —— 这里<b>不允许</b>出现 category / role / kind 作依据。 */
+    private static int fillOf(NodeState state) {
+        return switch (state) {
+            case MAXED -> VoidPalette.WHITE;        // 最亮
+            case UNLOCKED -> VoidPalette.HIGHLIGHT; // 中亮
+            case PURCHASABLE -> VoidPalette.SLOT;   // 常规可用态
+            case LOCKED -> VoidPalette.DISABLED;    // 暗淡（07:46 允许的禁用色）
+            case UNREACHABLE -> VoidPalette.OUTLINE; // 最暗
+        };
+    }
+
+    /** 描边色：可购买时高亮（§8.1「边框高亮」），其余统一外描边色。 */
+    private static int borderOf(NodeState state, boolean breathe) {
+        if (state == NodeState.PURCHASABLE) {
+            // 轻微呼吸：在 HIGHLIGHT / WHITE 两色之间硬切（不插值 —— 07 铁律禁止渐变）。
+            return breathe ? VoidPalette.WHITE : VoidPalette.HIGHLIGHT;
+        }
+        return VoidPalette.OUTLINE;
+    }
+
+    /** 节点中心文字的颜色：浅底压深字、深底压浅字，只为可读性，不承载状态信息。 */
+    private static int textOf(NodeState state) {
+        return switch (state) {
+            case MAXED, UNLOCKED, PURCHASABLE -> VoidPalette.OUTLINE;
+            case LOCKED, UNREACHABLE -> VoidPalette.HIGHLIGHT;
+        };
+    }
+
+    // ---- 绘制 -----------------------------------------------------------------------------
+
+    /**
+     * 背景层：AE 六步面板 → 头部状态 → 视口底 → 树（连线 + 节点）→ 底部提示。
+     *
+     * <p>绘制顺序不可换：面板先铺底（整块填充），视口底再压在面板上形成凹陷，
+     * 树最后画。提示文字放最上层，否则会被视口底盖掉。</p>
+     */
+    @Override
+    protected void renderBg(GuiGraphics guiGraphics, float partialTick, int mouseX, int mouseY) {
+        int x = this.leftPos;
+        int y = this.topPos;
+
+        // 1) 面板：07:156-180 六步（右侧无阴影，别"修正"成对称）。
+        VoidPalette.drawPanel(guiGraphics, x, y, this.imageWidth, this.imageHeight);
+
+        // 2) 头部：左侧「终端 / 核心」两个在线指示灯，右侧缩放倍数。
+        drawOnlineDot(guiGraphics, x + 6, y + 6, this.menu.isTerminalOnline());
+        drawOnlineDot(guiGraphics, x + 14, y + 6, this.menu.isCoreOnline());
+        String zoomText = String.format(Locale.ROOT, "%.2fx", this.zoom);
+        guiGraphics.drawString(this.font, zoomText,
+                x + this.imageWidth - 6 - this.font.width(zoomText), y + 5,
+                VoidPalette.SHADOW, false);
+
+        // 3) 视口底：深度凹陷用 DISABLED（07:46「仅禁用态/深度凹陷」）。它同时让
+        //    亮色节点有对比度 —— 树画布是「内容区」而不是容器面板。
+        guiGraphics.fill(viewLeft(), viewTop(), viewRight(), viewBottom(), VoidPalette.DISABLED);
+
+        // 4) 树本体：先在视口里裁剪，再画连线与节点。裁剪必须覆盖整段绘制，
+        //    否则拖动到边缘时节点会画到面板外面（那是最刺眼的一类视觉 bug）。
+        if (!this.treeVisible()) {
+            drawCenteredNotice(guiGraphics, blockedMessage());
+        } else {
+            guiGraphics.enableScissor(viewLeft(), viewTop(), viewRight(), viewBottom());
+            try {
+                drawEdges(guiGraphics);
+                drawNodes(guiGraphics);
+            } finally {
+                // 必须配对关闭：异常路径下没关掉会让后续整屏都被裁剪。
+                guiGraphics.disableScissor();
+            }
+        }
+
+        // 5) 底部提示行（操作说明 + 节点数）。放最后，压在视口边上也不怕。
+        Component hint = Component.translatable("gui.voidcore.tree.hint");
+        guiGraphics.drawString(this.font, hint, x + 6,
+                y + this.imageHeight - 10, VoidPalette.SHADOW, false);
+    }
+
+    /** 头部的小圆点：亮 = 在线，暗 = 离线。同样只用调色板内的两色硬切。 */
+    private void drawOnlineDot(GuiGraphics guiGraphics, int cx, int cy, boolean online) {
+        int color = online ? VoidPalette.HIGHLIGHT : VoidPalette.DISABLED;
+        guiGraphics.fill(cx, cy, cx + 4, cy + 4, VoidPalette.OUTLINE);
+        guiGraphics.fill(cx + 1, cy + 1, cx + 3, cy + 3, color);
+    }
+
+    /** 视口中央的居中文案（「核心未连接网络」等）。 */
+    private void drawCenteredNotice(GuiGraphics guiGraphics, Component message) {
+        int centerX = (viewLeft() + viewRight()) / 2;
+        int centerY = (viewTop() + viewBottom()) / 2;
+        guiGraphics.drawCenteredString(this.font, message, centerX, centerY - 4,
+                VoidPalette.HIGHLIGHT);
+    }
+
+    /**
+     * 树是否应当绘制。三条前置条件缺一不可：
+     * 有数据（READY 且非空）、终端接入网络、核心在线。
+     *
+     * <p>「核心未连接时节点全部不绘制」是任务第 6 条的硬要求，也是 §1.6 裁决
+     * （核心离线 → 终端显示「核心未连接网络」）：画一棵点不动的树比明确说「没连上」更糟。</p>
+     */
+    private boolean treeVisible() {
+        return this.menu.isTerminalOnline() && this.menu.isCoreOnline() && !this.layout.isEmpty();
+    }
+
+    /** 不画树时要说明<b>为什么</b>（四选一，不会出现空白画布）。 */
+    private Component blockedMessage() {
+        if (!this.menu.isTerminalOnline()) {
+            return Component.translatable("gui.voidcore.tree.no_network");
+        }
+        if (!this.menu.isCoreOnline()) {
+            return Component.translatable("gui.voidcore.tree.no_core");
+        }
+        return switch (ClientTreeState.status()) {
+            case UNAVAILABLE -> Component.translatable("voidcore.msg.upgrade.unavailable");
+            case LOADING -> Component.translatable("gui.voidcore.tree.loading");
+            // READY 但零节点属于异常组合（服务端应发 UNAVAILABLE），仍要给一句话。
+            case READY -> Component.translatable("gui.voidcore.tree.empty");
+        };
+    }
+
+    /**
+     * 连线：<b>唯一</b>的数据源是 {@link UpgradeNode#allPrereqIds()}。
+     *
+     * <p>三条必须同时成立才画一条线（§8.2 第 1 个 bug 就是缺了其中任一条）：</p>
+     * <ol>
+     *   <li>前置 id 出现在 {@code all / any / groups} 里 —— 不做「同层相邻就补一条」；</li>
+     *   <li>该前置在布局里真实存在 —— 悬空引用直接跳过，不画半截线；</li>
+     *   <li>两点不重合。</li>
+     * </ol>
+     *
+     * <p>线宽按 {@code role}：{@code mainline} 粗（2px）、其余细（1px）—— 这是 §5.1 允许的
+     * 「连线风格可参考 topologyRole」，注意它是<b>线宽</b>而不是颜色（颜色仍只表达状态）。
+     * {@code leaf_reward} 天然没有出边（它是终点），所以不需要额外规则。</p>
+     */
+    private void drawEdges(GuiGraphics guiGraphics) {
+        for (NodeView child : this.drawOrder) {
+            UpgradeNode node = child.node();
+            List<String> prereqs = node.allPrereqIds();
+            if (prereqs.isEmpty()) {
+                continue;
+            }
+            int thickness = node.role() == UpgradeNode.Role.MAINLINE ? 2 : 1;
+            int ax = (int) Math.round(toScreenX(child.worldX()));
+            int ay = (int) Math.round(toScreenY(child.worldY()));
+            for (String prereqId : prereqs) {
+                NodeView parent = this.layout.get(prereqId);
+                if (parent == null) {
+                    continue;   // 前置不在快照里（被隔离 / 数据包坏）：不画假线
+                }
+                int bx = (int) Math.round(toScreenX(parent.worldX()));
+                int by = (int) Math.round(toScreenY(parent.worldY()));
+                if (ax == bx && ay == by) {
+                    continue;
+                }
+                // 整条线都在视口外就整条丢掉。画线是「按较长轴逐像素填方块」，
+                // 一棵大树在 0.5x 下一条线可能上千步 —— 不预筛会让视野外的边
+                // 白吃掉每帧的开销（而且裁剪只是不显示，不是不计算）。
+                if (!segmentMayTouchViewport(bx, by, ax, ay)) {
+                    continue;
+                }
+                // 线色仍只表达状态：前置已解锁 = 这条路通了；未解锁 = 还没通。
+                int color = this.menu.levelOfSlot(parent.slot()) >= 1
+                        ? VoidPalette.HIGHLIGHT
+                        : VoidPalette.SHADOW;
+                drawLine(guiGraphics, bx, by, ax, ay, thickness, color);
+            }
+        }
+    }
+
+    /** 线段包围盒与视口是否有交集（粗筛，允许 4px 余量给线宽）。 */
+    private boolean segmentMayTouchViewport(int x1, int y1, int x2, int y2) {
+        int pad = 4;
+        int minX = Math.min(x1, x2) - pad;
+        int maxX = Math.max(x1, x2) + pad;
+        int minY = Math.min(y1, y2) - pad;
+        int maxY = Math.max(y1, y2) + pad;
+        return maxX >= viewLeft() && minX <= viewRight()
+                && maxY >= viewTop() && minY <= viewBottom();
+    }
+
+    /**
+     * 画一条粗线（用逐点小方块实现，因为 {@code vLine/hLine} 只能画正交线）。
+     *
+     * <p>按较长轴步进，每步填一个 {@code thickness × thickness} 的方块：
+     * 在 zoom 0.5~2.0 的范围内肉眼看起来是连续的，而代价只是几十次 fill。
+     * 没有引入任何渲染管线 / RenderType，保持「只用 GuiGraphics」的约束。</p>
+     */
+    private static void drawLine(GuiGraphics guiGraphics, int x1, int y1, int x2, int y2,
+                                 int thickness, int color) {
+        int dx = x2 - x1;
+        int dy = y2 - y1;
+        // 上界防护：拖动很远 / 极端缩放时 dx/dy 可能极大，逐像素步进会变成一次
+        // 「几千次 fill」的卡顿（而且此时这条线必然整个在视口外）。
+        // 4000 步以上直接不画：那是屏幕尺寸的三个数量级，肉眼本来也看不到。
+        int steps = Math.max(Math.abs(dx), Math.abs(dy));
+        if (steps == 0 || steps > 4000) {
+            return;
+        }
+        int t = Math.max(1, thickness);
+        int half = t / 2;
+        for (int i = 0; i <= steps; i++) {
+            int px = x1 + (int) Math.round((double) dx * i / steps);
+            int py = y1 + (int) Math.round((double) dy * i / steps);
+            guiGraphics.fill(px - half, py - half, px - half + t, py - half + t, color);
+        }
+    }
+
+    /**
+     * 画节点：形状由 {@code kind} 决定，颜色由状态决定，{@code RULE} 额外放大。
+     *
+     * <p>形状映射（§2.3「nodeType → 玩家 + UI：节点画成圆/菱/六边形」）：</p>
+     * <ul>
+     *   <li>{@code ROOT} / {@code NUMERIC} → 圆形</li>
+     *   <li>{@code SYSTEM} → 六边形</li>
+     *   <li>{@code CONTENT} → 菱形</li>
+     *   <li>{@code RULE} → 方形 + 半径 13（§8.1：重要突破靠<b>尺寸</b>区分，不靠颜色）</li>
+     * </ul>
+     *
+     * <p>形状只由 {@code kind} 决定，<b>与 category 无关</b> —— §8.2 第 2 个 bug。</p>
+     */
+    private void drawNodes(GuiGraphics guiGraphics) {
+        // 呼吸相位：用系统毫秒而不是 tick，暂停时也能看出来（不影响任何状态判定）。
+        boolean breathe = (System.currentTimeMillis() / 500L) % 2L == 0L;
+        for (NodeView view : this.drawOrder) {
+            int cx = (int) Math.round(toScreenX(view.worldX()));
+            int cy = (int) Math.round(toScreenY(view.worldY()));
+            int radius = Math.max(3, (int) Math.round(view.radius() * this.zoom));
+
+            // 视口外整块跳过：既省绘制，也避免大坐标在 fill 里被放大成怪异的填充。
+            if (cx + radius < viewLeft() || cx - radius > viewRight()
+                    || cy + radius < viewTop() || cy - radius > viewBottom()) {
+                continue;
+            }
+
+            NodeState state = stateOf(view.node());
+            int fill = fillOf(state);
+            int border = borderOf(state, breathe);
+
+            drawShape(guiGraphics, cx, cy, radius, view.node().kind(), fill, border);
+
+            // 中心内容：缩放足够大才画，否则一个 6px 的字会糊成一团。
+            if (this.zoom >= 0.8F) {
+                if (state == NodeState.LOCKED) {
+                    drawLock(guiGraphics, cx, cy);   // 前置未满足：暗淡 + 锁形
+                } else {
+                    drawGlyph(guiGraphics, cx, cy, view.node(), state);
+                }
+            }
+        }
+    }
+
+    /** 节点中心的首字（取本地化名字的第一个字符；中文/英文都成立）。 */
+    private void drawGlyph(GuiGraphics guiGraphics, int cx, int cy, UpgradeNode node,
+                           NodeState state) {
+        String name = Component.translatable(node.nameKey() + ".name").getString();
+        if (name.isEmpty()) {
+            return;
+        }
+        // 用 codePoint 取首字：直接 charAt 会把代理对（emoji 等）切成半个字符，
+        // 绘制时变成一个方块乱码。中文与拉丁文两种情况都不会触发，但代价为零。
+        String first = new String(Character.toChars(name.codePointAt(0)));
+        guiGraphics.drawCenteredString(this.font, first, cx, cy - 4, textOf(state));
+    }
+
+    /**
+     * 锁形占位（前置未满足）：一个 6×5 的锁体 + 2px 的锁梁，全用 fill 拼。
+     *
+     * <p>不做贴图（任务 8：只做毛胚）。尺寸随 zoom 不缩放 —— 它只是一个状态指示符，
+     * 固定像素在 0.8~2.0 的缩放区间里都能看清。</p>
+     */
+    private void drawLock(GuiGraphics guiGraphics, int cx, int cy) {
+        int color = VoidPalette.HIGHLIGHT;
+        // 锁梁（两侧竖条 + 顶部横条）
+        guiGraphics.fill(cx - 2, cy - 4, cx - 1, cy - 1, color);
+        guiGraphics.fill(cx + 1, cy - 4, cx + 2, cy - 1, color);
+        guiGraphics.fill(cx - 2, cy - 5, cx + 2, cy - 4, color);
+        // 锁体
+        guiGraphics.fill(cx - 3, cy - 1, cx + 3, cy + 3, color);
+    }
+
+    /**
+     * 按 {@code kind} 画形状：先按半径 r 铺描边色，再按 r-1 铺填充色 —— 得到 1px 的环。
+     *
+     * <p>用「大一圈铺色、小一圈覆盖」而不是「只画轮廓线」：轮廓线在非整数像素上会有
+     * 缺角（每段各自取整），而这种做法天然闭合，且 6 种尺寸下都不会露缝。</p>
+     */
+    private void drawShape(GuiGraphics guiGraphics, int cx, int cy, int radius,
+                           UpgradeNode.Kind kind, int fill, int border) {
+        switch (kind) {
+            case NUMERIC, ROOT -> {
+                fillCircle(guiGraphics, cx, cy, radius, border);
+                fillCircle(guiGraphics, cx, cy, Math.max(1, radius - 1), fill);
+            }
+            case SYSTEM -> {
+                fillPolygon(guiGraphics, hexagon(cx, cy, radius), border);
+                fillPolygon(guiGraphics, hexagon(cx, cy, Math.max(1, radius - 1)), fill);
+            }
+            case CONTENT -> {
+                fillPolygon(guiGraphics, diamond(cx, cy, radius), border);
+                fillPolygon(guiGraphics, diamond(cx, cy, Math.max(1, radius - 1)), fill);
+            }
+            case RULE -> {
+                fillPolygon(guiGraphics, square(cx, cy, radius), border);
+                fillPolygon(guiGraphics, square(cx, cy, Math.max(1, radius - 1)), fill);
+            }
+        }
+    }
+
+    /** 圆：逐行用弦长填（{@code x = ±sqrt(r²-dy²)}）。 */
+    private static void fillCircle(GuiGraphics guiGraphics, int cx, int cy, int radius, int color) {
+        for (int dy = -radius; dy <= radius; dy++) {
+            int half = (int) Math.sqrt((double) radius * radius - (double) dy * dy);
+            if (half < 0) {
+                continue;
+            }
+            guiGraphics.fill(cx - half, cy + dy, cx + half + 1, cy + dy + 1, color);
+        }
+    }
+
+    /** 凸多边形填充：逐扫描线求交点，取最小/最大 x 之间填满（六边形/菱形/方形通用）。 */
+    private static void fillPolygon(GuiGraphics guiGraphics, int[][] points, int color) {
+        int n = points.length;
+        if (n < 3) {
+            return;
+        }
+        int minY = Integer.MAX_VALUE;
+        int maxY = Integer.MIN_VALUE;
+        for (int[] p : points) {
+            minY = Math.min(minY, p[1]);
+            maxY = Math.max(maxY, p[1]);
+        }
+        for (int y = minY; y <= maxY; y++) {
+            int xMin = Integer.MAX_VALUE;
+            int xMax = Integer.MIN_VALUE;
+            for (int i = 0; i < n; i++) {
+                int[] a = points[i];
+                int[] b = points[(i + 1) % n];
+                if (a[1] == b[1]) {
+                    // 水平边：整段参与（也覆盖顶点行，否则尖角会缺一个像素）
+                    if (y == a[1]) {
+                        xMin = Math.min(xMin, Math.min(a[0], b[0]));
+                        xMax = Math.max(xMax, Math.max(a[0], b[0]));
+                    }
+                    continue;
+                }
+                double t = (double) (y - a[1]) / (double) (b[1] - a[1]);
+                if (t < 0.0D || t > 1.0D) {
+                    continue;
+                }
+                int x = (int) Math.round(a[0] + t * (b[0] - a[0]));
+                xMin = Math.min(xMin, x);
+                xMax = Math.max(xMax, x);
+            }
+            if (xMin <= xMax) {
+                guiGraphics.fill(xMin, y, xMax + 1, y + 1, color);
+            }
+        }
+    }
+
+    private static int[][] hexagon(int cx, int cy, int radius) {
+        int[][] out = new int[6][2];
+        for (int i = 0; i < 6; i++) {
+            // 从正上方开始，每 60° 一个顶点（尖顶六边形，视觉上与圆、菱形区分度足够）。
+            double angle = Math.toRadians(-90.0D + 60.0D * i);
+            out[i][0] = (int) Math.round(cx + Math.cos(angle) * radius);
+            out[i][1] = (int) Math.round(cy + Math.sin(angle) * radius);
+        }
+        return out;
+    }
+
+    private static int[][] diamond(int cx, int cy, int radius) {
+        return new int[][] {
+                {cx, cy - radius},
+                {cx + radius, cy},
+                {cx, cy + radius},
+                {cx - radius, cy}
+        };
+    }
+
+    private static int[][] square(int cx, int cy, int radius) {
+        return new int[][] {
+                {cx - radius, cy - radius},
+                {cx + radius, cy - radius},
+                {cx + radius, cy + radius},
+                {cx - radius, cy + radius}
+        };
+    }
+
+    // ---- 前景层 ---------------------------------------------------------------------------
+
+    /**
+     * 前景：让父类画完面板/控件，再叠标题与悬停 tooltip。
+     *
+     * <p>tooltip 必须在<b>所有</b>绘制之后：它是浮层，先画会被后面的面板与节点盖掉。
+     * 树不可见时不弹 tooltip —— 那时没有节点可指。</p>
+     */
+    @Override
+    public void render(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
+        // 数据变了就重排（/reload 后自动跟上），但绝不在每帧都重排：
+        // 那样玩家拖动中的树会在下一帧跳回初始位置。
+        this.syncLayout();
+        // 重建布局后（/reload、状态从 LOADING 转 READY）重新把整棵树框进视口；
+        // 数据没变时 centered 已为 true，这里什么都不做，不会干扰玩家拖过的位置。
+        this.centerOnTree();
+        // 每帧重置一次时代缓存：等级可能在这一帧之前刚被同步包改掉。
+        this.frameEra = -1;
+        super.render(guiGraphics, mouseX, mouseY, partialTick);
+
+        if (this.treeVisible()) {
+            NodeView hovered = nodeAt(mouseX, mouseY);
+            if (hovered != null) {
+                guiGraphics.renderComponentTooltip(this.font, nodeTooltip(hovered), mouseX, mouseY);
+            }
+        }
+    }
+
+    /**
+     * 节点 tooltip：名称 → 等级 → 成本 → （不可购买时）原因。
+     *
+     * <p>成本<b>直接读</b> {@link UpgradeNode#costs()} 并用 {@link CostEntry#describe()}
+     * 渲染，不复用 {@code Upgrade}/{@code UpgradeCost}：那一层是服务端业务适配，
+     * 客户端只需要「第 n 级要什么」，而 {@code costs.get(level)} 就是那个答案。
+     * 这样 GUI 显示的材料与服务端扣的材料来自同一份数据包定义
+     * （{@code PowerCoreScreen} 的 M2-044 改的就是这件事，这里保持同一口径）。</p>
+     *
+     * <p>标签（{@code #c:ingots/copper}）<b>不展开</b>：客户端没有标签绑定上下文，
+     * 展开必然为空；而且展开会丢掉「这是标签」这个信息，等于骗玩家。</p>
+     */
+    private List<Component> nodeTooltip(NodeView view) {
+        UpgradeNode node = view.node();
+        NodeState state = stateOf(node);
+        int level = levelOf(node);
+        int max = Math.max(1, node.maxLevel());
+
+        List<Component> lines = new ArrayList<>(6);
+        // 用 ChatFormatting.BOLD（AE2 自己也这么写，如 MemoryCardItem:293）而不是
+        // withStyle(s -> s.withBold(true))：后者依赖 Style 的具体方法名，跨版本更脆。
+        lines.add(Component.translatable(node.nameKey() + ".name")
+                .withStyle(ChatFormatting.BOLD));
+        lines.add(Component.translatable("gui.voidcore.upgrade.lv", level, max));
+
+        if (state == NodeState.MAXED) {
+            lines.add(Component.translatable("gui.voidcore.upgrade.max"));
+            return lines;
+        }
+
+        // 成本：costs 一条对应一级；越界（数据缺项）时不猜价格，直接不给成本行。
+        List<CostEntry> costs = node.costs();
+        if (costs.isEmpty()) {
+            lines.add(Component.translatable("gui.voidcore.cost.free"));
+        } else if (level >= 0 && level < costs.size()) {
+            lines.add(Component.translatable("gui.voidcore.tree.cost",
+                    costs.get(level).describe()));
+        }
+
+        // 不可购买时说明原因（不静默失败）。
+        switch (state) {
+            case PURCHASABLE -> lines.add(Component.translatable("gui.voidcore.tree.click_to_buy"));
+            case LOCKED -> {
+                if (notActive(node)) {
+                    lines.add(Component.translatable("gui.voidcore.tree.blocked.not"));
+                } else if (approximateEra() < node.eraRank()) {
+                    lines.add(Component.translatable("gui.voidcore.tree.blocked.era",
+                            node.eraRank()));
+                } else {
+                    lines.add(Component.translatable("gui.voidcore.tree.blocked.prereq",
+                            prereqProgress(node)));
+                }
+            }
+            case UNREACHABLE -> lines.add(Component.translatable(node.enabled()
+                    ? "gui.voidcore.tree.blocked.not"
+                    : "gui.voidcore.tree.blocked.disabled"));
+            default -> {
+                // MAXED / UNLOCKED：上面已处理或无需补充说明
+            }
+        }
+        return lines;
+    }
+
+    /**
+     * 前置进度摘要：{@code "2/3"} 形式，取<b>进度最好</b>的那一组。
+     *
+     * <p>为什么取最好而不是第一个不满足的：组的「好」要用 {@code satisfied - required} 衡量，
+     * 报最接近满足的那组等于告诉玩家「再补一个就能过」，比报「第 1 组差 3 个」有用。
+     * 服务端 {@code UpgradeUnlockEvaluator} 报的是「第一个不满足的组」（那是权威判定），
+     * 两者不矛盾：这里只是画在 tooltip 上的提示。</p>
+     */
+    private String prereqProgress(UpgradeNode node) {
+        int bestSatisfied = 0;
+        int bestRequired = 0;
+        int bestMargin = Integer.MIN_VALUE;
+        for (UpgradeNode.PrereqGroup group : node.effectiveGroups()) {
+            int satisfied = 0;
+            for (String candidate : group.nodes()) {
+                NodeView ref = this.layout.get(candidate);
+                if (ref != null && this.menu.levelOfSlot(ref.slot()) >= 1) {
+                    satisfied++;
+                }
+            }
+            int margin = satisfied - group.minRequired();
+            if (margin > bestMargin) {
+                bestMargin = margin;
+                bestSatisfied = satisfied;
+                bestRequired = group.minRequired();
+            }
+        }
+        return bestSatisfied + "/" + bestRequired;
+    }
+
+    /**
+     * 标题（{@code renderLabels} 的坐标系已按 {@code leftPos/topPos} 平移过，用相对坐标）。
+     *
+     * <p>刻意不画「物品栏」标签：本菜单零槽位、没有背包段，画出来只会误导。</p>
+     */
+    @Override
+    protected void renderLabels(GuiGraphics guiGraphics, int mouseX, int mouseY) {
+        guiGraphics.drawString(this.font, this.title, 22, 5, VoidPalette.OUTLINE, false);
+    }
+}

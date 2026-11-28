@@ -1,0 +1,60 @@
+// 一次性工具：生成「虚空升级终端」Part 的毛胚贴图（纯色 16x16 PNG）。
+//
+// 为什么要一个 Gradle 任务而不是提交二进制：B 环（骨架）的写入通道是 UTF-8 文本，
+// 无法直接产出合法 PNG。这里用 JDK 自带的 java.awt / javax.imageio 画 3 张纯色图，
+// 保证字节一定是合法 PNG（不会出现“截断的图片文件”这种 D 环难诊断的问题）。
+//
+// 用法（不挂进 build，正常构建不会跑它）：
+//   gradlew stubPartTextures -I tools/stub-textures.init.gradle
+//
+// 产物（放 block/ 而不是 part/，理由见下）：
+//   src/main/resources/assets/voidcore/textures/block/void_terminal_bright.png
+//   src/main/resources/assets/voidcore/textures/block/void_terminal_medium.png
+//   src/main/resources/assets/voidcore/textures/block/void_terminal_dark.png
+//
+// 为什么不用 AE2 生态惯例的 textures/part/：
+//   textures/part/ 并不在原版方块图集的默认扫描目录里，AE2 是靠
+//   assets/minecraft/atlases/blocks.json 里的一条 {"type":"directory","source":"part"}
+//   （源码 src/main/resources/assets/minecraft/atlases/blocks.json，实测）把整个 part/
+//   目录拉进图集的。附属模组若照抄一份 assets/minecraft/atlases/blocks.json，就会和
+//   AE2 抢同一个文件 —— 资源包同名文件是**覆盖**而不是合并，谁赢取决于加载顺序，
+//   结果是「要么 AE2 所有 Part 贴图变紫黑，要么我们的变紫黑」。这个雷没必要踩。
+//   放在 textures/block/ 下则天然进方块图集（原版默认扫描目录），零配置。
+//
+// 颜色取自 src/main/java/dev/voidcore/client/VoidPalette + tools/gen_textures.py 的 SPACE 三阶
+// （虚空紫：主 / 亮 / 深），与现有方块贴图同一套色板，避免新素材看起来“不属于这个模组”。
+
+gradle.rootProject { proj ->
+    proj.tasks.register('stubPartTextures') {
+        group = 'voidcore tools'
+        description = 'Writes the flat 16x16 part textures for the void upgrade terminal.'
+
+        doLast {
+            def outDir = new File(proj.projectDir,
+                    'src/main/resources/assets/voidcore/textures/block')
+            outDir.mkdirs()
+
+            // 16x16 RGBA，alpha 全 255 —— 纯色毛胚。
+            // 注意 rgb 只传 24 位的 0xRRGGBB：写成 8 位字面量（0xFF......）在 Groovy 里会被
+            // 解析成 Long 而不是 int，闭包签名就对不上（实测报 "No signature of method"）。
+            def write = { String name, int rgb ->
+                def img = new java.awt.image.BufferedImage(16, 16,
+                        java.awt.image.BufferedImage.TYPE_INT_ARGB)
+                int argb = (0xFF000000 | rgb) as int
+                for (int y = 0; y < 16; y++) {
+                    for (int x = 0; x < 16; x++) {
+                        img.setRGB(x, y, argb)
+                    }
+                }
+                def f = new File(outDir, name)
+                javax.imageio.ImageIO.write(img, 'png', f)
+                println "  wrote ${f.name} (${f.length()} bytes)"
+            }
+
+            // brightness order: bright > medium > dark（对应模型里的 tintindex 3 / 2 / 1）
+            write('void_terminal_bright.png', 0xB06FDD)   // SPACE 亮阶
+            write('void_terminal_medium.png', 0x915DCD)   // SPACE 主阶
+            write('void_terminal_dark.png',   0x5A479E)   // SPACE 深阶
+        }
+    }
+}

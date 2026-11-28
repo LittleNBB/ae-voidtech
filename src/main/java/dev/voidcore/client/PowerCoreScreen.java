@@ -246,6 +246,20 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     @Override
     protected void init() {
         super.init();
+        // 只读状态页（用户裁决：空手右键发电核心 = 只看状态）：
+        // 不建任何 UpgradeButton，也不建别的可点控件 —— 整页零按钮。
+        //
+        // 这里**不是**唯一的防线：即使有人伪造购买包，服务端 PowerCoreMenu#getCoreForPurchase
+        // 与 #clickMenuButton 在 readOnly 时也一律返回 null/false。客户端隐藏控件只为
+        // 「不给玩家一个点了没反应的按钮」，权威拒绝在服务端（PLAN §7.1）。
+        if (this.menu.isReadOnly()) {
+            this.upgradeButtons = new Button[0];
+            this.visibleNodes = collectVisibleNodes();
+            // 仍记录版本号：readOnly 下不重建控件，但保持字段语义一致，避免将来
+            // 「切到可写模式」的路径误用旧的 observedChangeVersion。
+            this.observedChangeVersion = ClientTreeState.changeVersion();
+            return;
+        }
         this.visibleNodes = collectVisibleNodes();
         // 记录本次构建所依据的快照版本；render() 每帧比对它来发现 /reload（用户裁决 §5）
         this.observedChangeVersion = ClientTreeState.changeVersion();
@@ -553,6 +567,13 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
 
         // 升级列表：节点名 + Lv x/max **并排**在同一行（7 行布局、行距 12）。
         // 行号 i 只用于排版；等级必须按**真实节点下标**取 ContainerData。
+        //
+        // 只读状态页（用户裁决「发电核心点开只能查看状态，在虚空升级终端里才能查看升级」）：
+        // 整段升级列表**不画**。不是画成灰色不可点，而是根本不出现 —— 否则玩家会以为
+        // 「这里本该能升级，只是坏了」。状态页只留联系度条 + 3 行状态。
+        if (this.menu.isReadOnly()) {
+            return;
+        }
         //
         // 防重叠：Lv 右对齐到 LV_RIGHT，名称可用宽度 = (LV_RIGHT - lvWidth - GAP) - COL_X。
         // 中文名最长到 5 字（"化学品灌注" ≈ 50 px），若原样画会钻到 Lv 下面，

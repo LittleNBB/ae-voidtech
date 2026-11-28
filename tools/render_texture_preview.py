@@ -22,7 +22,7 @@ ITEMS = [
     ("block/power_core_side.png", "发电核心 · 侧面", "无浮雕（AE io_port 做法）"),
     ("block/void_core.png", "虚空核心（仪式）", "四圈浮雕 + 符号母题"),
     ("item/void_compat_card.png", "FE 兼容卡", "中性灰底 + 图标区"),
-    ("item/void_core_panel.png", "升级面板", "对角构图斜置板"),
+    # item/void_core_panel.png 已随 void_core_panel 物品一并废弃删除。
     ("item/power_core.png", "发电核心 · 物品", "等轴立方体"),
 ]
 

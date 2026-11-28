@@ -1,0 +1,8 @@
+{
+  "parent": "ae2:part/crafting_terminal_off",
+  "textures": {
+    "lightsBright": "voidcore:block/void_terminal_bright",
+    "lightsMedium": "voidcore:block/void_terminal_medium",
+    "lightsDark": "voidcore:block/void_terminal_dark"
+  }
+}

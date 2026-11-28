@@ -17,7 +17,7 @@ public final class ModCreativeTabs {
     public static final DeferredRegister<CreativeModeTab> REGISTER =
             DeferredRegister.create(Registries.CREATIVE_MODE_TAB, VoidCore.MODID);
 
-    /** M1 的 4 项内容（V3 验收点）。 */
+    /** M1 的 4 项内容（{@code void_core_panel} 已按用户裁决废弃，由 {@code void_terminal} 接替）。 */
     public static final DeferredHolder<CreativeModeTab, CreativeModeTab> MAIN = REGISTER.register("main",
             () -> CreativeModeTab.builder()
                     .title(Component.translatable("itemGroup.voidcore"))
@@ -25,8 +25,8 @@ public final class ModCreativeTabs {
                     .displayItems((parameters, output) -> {
                         output.accept(ModItems.VOID_CORE.get());
                         output.accept(ModItems.POWER_CORE.get());
-                        output.accept(ModItems.VOID_CORE_PANEL.get());
                         output.accept(ModItems.VOID_COMPAT_CARD.get());
+                        output.accept(ModItems.VOID_TERMINAL.get());
                     })
                     .build());
 }
