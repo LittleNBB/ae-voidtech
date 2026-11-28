@@ -192,11 +192,10 @@ public class VoidTerminalPart extends AbstractTerminalPart {
     /**
      * Part 是否已接上 ME 网络。
      *
-     * <p>判定用 {@code getMainNode().getGrid() != null}，与 AD-0 里
-     * {@code PowerCoreBlockEntity#isOnline()} 的口径一致：<b>不</b>用 {@code isActive()}。
-     * 原因见 AD-0 的注释 —— {@code isActive()} 还要求网络里已有电，而本 Part 因为
-     * {@code REQUIRE_CHANNEL}，「没电」与「没频道」在 {@code isActive()} 上无法区分，
-     * 会让 GUI 把“已接网但网络没电”显示成“终端未接入网络”这种错话。</p>
+     * <p>判定用 {@code getMainNode().getGrid() != null}：<b>不</b>用 {@code isActive()}。
+     * 理由：本 Part 因为 {@code REQUIRE_CHANNEL}，「没电」与「没频道」在 {@code isActive()}
+     * 上无法区分，会让 GUI 把「已接网但网络没电」显示成「终端未接入网络」这种错话。
+     * 「有没有接上网络」和「网络通不通电」是两件事，这里只回答前者。</p>
      *
      * <p><b>只能在服务端调用</b>：{@code IManagedGridNode#isReady()} 的 javadoc 明确写了
      * “This will never be the case on the client-side”，客户端 {@code getGrid()} 恒为 null。</p>
@@ -236,21 +235,31 @@ public class VoidTerminalPart extends AbstractTerminalPart {
     }
 
     /**
-     * 核心是否在线。核心不存在时 {@code false}。
+     * 核心是否**在线**（用户语义：接上了网络且真的在工作）。核心不存在时 {@code false}。
      *
-     * <p>委托给 {@link PowerCoreBlockEntity#isOnline()}（其实现是 {@code getMainNode().getGrid() != null}，
-     * 口径同 AD-0），<b>不</b>用 {@code getActiveMachines}。</p>
+     * <p><b>M2-050 语义修正</b>：最初这里委托给 {@code core.isOnline()}，但它的实现是
+     * {@code getMainNode().getGrid() != null} —— 而 {@code core} 本身就是
+     * {@link #findCore()} 从<b>本终端同一个 grid</b> 上找出来的，两者恒等。
+     * 那个写法等于没检查：核心没电时终端照样说「在线」。</p>
      *
-     * <p><b>⚠ 待 GUI 代理复算的语义</b>：因为 {@link #findCore()} 本来就是“从<b>本</b>网格上”
-     * 找核心，任何被找到的核心必然已经 {@code getGrid() != null}，所以本方法在
-     * “找得到核心”的前提下目前<b>恒为 true</b>，{@code gui.voidcore.terminal.no_core} 这个分支
-     * 实际只在“核心节点正在启动 / 尚未 ready”这类瞬态下才会命中。
-     * 如果 GUI 想表达的是“核心有电、真的在发电”，应改用
-     * {@code core.getMainNode().isActive()} 或 {@code getActiveMachines(...)} ——
-     * 那是语义变更，需要用户确认，这里不擅自改。</p>
+     * <p>现在改用 {@code core.getMainNode().isActive()}（AE 语义：通电<b>且</b>获得频道）。
+     * 这样「核心没电」会如实落到 {@code gui.voidcore.terminal.no_core} 分支，
+     * 而不是默默显示一个在线的壳。</p>
+     *
+     * <p>注意本方法检查的是<b>核心</b>的活跃态，与 {@link #isConnected()} 检查
+     * <b>终端自己</b>的网络存在性是两回事，两者不能共用一个判定。</p>
      */
     public boolean isCoreOnline() {
         PowerCoreBlockEntity core = findCore();
-        return core != null && core.isOnline();
+        if (core == null) {
+            return false;
+        }
+        // M2-050：不能用 core.isOnline() —— 它的实现是 getGrid() != null，
+        // 而 core 正是**从本终端同一个 grid** 里找出来的，两者恒等。
+        // 那样写等于没检查，而且「核心没电」会被显示成「核心不存在」。
+        //
+        // 这里改用 isActive()：AE 的语义是「通电 **且** 获得频道」。
+        // 核心没电/没频道时，终端会如实说「核心未连接网络」。
+        return core.getMainNode().isActive();
     }
 }
