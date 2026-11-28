@@ -78,6 +78,8 @@
   "voidcore.msg.upgrade.done": "Upgraded: %s",
   "voidcore.msg.upgrade.locked": "This upgrade is not unlocked yet: wait for the void to learn a new trick.",
   "voidcore.msg.upgrade.insufficient": "Not enough materials: neither the ME network nor your inventory has the full cost.",
+  "voidcore.msg.upgrade.stale": "The upgrade tree has changed. Reopen the panel, then try again.",
+  "voidcore.msg.upgrade.unavailable": "The upgrade tree is not available right now.",
   "voidcore.msg.upgrade.ok": "Upgraded: %1$s -> Lv %2$s",
 
   "voidcore.msg.panel.unbound": "This terminal is not bound to any Power Core yet: right-click a Power Core first.",

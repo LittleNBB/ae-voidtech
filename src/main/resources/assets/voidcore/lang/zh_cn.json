@@ -78,6 +78,8 @@
   "voidcore.msg.upgrade.done": "升级完成：%s",
   "voidcore.msg.upgrade.locked": "该升级尚未解锁：等虚空学会新的把戏。",
   "voidcore.msg.upgrade.insufficient": "材料不足：ME 网络与背包都凑不齐这一级的全部材料。",
+  "voidcore.msg.upgrade.stale": "升级树已更新，请重新打开界面后再试。",
+  "voidcore.msg.upgrade.unavailable": "升级树当前不可用。",
   "voidcore.msg.upgrade.ok": "升级完成：%1$s → Lv %2$s",
 
   "voidcore.msg.panel.unbound": "这块面板还没有绑定任何发电核心：先右键一个发电核心。",

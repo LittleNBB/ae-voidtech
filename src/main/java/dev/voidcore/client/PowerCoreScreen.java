@@ -5,6 +5,8 @@ import dev.voidcore.compat.mekanism.MekanismCompat;
 import dev.voidcore.logic.Upgrade;
 import dev.voidcore.logic.UpgradeTree;
 import dev.voidcore.upgrade.client.ClientTreeState;
+import net.minecraft.resources.ResourceLocation;
+import net.neoforged.neoforge.network.PacketDistributor;
 import dev.voidcore.menu.PowerCoreMenu;
 import java.util.List;
 import java.util.Locale;
@@ -258,7 +260,7 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
             // 而不是「按旧下标购买」（用户裁决 §3）。
             final int slot = i;
             UpgradeButton button = new UpgradeButton(this.leftPos + BTN_X, y - 1, BTN_W, BTN_H,
-                    upgradeLabel(node, slot), b -> this.onUpgradeClick(slot));
+                    upgradeLabel(node, slot), b -> this.onUpgradeClick(node));
             this.upgradeButtons[i] = button;
             this.addRenderableWidget(button);
         }
@@ -350,12 +352,24 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
                 .toList();
     }
 
-    /** 按钮点击：交给服务端的 {@link PowerCoreMenu#clickMenuButton} 处理，不做任何本地预测。 */
-    private void onUpgradeClick(int nodeIndex) {
+    /**
+     * 按钮点击：发**购买请求包**（不是 clickMenuButton）。
+     *
+     * <p>包里的节点身份用 {@code ResourceLocation}（稳定），并带上当前 generation。
+     * 服务端先比 generation，不等就拒绝并提示刷新 —— 这样「/reload 后旧界面点了旧槽位」
+     * 不会被解析成另一个节点（用户审查 §1）。</p>
+     */
+    private void onUpgradeClick(Upgrade node) {
         if (this.minecraft == null || this.minecraft.gameMode == null) {
             return;
         }
-        this.minecraft.gameMode.handleInventoryButtonClick(this.menu.containerId, nodeIndex);
+        // generation 取自客户端快照：它代表「我看到的是第几版」。
+        // 如果这期间服务端 /reload 过，服务端的 generation 会更大，请求会被拒。
+        int generation = ClientTreeState.snapshot().generation();
+        ResourceLocation nodeId = ResourceLocation.fromNamespaceAndPath(
+                VoidCore.MODID, node.id());
+        PacketDistributor.sendToServer(
+                new dev.voidcore.upgrade.net.UpgradeBuyRequestPayload(generation, nodeId));
     }
 
     /** 按钮文案：{@code 升级 1/3}，满级显示「已满级」（等级来自 ContainerData，不本地猜）。 */

@@ -279,6 +279,26 @@ public class PowerCoreMenu extends AbstractContainerMenu {
      *
      * @return {@code true} = 升级成功（vanilla 用它决定是否需要额外同步）
      */
+    /**
+     * 供购买请求处理器取「玩家当前真正打开的核心」。
+     *
+     * <p><b>为什么从菜单反查而不是从包里传坐标</b>：包里的坐标是客户端可控的，
+     * 那等于允许远程升级任意方块实体。这里返回的 {@code core} 只在这个菜单
+     * 服务端注册时被赋过值，客户端无法伪造。</p>
+     *
+     * @return 服务端菜单对应的核心；客户端菜单或已失效时返回 {@code null}
+     */
+    @Nullable
+    public PowerCoreBlockEntity getCoreForPurchase() {
+        if (this.core == null || this.core.isRemoved()) {
+            return null;
+        }
+        if (!this.core.getBlockPos().equals(this.corePos)) {
+            return null;   // 核心被移动过：绑定已失效
+        }
+        return this.core;
+    }
+
     @Override
     public boolean clickMenuButton(Player player, int id) {
         if (player == null || this.core == null) {
