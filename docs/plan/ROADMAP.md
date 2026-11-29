@@ -385,6 +385,16 @@
 | **三时代 / 白洞形态 / 破坏基岩** | ROADMAP §5.3 | 无设计、无代码 |
 | **`ContactGrowthModel` 策略接口** | `MODIFIER_ARCHITECTURE.md` §2.7 | Step 3a **没做**这个接口，`contactTarget` 直接用公式。若将来要换曲线模型，才需要它 |
 
+### 6.9 已确诊的设计债（审队列时发现，未修）
+
+> 这两条是开发「自动升级队列」时做 AE2 / 成本语义核验**顺带查出**的既有缺陷。
+> 不属于队列范围，队列侧严格复用现有语义、不擅自改，故单独记账。
+
+| # | 设计债 | 现状（已源码核实） | 影响 | 何时处理 |
+|---|---|---|---|---|
+| 1 | **Tag 成本是 AND 语义，不是 OR** | `UpgradeCost.expandOne`（`UpgradeCost.java:121-142`）把 tag 展开成**每个成员各 count 个**的 `ItemStack`，`Payments.payFromMe`（`:133-147`）与 `planInventoryPayment`（`:314-339`）都**逐项要求全够**。所以 `c:gems/diamond ×56` 若该 tag 有钻石与钻石矿石两个成员，玩家必须**同时**交 56 钻石 + 56 钻石矿石 | 现有 142 节点里 `c:gems/diamond`（60+ 处）、`c:blocks/iron`、`c:dusts/redstone`、`c:gems/quartz`、`c:ingots/netherite` 大量使用。**这些升级在实机上可能根本买不起**（多成员 tag 场景） | 独立改动：`UpgradeCost` + `Payments` + `gen_tree.py` 数据。**不要塞进队列开发** |
+| 2 | **AE2 合成产物可能被丢弃** | `CraftingCpuLogic.pushItems`（`:290-300`）调 `job.link.insert(...)` 后**忽略返回值**，源码注释自认「we ignore any remainder... the job can be marked as finished even if some items were not actually inserted」。standalone 单（`requester == null`）时 `CraftingLink.insert` 直接 `return 0`，**产物凭空消失** | 任何走 AE2 自动合成的功能都可能丢物。队列侧必须自建持久化产物缓冲区才能安全 | 队列阶段 2 一并解决（缓冲区方案已定案），但**其他将来要用 AE2 合成的地方都要注意** |
+
 
 `qReference = 64 个/tick = 1280 个/秒`。实测原版漏斗约 **2.5 个/秒**，
 对应 `C_target ≈ 12.5%` —— **漏斗场景永远到不了满联系度**。
