@@ -4,7 +4,7 @@ import dev.voidcore.VoidCore;
 import dev.voidcore.compat.mekanism.MekanismCompat;
 import dev.voidcore.logic.Upgrade;
 import dev.voidcore.logic.UpgradeCost;
-import dev.voidcore.logic.UpgradeTree;
+import dev.voidcore.logic.NodeIds;
 import dev.voidcore.upgrade.client.ClientTreeState;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -378,9 +378,9 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
                 // 数据包里 enabled=false 的节点不参与购买（等价于旧 isLocked 的 idle/module）
                 .filter(dev.voidcore.upgrade.UpgradeNode::enabled)
                 .filter(node -> hasMekanism
-                        || !UpgradeTree.CHEMICAL_INPUT.equals(node.id()))
+                        || !NodeIds.CHEMICAL_INPUT.equals(node.id()))
                 .filter(node -> hasMekanism
-                        || !UpgradeTree.NUCLEAR_INPUT.equals(node.id()))
+                        || !NodeIds.NUCLEAR_INPUT.equals(node.id()))
                 // 转成 GUI 使用的 Upgrade：等级上限与成本**都来自数据包**（M2-044）。
                 //
                 // 旧写法用 placeholderCostsForMigration 造占位成本，导致 GUI 与服务端
@@ -391,7 +391,10 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
                 // 注意 UpgradeCost.ofEntries 是惰性的（标签要等服务端启动后才绑完），
                 // 客户端只拿它显示「要求什么」，绝不调 items() 做展开 ——
                 // 客户端没有标签绑定上下文，展开必然为空。
-                .map(node -> Upgrade.of(node.id(), node.maxLevel(),
+                // Phase 3：数据包节点是一次性购买，等级上限恒为 1。
+                // 这里仍构造旧的 Upgrade 类型（它被本屏的既有绘制逻辑复用），
+                // 但 maxLevel 传 1 —— 于是「升级 1/3」的文案自动退化成「已购买」。
+                .map(node -> Upgrade.of(node.id(), 1,
                         buildDisplayCosts(node),
                         node.enabled(), node.nameKey()))
                 .sorted(java.util.Comparator.comparing(Upgrade::id))
@@ -460,21 +463,26 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
         ResourceLocation nodeId = ResourceLocation.fromNamespaceAndPath(
                 VoidCore.MODID, node.id());
         // 与服务端同口径的「我以为现在几级」：取菜单同步的等级槽，不做本地推算。
-        int expectedLevel = this.menu.getData(PowerCoreMenu.DATA_LEVEL_0 + slot);
+        int expectedLevel = this.menu.purchasedOf(slot);
         PacketDistributor.sendToServer(
                 new dev.voidcore.upgrade.net.UpgradeBuyRequestPayload(
                         generation, nodeId, expectedLevel));
     }
 
-    /** 按钮文案：{@code 升级 1/3}，满级显示「已满级」（等级来自 ContainerData，不本地猜）。 */
+    /**
+     * 按钮文案：未买 =「购买」，已买 =「已购买」（状态来自 ContainerData，不本地猜）。
+     *
+     * <p>Phase 3：节点一次可买，所以只有两态。{@code max} 恒为 1，
+     * 旧实现里的「升级 1/3」这类进度文案不再出现。</p>
+     */
     private Component upgradeLabel(Upgrade node, int slot) {
-        // 按**槽位号**读等级：服务端 CoreData 与客户端 visibleNodes 用同一个排序规则，
+        // 按**节点下标**读状态：服务端 CoreData 与客户端 visibleNodes 用同一个排序规则，
         // 同一个 slot 指向同一个节点。旧写法 indexOf 用的是已废弃的全表下标。
-        int level = this.menu.getData(PowerCoreMenu.DATA_LEVEL_0 + slot);
-        int max = node.maxLevel();
-        return level >= max
+        // Phase 4：purchasedOf 内部做位解包，不要改回 getData(DATA_LEVEL_0 + slot)。
+        int purchased = this.menu.purchasedOf(slot);
+        return purchased >= 1
                 ? Component.translatable("gui.voidcore.upgrade.max")
-                : Component.translatable("gui.voidcore.upgrade.button", level, max);
+                : Component.translatable("gui.voidcore.upgrade.button");
     }
 
     // ---- 绘制 -----------------------------------------------------------------------------
@@ -625,10 +633,14 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
             Upgrade node = this.visibleNodes.get(i);
             // 等级数据槽按**槽位号**索引：服务端 CoreData 也按同一个排序后的 all() 解析，
             // 所以两边用同一个 i 就是对上的。不能再走 indexOf（那是旧硬编码表的下标）。
-            int level = this.menu.getData(PowerCoreMenu.DATA_LEVEL_0 + i);
+            int level = this.menu.purchasedOf(i);
             int rowY = y + ROW_Y + i * ROW_STEP;
 
-            Component lv = Component.translatable("gui.voidcore.upgrade.lv", level, node.maxLevel());
+            // Phase 3：状态是「买/没买」两态，不是等级。
+            // `lv` 的文案已改成「已购买」，所以这里传什么参数都不会显示出来 ——
+            // 但**不要**因此把它简化成一个常量 Component：将来若恢复多级显示，
+            // 这里仍是唯一要改的地方（keeps the seam）。
+            Component lv = Component.translatable("gui.voidcore.upgrade.lv");
             int lvWidth = this.font.width(lv);
             int lvX = LV_RIGHT - lvWidth;
 
@@ -747,7 +759,7 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
                 continue;
             }
             Upgrade node = this.visibleNodes.get(i);
-            int level = this.menu.getData(PowerCoreMenu.DATA_LEVEL_0 + i);
+            int level = this.menu.purchasedOf(i);
             boolean maxed = level >= node.maxLevel();
             button.active = !maxed;
             if (button instanceof UpgradeButton upgradeButton) {

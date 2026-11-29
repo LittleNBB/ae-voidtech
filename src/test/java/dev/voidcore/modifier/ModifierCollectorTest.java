@@ -91,14 +91,14 @@ class ModifierCollectorTest {
         }
 
         @Test
-        @DisplayName("3 级 contact 节点：ADD 按 value × level 展开 → 1.5")
+        @DisplayName("contact 节点已购买：ADD 只贡献一份 → 0.5（Phase 3 一次性购买）")
         void contactLevelThree() {
             List<FactorContribution> cs = ModifierCollector.collectContributionsWith(
                     id -> "contact".equals(id) ? 3 : 0, List.of(contactNode()), Set.of());
 
             assertEquals(1, cs.size());
-            assertEquals(1.5D, cs.get(0).value(), 1.0E-12D,
-                    "3 级 × 0.5 = 1.5（ADD 的等级语义是线性）");
+            assertEquals(0.5D, cs.get(0).value(), 1.0E-12D,
+                    "一次性购买只贡献一份；残留的 3 级不得变成 1.5");
         }
 
         @Test
@@ -167,16 +167,17 @@ class ModifierCollectorTest {
     class Merging {
 
         @Test
-        @DisplayName("contact 3 级：B_C = 1.5，M_C = 1 + 1.5 = 2.5")
+        @DisplayName("contact 已购买：B_C = 0.5，M_C = 1 + 0.5 = 1.5（Phase 3）")
         void contactBonusMergesToTwoPointFive() {
             List<FactorContribution> cs = ModifierCollector.collectContributionsWith(
                     id -> 3, List.of(contactNode()), Set.of());
             FactorMerger.Result merged = ModifierCollector.merge(cs, false);
 
             double bC = merged.get(FactorRegistry.OUTPUT_CONTACT_BONUS);
-            assertEquals(1.5D, bC, 1.0E-12D);
-            assertEquals(2.5D, 1.0D + bC, 1.0E-12D,
-                    "M_C = 1 + B_C = 2.5，这是「满级 contact 输出 641」的来源");
+            assertEquals(0.5D, bC, 1.0E-12D,
+                    "一次性购买只贡献一份 0.5（残留的 3 级不再线性放大）");
+            assertEquals(1.5D, 1.0D + bC, 1.0E-12D,
+                    "M_C = 1 + B_C = 1.5");
         }
 
         @Test
@@ -186,8 +187,10 @@ class ModifierCollectorTest {
                     id -> 3, List.of(contactNode(), outputNode()), Set.of());
             FactorMerger.Result merged = ModifierCollector.merge(cs, false);
 
-            assertEquals(1.5D, merged.get(FactorRegistry.OUTPUT_CONTACT_BONUS), 1.0E-12D);
-            assertEquals(1.5D, merged.get(FactorRegistry.OUTPUT_MULTIPLIER_BONUS), 1.0E-12D);
+            assertEquals(0.5D, merged.get(FactorRegistry.OUTPUT_CONTACT_BONUS), 1.0E-12D,
+                    "Phase 3：各贡献一份 0.5");
+            assertEquals(0.5D, merged.get(FactorRegistry.OUTPUT_MULTIPLIER_BONUS), 1.0E-12D,
+                    "两个独立因子各拿一份，互不干扰");
         }
 
         @Test
@@ -237,7 +240,7 @@ class ModifierCollectorTest {
             return new CalculationContext(
                     64.0D, 10.0D, 0.0D, 1.0D, 1.0D,
                     0.005D, 200, 20000,
-                    1.0D,
+                    1.0D, 20.0D,
                     merged.get(FactorRegistry.OUTPUT_BASE_AE),
                     merged.get(FactorRegistry.OUTPUT_MAX_VOID_ENERGY),
                     merged.get(FactorRegistry.OUTPUT_CONTACT_BONUS),

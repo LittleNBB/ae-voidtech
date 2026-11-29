@@ -61,3 +61,18 @@ libs/*.jar
 # Python 缓存（tools/*.py 的字节码）
 __pycache__/
 *.pyc
+
+# ---- 升级树布局诊断的中间产物 ----------------------------------------------
+# 这些都是「跑了脚本就重新生成」的机器产物，不是需要长期保留的资料。
+# 生成方式见 PHASE1_LAYOUT_OPTIMIZATION.md §10。
+#
+# 定制导出的布局数据（LayoutDumpTest 的输出，供 render_layout.py 画图）
+layout_dump*.json
+# 布局预览图（临时看图用；要长期留的可手工复制到 docs/ 再提交）
+tree_*.png
+# gen_tree.py 生成的 lang 片段（已合并进 assets/voidcore/lang/*.json，
+# 这两个文件只是中间产物；保留规则是因为它们每次都被完整重写）
+_lang_zh.json
+_lang_en.json
+# measure_tree.py --json 的输出
+baseline_metrics.json

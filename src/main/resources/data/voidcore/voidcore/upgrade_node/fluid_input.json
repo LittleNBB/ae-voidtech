@@ -1,24 +1,24 @@
 {
   "schema_version": 1,
-  "layer": 2,
+  "layer": 4,
   "kind": "system",
-  "role": "mainline",
+  "role": "branch",
   "pacing": "minor_unlock",
-  "max_level": 1,
   "category": "convenience",
   "enabled": true,
-  "note": "解锁流体输入：资源类型扩展，不算主要机制（成本为占位值）",
+  "note": "流体灌注：解锁流体输入，资源类型扩展（机制节点）",
   "costs": [
-    { "tag": "c:ingots/copper", "count": 16 }
+    {
+      "tag": "c:gems/diamond",
+      "count": 24
+    }
   ],
   "prerequisites": {
     "all": [
       "ae_extract"
     ],
     "any": [],
-    "groups": [],
-    "not": []
+    "groups": []
   },
   "era": 1
 }
-

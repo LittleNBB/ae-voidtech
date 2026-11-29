@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 4,
+  "kind": "numeric",
+  "role": "branch",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "虚空共鸣 4：虚空基数 +79.36",
+  "effects": [
+    {
+      "factor": "voidcore:output.max_void_energy",
+      "op": "add",
+      "value": 79.36
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:ingots/netherite",
+      "count": 15
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "void_3"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

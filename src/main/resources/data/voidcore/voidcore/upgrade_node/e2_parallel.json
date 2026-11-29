@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "layer": 11,
+  "kind": "system",
+  "role": "junction",
+  "pacing": "major_mechanism",
+  "category": "throughput",
+  "enabled": true,
+  "note": "并行吞噬通道：同时处理多条输入（机制节点）",
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 80
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "e2h_thr_batch_1"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 2
+}

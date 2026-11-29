@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 6,
+  "kind": "numeric",
+  "role": "branch",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "保底强化 3：保底发电 +9.28",
+  "effects": [
+    {
+      "factor": "voidcore:output.base_ae",
+      "op": "add",
+      "value": 9.28
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:ingots/netherite",
+      "count": 12
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "pbasebr_2"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

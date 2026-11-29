@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "layer": 5,
+  "kind": "numeric",
+  "role": "junction",
+  "pacing": "numeric_progression",
+  "category": "convenience",
+  "enabled": true,
+  "note": "输出与虚空合流：同时获得多种加成",
+  "effects": [
+    {
+      "factor": "voidcore:output.multiplier_bonus",
+      "op": "add",
+      "value": 0.29
+    },
+    {
+      "factor": "voidcore:output.max_void_energy",
+      "op": "add",
+      "value": 74.24
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:blocks/iron",
+      "count": 12
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "out_4",
+      "void_4"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

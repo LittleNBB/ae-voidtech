@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 12,
+  "kind": "numeric",
+  "role": "sub_branch",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "急速推进 3：效果值 0.82",
+  "effects": [
+    {
+      "factor": "voidcore:throughput.interval_remaining",
+      "op": "multiply_raw",
+      "value": 0.82
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 64
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "e2h_thr_fast_2"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 2
+}

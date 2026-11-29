@@ -32,9 +32,7 @@ import org.jetbrains.annotations.Nullable;
  *     "groups": [ { "nodes": ["a", "b", "c"], "min_required": 2 } ],
  *     "not":   ["voidcore:forbidden"]
  *   },
- *   "max_level": 3,
- *   "costs": [ { "item": "minecraft:flint", "count": 8 },
- *              { "tag": "c:ingots/copper", "count": 16 } ],
+ *   "costs": [ { "item": "minecraft:flint", "count": 8 } ],
  *   "enabled": true,
  *   "era": 1,
  *   "era_entry": "voidcore:era1/entry",
@@ -56,7 +54,7 @@ import org.jetbrains.annotations.Nullable;
  * 「节点莫名换了形状」这种极难排查的问题。</p>
  *
  * <p><b>默认值</b>（在 Codec 侧声明，与 {@link UpgradeNode} 紧凑构造器互补，互不冲突）：
- * {@code enabled=true} / {@code max_level=1} / {@code note=""} / {@code costs=[]} /
+ * {@code enabled=true} / {@code note=""} / {@code costs=[]} /
  * 所有列表缺省为空表 / {@code min_required} 缺省 1。紧凑构造器只负责 {@code note}/{@code source} 的 null 兜底
  * 与列表 {@code copyOf} 规范化，<b>不碰</b> {@code kind}/{@code role}/{@code pacing}
  * （它们不是「有默认值」的字段，是「必须有值」的字段），所以这里必须强制它们存在。</p>
@@ -99,7 +97,9 @@ public final class UpgradeNodeCodec {
             // 只解析 ResourceLocation，不查注册表，所以裸 JsonOps 下也能工作。
             dev.voidcore.logic.CostEntry.CODEC.listOf()
                     .optionalFieldOf("costs", List.of()).forGetter(UpgradeNode::costs),
-            Codec.INT.optionalFieldOf("max_level", 1).forGetter(UpgradeNode::maxLevel),
+            // Phase 3：max_level 已退役。节点一次可买，"等级上限"这个概念不存在了。
+            // 这里**不再声明**该字段：旧 JSON 里多出的 "max_level" 会被 DFU 忽略
+            // （RecordCodecBuilder 不拒绝未知字段），所以旧数据包仍能加载。
             Codec.BOOL.optionalFieldOf("enabled", true).forGetter(UpgradeNode::enabled),
             Codec.INT.optionalFieldOf("era").forGetter(node -> Optional.ofNullable(node.era())),
             Codec.STRING.optionalFieldOf("era_entry").forGetter(node -> Optional.ofNullable(node.eraEntry())),
@@ -145,7 +145,9 @@ public final class UpgradeNodeCodec {
                         buf.writeVarInt(group.minRequired());
                     }
                     writeStringList(buf, node.notNodes());
-                    buf.writeVarInt(node.maxLevel());
+                    // Phase 3：max_level 已从线格式删除（节点一次可买）。
+                    // ⚠ 这里必须与 UpgradeTreeSyncPayload.NODE_CODEC 的读写**逐字节一致**，
+                    // 否则客户端会把 enabled 的布尔当成本节点的其它字段读，整包串位。
                     buf.writeBoolean(node.enabled());
                     buf.writeBoolean(node.era() != null);
                     if (node.era() != null) {
@@ -192,7 +194,7 @@ public final class UpgradeNodeCodec {
                         groups.add(new UpgradeNode.PrereqGroup(nodes, minRequired));
                     }
                     List<String> notNodes = readStringList(buf);
-                    int maxLevel = buf.readVarInt();
+                    // Phase 3：max_level 已从线格式删除，这里不再读。
                     boolean enabled = buf.readBoolean();
                     Integer era = buf.readBoolean() ? Integer.valueOf(buf.readVarInt()) : null;
                     String eraEntry = readNullableUtf(buf);
@@ -207,7 +209,7 @@ public final class UpgradeNodeCodec {
                     String categoryRaw = readNullableUtf(buf);
                     // source 传 null：紧凑构造器补 "builtin"（加载层之后按来源覆写）。
                     return new UpgradeNode(id, layer, kind, role, pacing, all, any, groups,
-                            notNodes, costs, maxLevel, enabled, era, eraEntry, note, null,
+                            notNodes, costs, enabled, era, eraEntry, note, null,
                             effects, categoryRaw);
                 }
             };
@@ -223,7 +225,6 @@ public final class UpgradeNodeCodec {
                                       UpgradeNode.Pacing pacing,
                                       Prereqs prereqs,
                                       List<dev.voidcore.logic.CostEntry> costs,
-                                      int maxLevel,
                                       boolean enabled,
                                       Optional<Integer> era,
                                       Optional<String> eraEntry,
@@ -235,7 +236,7 @@ public final class UpgradeNodeCodec {
         // 解析成枚举用 node.category()，校验器用它判断合法性。
         return new UpgradeNode(id, layer, kind, role, pacing,
                 prereqs.all(), prereqs.any(), prereqs.groups(), prereqs.not(),
-                costs, maxLevel, enabled, era.orElse(null), eraEntry.orElse(null), note, null,
+                costs, enabled, era.orElse(null), eraEntry.orElse(null), note, null,
                 effects, categoryRaw.orElse(null));
     }
 
@@ -284,7 +285,7 @@ public final class UpgradeNodeCodec {
         // 零 DFU，没有任何测试真的解析过 JSON）。加字段时务必同步这里。
         return new UpgradeNode(id, n.layer(), n.kind(), n.role(), n.pacing(),
                 n.all(), n.any(), n.groups(), n.notNodes(), n.costs(),
-                n.maxLevel(), n.enabled(), n.era(), n.eraEntry(),
+                n.enabled(), n.era(), n.eraEntry(),
                 n.note(), n.source(), n.effects(), n.categoryRaw());
     }
 

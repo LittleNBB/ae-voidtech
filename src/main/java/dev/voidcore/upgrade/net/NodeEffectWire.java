@@ -38,8 +38,15 @@ public final class NodeEffectWire {
      * <h2>为什么是 32（2026-11-29 从 1024 收紧）</h2>
      * <p>一条 effect 的线字节数：{@code writeUtf(factorId)} 最长 31 字符 →
      * 1 字节长度前缀 + 31 = 32；{@code writeBoolean} 存在位 1；{@code writeUtf(op)}
-     * 最长 9 字符（{@code multiply} / {@code override}）→ 1 + 9 = 10；{@code writeDouble} 8。
-     * 合计约 <b>49 字节/条</b>，32 条 ≈ <b>1.6 KB/节点</b>。</p>
+     * 最长 <b>12</b> 字符（{@code multiply_raw}）→ 1 + 12 = 13；{@code writeDouble} 8。
+     * 合计约 <b>54 字节/条</b>，32 条 ≈ <b>1.7 KB/节点</b>。</p>
+     *
+     * <p><b>为什么 op 长度从 9 改成 12（Phase 1）</b>：引入 {@code MULTIPLY_RAW} 后，
+     * 最长的 op 字符串从 {@code multiply}/{@code override}（9）变成
+     * {@code multiply_raw}（12）。预算按「最长 9」算是<b>错的</b>，会让
+     * 「32 条 effect 的最坏节点」实际比估算大 32×3 = 96 字节。
+     * 这本身不足以撞破上限，但预算文档必须与代码一致 ——
+     * 否则将来据此上调 MAX_EFFECTS 或 MAX_NODES 时会算错。</p>
      *
      * <p>若沿用 1024：单节点就能到 ~50 KB，与 {@code UpgradeTreeSyncPayload.MAX_NODES}
      * 相乘直接撞破 Minecraft 的 2 MiB 包上限 —— 而且撞破的是<b>编码侧</b>，

@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 5,
+  "kind": "numeric",
+  "role": "branch",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "虚空共鸣 5：保底发电 +10.56",
+  "effects": [
+    {
+      "factor": "voidcore:output.base_ae",
+      "op": "add",
+      "value": 10.56
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:ingots/netherite",
+      "count": 18
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "void_4"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

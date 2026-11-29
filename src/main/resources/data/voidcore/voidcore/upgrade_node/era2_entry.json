@@ -1,29 +1,27 @@
 {
   "schema_version": 1,
-  "layer": 5,
+  "layer": 8,
   "kind": "system",
   "role": "junction",
   "pacing": "milestone",
-  "max_level": 1,
   "category": "convenience",
   "enabled": true,
-  "note": "时代Ⅱ入口：两条主干达标 + AE汲取或输出二选一（成本为占位值）",
+  "note": "时代Ⅱ入口：时代Ⅰ三组收束全部达成",
   "costs": [
-    { "tag": "c:gems/diamond", "count": 8 }
+    {
+      "tag": "c:gems/diamond",
+      "count": 56
+    }
   ],
   "prerequisites": {
     "all": [
-      "bandwidth",
-      "contact"
+      "j_all_a",
+      "j_void_b2",
+      "j_top"
     ],
-    "any": [
-      "ae_extract",
-      "output"
-    ],
-    "groups": [],
-    "not": []
+    "any": [],
+    "groups": []
   },
   "era": 2,
   "era_entry": "era2_entry"
 }
-

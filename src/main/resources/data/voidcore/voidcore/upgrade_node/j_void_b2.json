@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "layer": 7,
+  "kind": "numeric",
+  "role": "junction",
+  "pacing": "numeric_progression",
+  "category": "convenience",
+  "enabled": true,
+  "note": "虚空回响与输出共振合流：同时获得多种加成",
+  "effects": [
+    {
+      "factor": "voidcore:output.max_void_energy",
+      "op": "add",
+      "value": 74.24
+    },
+    {
+      "factor": "voidcore:output.efficiency",
+      "op": "add",
+      "value": 0.174
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:blocks/iron",
+      "count": 20
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "voidb2_2",
+      "outb2_2"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

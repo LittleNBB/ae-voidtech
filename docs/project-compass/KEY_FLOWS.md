@@ -1,10 +1,10 @@
 # KEY_FLOWS · void-core 关键流程
 
-> **生成时间**：2026-11-29T10:23:15.160Z ｜ **项目**：`void-core` ｜ **工具版本**：dsh-project-compass@0.1.2
+> **生成时间**：2026-11-29T15:32:44.859Z ｜ **项目**：`void-core` ｜ **工具版本**：dsh-project-compass@0.1.2
 > **证据口径**：文件级事实标注真实静态证据（`path:line` / `path#symbol`，整文件级引用统一记为 `path:1`）；**聚合类数字**（规模、计数、环数、语言分布等）只标注数据来源（`project-compass.json` / `.project-compass/scan.json`），不借用源文件当证据。无证据的推断显式标注"未验证"。
 > **LLM 参与**：否 —— 本报告全部结论来自静态证据，未调用 LLM
 > **验证器**：丢弃 0 条无静态证据支撑的声明。
-> **数据来源**：IR：模块 39 / 文件 194 / 符号 4366 / 路由 0；流程 14 条；扫描告警 2 条。
+> **数据来源**：IR：模块 42 / 文件 357 / 符号 5832 / 路由 0；流程 14 条；扫描告警 2 条。
 
 > 流程由入口（路由/CLI/事件）出发，沿调用与导入关系展开；每一步都标注位置与证据，未能解析的步骤显式说明。
 
@@ -12,22 +12,76 @@
 
 | # | 流程 | 类型 | 入口 | 步骤数 | 未绑定符号步骤 | 置信度 | 数据来源 / 入口证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 程序入口：tools/CheckMekanismIsolation.java | cli | `tools/CheckMekanismIsolation.java:48` | 5 | 0 | high | 来自流程分析（project-compass.json:flows）；入口文件 `tools/CheckMekanismIsolation.java:48` |
-| 2 | CLI 入口：tools/crosscheck_validators.py | cli | `tools/crosscheck_validators.py:299` | 5 | 0 | high | 来自流程分析（project-compass.json:flows）；入口文件 `tools/crosscheck_validators.py:299` |
-| 3 | CLI 入口：tools/gen_textures.py | cli | `tools/gen_textures.py:354` | 10 | 0 | high | 来自流程分析（project-compass.json:flows）；入口文件 `tools/gen_textures.py:354` |
-| 4 | CLI 入口：tools/render_dag_sample.py | cli | `tools/render_dag_sample.py:74` | 2 | 0 | medium | 来自流程分析（project-compass.json:flows）；入口文件 `tools/render_dag_sample.py:74` |
-| 5 | CLI 入口：tools/render_energy_charts.py | cli | `tools/render_energy_charts.py:756` | 2 | 0 | medium | 来自流程分析（project-compass.json:flows）；入口文件 `tools/render_energy_charts.py:756` |
-| 6 | CLI 入口：tools/render_gui_preview.py | cli | `tools/render_gui_preview.py:206` | 2 | 0 | medium | 来自流程分析（project-compass.json:flows）；入口文件 `tools/render_gui_preview.py:206` |
-| 7 | 公开 API：values | library | `src/main/java/dev/voidcore/upgrade/UpgradeTreeValidator.java:1251` | 1 | 0 | low | 来自流程分析（project-compass.json:flows）；入口文件 `src/main/java/dev/voidcore/upgrade/UpgradeTreeValidator.java:1251` |
+| 1 | CLI 入口：diag_crossings.py | cli | `diag_crossings.py:289` | 2 | 0 | medium | 来自流程分析（project-compass.json:flows）；入口文件 `diag_crossings.py:289` |
+| 2 | CLI 入口：measure_tree.py | cli | `measure_tree.py:22` | 2 | 0 | medium | 来自流程分析（project-compass.json:flows）；入口文件 `measure_tree.py:22` |
+| 3 | 程序入口：tools/CheckMekanismIsolation.java | cli | `tools/CheckMekanismIsolation.java:48` | 5 | 0 | high | 来自流程分析（project-compass.json:flows）；入口文件 `tools/CheckMekanismIsolation.java:48` |
+| 4 | CLI 入口：tools/crosscheck_validators.py | cli | `tools/crosscheck_validators.py:299` | 5 | 0 | high | 来自流程分析（project-compass.json:flows）；入口文件 `tools/crosscheck_validators.py:299` |
+| 5 | CLI 入口：tools/gen_textures.py | cli | `tools/gen_textures.py:354` | 10 | 0 | high | 来自流程分析（project-compass.json:flows）；入口文件 `tools/gen_textures.py:354` |
+| 6 | CLI 入口：tools/render_dag_sample.py | cli | `tools/render_dag_sample.py:74` | 2 | 0 | medium | 来自流程分析（project-compass.json:flows）；入口文件 `tools/render_dag_sample.py:74` |
+| 7 | 公开 API：values | library | `src/main/java/dev/voidcore/upgrade/UpgradeTreeValidator.java:1322` | 1 | 0 | low | 来自流程分析（project-compass.json:flows）；入口文件 `src/main/java/dev/voidcore/upgrade/UpgradeTreeValidator.java:1322` |
 | 8 | 公开 API：UpgradeUnlockEvaluator | library | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:65` | 17 | 0 | high | 来自流程分析（project-compass.json:flows）；入口文件 `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:65` |
-| 9 | 公开 API：merge | library | `src/test/java/dev/voidcore/modifier/FactorMergerTest.java:323` | 1 | 0 | low | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/modifier/FactorMergerTest.java:323` |
-| 10 | 公开 API：evaluate | library | `src/test/java/dev/voidcore/upgrade/UpgradePipelineTest.java:493` | 1 | 0 | low | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/upgrade/UpgradePipelineTest.java:493` |
-| 11 | 公开 API：snapshotOf | library | `src/test/java/dev/voidcore/upgrade/UpgradePipelineTest.java:55` | 1 | 0 | low | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/upgrade/UpgradePipelineTest.java:55` |
-| 12 | 公开 API：assertTrue | library | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:75` | 7 | 0 | high | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:75` |
-| 13 | 公开 API：codes | library | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:54` | 2 | 0 | medium | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:54` |
-| 14 | 公开 API：node | library | `src/test/java/dev/voidcore/upgrade/client/ClientTreeStateTest.java:25` | 1 | 0 | low | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/upgrade/client/ClientTreeStateTest.java:25` |
+| 9 | 公开 API：out | library | `src/test/java/dev/voidcore/modifier/NewFormulaGoldenTest.java:86` | 1 | 0 | low | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/modifier/NewFormulaGoldenTest.java:86` |
+| 10 | 公开 API：codes | library | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:54` | 2 | 0 | medium | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:54` |
+| 11 | 公开 API：node | library | `src/test/java/dev/voidcore/upgrade/client/ClientTreeStateTest.java:25` | 1 | 0 | low | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/upgrade/client/ClientTreeStateTest.java:25` |
+| 12 | 公开 API：byId | library | `src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:259` | 1 | 0 | low | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:259` |
+| 13 | 公开 API：n | library | `src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:36` | 2 | 0 | medium | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:36` |
+| 14 | 公开 API：of | library | `src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:61` | 1 | 0 | low | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:61` |
 
-## 流程 1：程序入口：tools/CheckMekanismIsolation.java
+## 流程 1：CLI 入口：diag_crossings.py
+
+- **类型**：cli ｜ **置信度**：medium
+- **入口**：`diag_crossings.py:289`（符号 `main`）
+- **流程证据**：`diag_crossings.py:289`、`diag_crossings.py:39`、`if __name__ == '__main__' (行 364)`
+
+```mermaid
+sequenceDiagram
+  participant n0 as diag_crossings.py
+  autonumber
+  n0->>n0: main · diag_crossings.py:289 · entry
+  n0->>n0: parents_of · diag_crossings.py:39 · call
+  Note over n0: 置信度 medium；步骤 2/2
+```
+
+### 步骤表
+
+| 序号 | 位置 | 符号 | 作用 | 证据 |
+| --- | --- | --- | --- | --- |
+| 0 | `diag_crossings.py:289` | `main` | 进入流程（经 入口符号） | `diag_crossings.py:289` |
+| 1 | `diag_crossings.py:39` | `parents_of` | 调用下游（经 由 main 调用（调用点 diag_crossings.py:299）） | `diag_crossings.py:39` |
+
+### 置信度与未解析说明
+
+- 置信度：medium（来自流程分析（project-compass.json:flows））
+- 步骤：共 2 步，其中 2 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
+
+## 流程 2：CLI 入口：measure_tree.py
+
+- **类型**：cli ｜ **置信度**：medium
+- **入口**：`measure_tree.py:22`（符号 `measure`）
+- **流程证据**：`measure_tree.py:22`、`measure_tree.py:80`、`if __name__ == '__main__' (行 101)`
+
+```mermaid
+sequenceDiagram
+  participant n0 as measure_tree.py
+  autonumber
+  n0->>n0: measure · measure_tree.py:22 · entry
+  n0->>n0: report · measure_tree.py:80 · call
+  Note over n0: 置信度 medium；步骤 2/2
+```
+
+### 步骤表
+
+| 序号 | 位置 | 符号 | 作用 | 证据 |
+| --- | --- | --- | --- | --- |
+| 0 | `measure_tree.py:22` | `measure` | 进入流程（经 入口符号） | `measure_tree.py:22` |
+| 1 | `measure_tree.py:80` | `report` | 调用下游（经 由 measure 调用（调用点 measure_tree.py:104）） | `measure_tree.py:80` |
+
+### 置信度与未解析说明
+
+- 置信度：medium（来自流程分析（project-compass.json:flows））
+- 步骤：共 2 步，其中 2 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
+
+## 流程 3：程序入口：tools/CheckMekanismIsolation.java
 
 - **类型**：cli ｜ **置信度**：high
 - **入口**：`tools/CheckMekanismIsolation.java:48`（符号 `main`）
@@ -60,7 +114,7 @@ sequenceDiagram
 - 置信度：high（来自流程分析（project-compass.json:flows））
 - 步骤：共 5 步，其中 5 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
 
-## 流程 2：CLI 入口：tools/crosscheck_validators.py
+## 流程 4：CLI 入口：tools/crosscheck_validators.py
 
 - **类型**：cli ｜ **置信度**：high
 - **入口**：`tools/crosscheck_validators.py:299`（符号 `main`）
@@ -94,7 +148,7 @@ sequenceDiagram
 - 置信度：high（来自流程分析（project-compass.json:flows））
 - 步骤：共 5 步，其中 5 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
 
-## 流程 3：CLI 入口：tools/gen_textures.py
+## 流程 5：CLI 入口：tools/gen_textures.py
 
 - **类型**：cli ｜ **置信度**：high
 - **入口**：`tools/gen_textures.py:354`（符号 `main`）
@@ -137,7 +191,7 @@ sequenceDiagram
 - 置信度：high（来自流程分析（project-compass.json:flows））
 - 步骤：共 10 步，其中 10 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
 
-## 流程 4：CLI 入口：tools/render_dag_sample.py
+## 流程 6：CLI 入口：tools/render_dag_sample.py
 
 - **类型**：cli ｜ **置信度**：medium
 - **入口**：`tools/render_dag_sample.py:74`（符号 `draw`）
@@ -164,71 +218,17 @@ sequenceDiagram
 - 置信度：medium（来自流程分析（project-compass.json:flows））
 - 步骤：共 2 步，其中 2 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
 
-## 流程 5：CLI 入口：tools/render_energy_charts.py
-
-- **类型**：cli ｜ **置信度**：medium
-- **入口**：`tools/render_energy_charts.py:756`（符号 `main`）
-- **流程证据**：`tools/render_energy_charts.py:756`、`tools/render_energy_charts.py:730`、`if __name__ == '__main__' (行 795)`
-
-```mermaid
-sequenceDiagram
-  participant n0 as tools/render_energy_charts.py
-  autonumber
-  n0->>n0: main · tools/render_energy_charts.py:756 · entry
-  n0->>n0: report_table_crosscheck · tools/render_energy_charts.py:730 · call
-  Note over n0: 置信度 medium；步骤 2/2
-```
-
-### 步骤表
-
-| 序号 | 位置 | 符号 | 作用 | 证据 |
-| --- | --- | --- | --- | --- |
-| 0 | `tools/render_energy_charts.py:756` | `main` | 进入流程（经 入口符号） | `tools/render_energy_charts.py:756` |
-| 1 | `tools/render_energy_charts.py:730` | `report_table_crosscheck` | 调用下游（经 由 main 调用（调用点 tools/render_energy_charts.py:768）） | `tools/render_energy_charts.py:730` |
-
-### 置信度与未解析说明
-
-- 置信度：medium（来自流程分析（project-compass.json:flows））
-- 步骤：共 2 步，其中 2 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
-
-## 流程 6：CLI 入口：tools/render_gui_preview.py
-
-- **类型**：cli ｜ **置信度**：medium
-- **入口**：`tools/render_gui_preview.py:206`（符号 `main`）
-- **流程证据**：`tools/render_gui_preview.py:206`、`tools/render_gui_preview.py:108`、`if __name__ == '__main__' (行 275)`
-
-```mermaid
-sequenceDiagram
-  participant n0 as tools/render_gui_preview.py
-  autonumber
-  n0->>n0: main · tools/render_gui_preview.py:206 · entry
-  n0->>n0: text · tools/render_gui_preview.py:108 · call
-  Note over n0: 置信度 medium；步骤 2/2
-```
-
-### 步骤表
-
-| 序号 | 位置 | 符号 | 作用 | 证据 |
-| --- | --- | --- | --- | --- |
-| 0 | `tools/render_gui_preview.py:206` | `main` | 进入流程（经 入口符号） | `tools/render_gui_preview.py:206` |
-| 1 | `tools/render_gui_preview.py:108` | `text` | 调用下游（经 由 main 调用（调用点 tools/render_gui_preview.py:233）） | `tools/render_gui_preview.py:108` |
-
-### 置信度与未解析说明
-
-- 置信度：medium（来自流程分析（project-compass.json:flows））
-- 步骤：共 2 步，其中 2 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
-
 ## 流程 7：公开 API：values
 
 - **类型**：library ｜ **置信度**：low
-- **入口**：`src/main/java/dev/voidcore/upgrade/UpgradeTreeValidator.java:1251`（符号 `values`）
-- **流程证据**：`src/main/java/dev/voidcore/upgrade/UpgradeTreeValidator.java:1251`
+- **入口**：`src/main/java/dev/voidcore/upgrade/UpgradeTreeValidator.java:1322`（符号 `values`）
+- **流程证据**：`src/main/java/dev/voidcore/upgrade/UpgradeTreeValidator.java:1322`
 
 ```mermaid
 sequenceDiagram
   participant n0 as "src/main/java/dev/voidcore/upgrade/UpgradeTreeV…"
   autonumber
-  n0->>n0: values · src/main/java/dev/voidcore/upgrade/UpgradeTreeValidator.java:1251 · en…
+  n0->>n0: values · src/main/java/dev/voidcore/upgrade/UpgradeTreeValidator.java:1322 · en…
   Note over n0: 置信度 low；步骤 1/1；该入口没有解析到向下的调用边（可能是薄封装、或调用目标未被静态解析）。
 ```
 
@@ -236,7 +236,7 @@ sequenceDiagram
 
 | 序号 | 位置 | 符号 | 作用 | 证据 |
 | --- | --- | --- | --- | --- |
-| 0 | `src/main/java/dev/voidcore/upgrade/UpgradeTreeValidator.java:1251` | `values` | 进入流程（经 入口符号） | `src/main/java/dev/voidcore/upgrade/UpgradeTreeValidator.java:1251` |
+| 0 | `src/main/java/dev/voidcore/upgrade/UpgradeTreeValidator.java:1322` | `values` | 进入流程（经 入口符号） | `src/main/java/dev/voidcore/upgrade/UpgradeTreeValidator.java:1322` |
 
 ### 置信度与未解析说明
 
@@ -248,16 +248,16 @@ sequenceDiagram
 
 - **类型**：library ｜ **置信度**：high
 - **入口**：`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:65`（符号 `UpgradeUnlockEvaluator`）
-- **流程证据**：`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:65`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:315`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:163`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:424`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:234`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:231`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:172`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:44`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:184`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:190`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:194`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:198`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:70`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:207`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:116`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:91`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:219`
+- **流程证据**：`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:65`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:318`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:163`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:427`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:234`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:231`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:172`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:44`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:184`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:190`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:194`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:198`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:70`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:207`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:116`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:91`、`src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:219`
 
 ```mermaid
 sequenceDiagram
   participant n0 as "src/main/java/dev/voidcore/upgrade/UpgradeUnloc…"
   autonumber
   n0->>n0: UpgradeUnlockEvaluator · src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvalua…
-  n0->>n0: of · src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:315 · call
+  n0->>n0: of · src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:318 · call
   n0->>n0: NodeNotFound · src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:1…
-  n0->>n0: block · src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:424 · ca…
+  n0->>n0: block · src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:427 · ca…
   n0->>n0: Quarantined · src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:23…
   n0->>n0: getNode · src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:231 · …
   n0->>n0: NodeDisabled · src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:1…
@@ -279,39 +279,39 @@ sequenceDiagram
 | 序号 | 位置 | 符号 | 作用 | 证据 |
 | --- | --- | --- | --- | --- |
 | 0 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:65` | `UpgradeUnlockEvaluator` | 进入流程（经 入口符号） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:65` |
-| 1 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:315` | `of` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:104）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:315` |
+| 1 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:318` | `of` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:104）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:318` |
 | 2 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:163` | `NodeNotFound` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:262）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:163` |
-| 3 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:424` | `block` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:262）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:424` |
+| 3 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:427` | `block` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:262）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:427` |
 | 4 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:234` | `Quarantined` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:269）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:234` |
 | 5 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:231` | `getNode` | 读写数据（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:272）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:231` |
 | 6 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:172` | `NodeDisabled` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:280）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:172` |
 | 7 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:44` | `levelOf` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:283）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:44` |
-| 8 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:184` | `LevelMaxed` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:285）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:184` |
-| 9 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:190` | `eraRank` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:298）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:190` |
-| 10 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:194` | `isEraEntry` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:298）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:194` |
-| 11 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:198` | `EraLocked` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:303）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:198` |
-| 12 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:70` | `notNodes` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:311）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:70` |
-| 13 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:207` | `NotConditionActive` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:314）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:207` |
-| 14 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:116` | `effectiveGroups` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:322）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:116` |
-| 15 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:91` | `UnlockResult` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:324）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:91` |
-| 16 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:219` | `GroupNotSatisfied` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:364）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:219` |
+| 8 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:184` | `LevelMaxed` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:288）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:184` |
+| 9 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:190` | `eraRank` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:301）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:190` |
+| 10 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:194` | `isEraEntry` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:301）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:194` |
+| 11 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:198` | `EraLocked` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:306）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:198` |
+| 12 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:70` | `notNodes` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:314）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:70` |
+| 13 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:207` | `NotConditionActive` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:317）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:207` |
+| 14 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:116` | `effectiveGroups` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:325）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:116` |
+| 15 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:91` | `UnlockResult` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:327）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:91` |
+| 16 | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:219` | `GroupNotSatisfied` | 调用下游（经 由 UpgradeUnlockEvaluator 调用（调用点 src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:367）） | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:219` |
 
 ### 置信度与未解析说明
 
 - 置信度：high（来自流程分析（project-compass.json:flows））
 - 步骤：共 17 步，其中 17 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
 
-## 流程 9：公开 API：merge
+## 流程 9：公开 API：out
 
 - **类型**：library ｜ **置信度**：low
-- **入口**：`src/test/java/dev/voidcore/modifier/FactorMergerTest.java:323`（符号 `merge`）
-- **流程证据**：`src/test/java/dev/voidcore/modifier/FactorMergerTest.java:323`
+- **入口**：`src/test/java/dev/voidcore/modifier/NewFormulaGoldenTest.java:86`（符号 `out`）
+- **流程证据**：`src/test/java/dev/voidcore/modifier/NewFormulaGoldenTest.java:86`
 
 ```mermaid
 sequenceDiagram
-  participant n0 as "src/test/java/dev/voidcore/modifier/FactorMerge…"
+  participant n0 as "src/test/java/dev/voidcore/modifier/NewFormulaG…"
   autonumber
-  n0->>n0: merge · src/test/java/dev/voidcore/modifier/FactorMergerTest.java:323 · entry
+  n0->>n0: out · src/test/java/dev/voidcore/modifier/NewFormulaGoldenTest.java:86 · entry
   Note over n0: 置信度 low；步骤 1/1；该入口没有解析到向下的调用边（可能是薄封装、或调用目标未被静态解析）。
 ```
 
@@ -319,7 +319,7 @@ sequenceDiagram
 
 | 序号 | 位置 | 符号 | 作用 | 证据 |
 | --- | --- | --- | --- | --- |
-| 0 | `src/test/java/dev/voidcore/modifier/FactorMergerTest.java:323` | `merge` | 进入流程（经 入口符号） | `src/test/java/dev/voidcore/modifier/FactorMergerTest.java:323` |
+| 0 | `src/test/java/dev/voidcore/modifier/NewFormulaGoldenTest.java:86` | `out` | 进入流程（经 入口符号） | `src/test/java/dev/voidcore/modifier/NewFormulaGoldenTest.java:86` |
 
 ### 置信度与未解析说明
 
@@ -327,94 +327,84 @@ sequenceDiagram
 - 步骤：共 1 步，其中 1 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
 - 生成器备注：该入口没有解析到向下的调用边（可能是薄封装、或调用目标未被静态解析）。
 
-## 流程 10：公开 API：evaluate
+## 流程 10：公开 API：codes
 
-- **类型**：library ｜ **置信度**：low
-- **入口**：`src/test/java/dev/voidcore/upgrade/UpgradePipelineTest.java:493`（符号 `evaluate`）
-- **流程证据**：`src/test/java/dev/voidcore/upgrade/UpgradePipelineTest.java:493`
-
-```mermaid
-sequenceDiagram
-  participant n0 as "src/test/java/dev/voidcore/upgrade/UpgradePipel…"
-  autonumber
-  n0->>n0: evaluate · src/test/java/dev/voidcore/upgrade/UpgradePipelineTest.java:493 · en…
-  Note over n0: 置信度 low；步骤 1/1；该入口没有解析到向下的调用边（可能是薄封装、或调用目标未被静态解析）。
-```
-
-### 步骤表
-
-| 序号 | 位置 | 符号 | 作用 | 证据 |
-| --- | --- | --- | --- | --- |
-| 0 | `src/test/java/dev/voidcore/upgrade/UpgradePipelineTest.java:493` | `evaluate` | 进入流程（经 入口符号） | `src/test/java/dev/voidcore/upgrade/UpgradePipelineTest.java:493` |
-
-### 置信度与未解析说明
-
-- 置信度：low（来自流程分析（project-compass.json:flows））；调用链存在较多未解析跳转，请人工确认
-- 步骤：共 1 步，其中 1 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
-- 生成器备注：该入口没有解析到向下的调用边（可能是薄封装、或调用目标未被静态解析）。
-
-## 流程 11：公开 API：snapshotOf
-
-- **类型**：library ｜ **置信度**：low
-- **入口**：`src/test/java/dev/voidcore/upgrade/UpgradePipelineTest.java:55`（符号 `snapshotOf`）
-- **流程证据**：`src/test/java/dev/voidcore/upgrade/UpgradePipelineTest.java:55`
-
-```mermaid
-sequenceDiagram
-  participant n0 as "src/test/java/dev/voidcore/upgrade/UpgradePipel…"
-  autonumber
-  n0->>n0: snapshotOf · src/test/java/dev/voidcore/upgrade/UpgradePipelineTest.java:55 · e…
-  Note over n0: 置信度 low；步骤 1/1；该入口没有解析到向下的调用边（可能是薄封装、或调用目标未被静态解析）。
-```
-
-### 步骤表
-
-| 序号 | 位置 | 符号 | 作用 | 证据 |
-| --- | --- | --- | --- | --- |
-| 0 | `src/test/java/dev/voidcore/upgrade/UpgradePipelineTest.java:55` | `snapshotOf` | 进入流程（经 入口符号） | `src/test/java/dev/voidcore/upgrade/UpgradePipelineTest.java:55` |
-
-### 置信度与未解析说明
-
-- 置信度：low（来自流程分析（project-compass.json:flows））；调用链存在较多未解析跳转，请人工确认
-- 步骤：共 1 步，其中 1 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
-- 生成器备注：该入口没有解析到向下的调用边（可能是薄封装、或调用目标未被静态解析）。
-
-## 流程 12：公开 API：assertTrue
-
-- **类型**：library ｜ **置信度**：high
-- **入口**：`src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:75`（符号 `assertTrue`）
-- **流程证据**：`src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:75`、`src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:54`、`src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:107`、`src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:273`、`src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:57`、`src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:497`、`src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:530`
+- **类型**：library ｜ **置信度**：medium
+- **入口**：`src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:54`（符号 `codes`）
+- **流程证据**：`src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:54`、`src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:530`
 
 ```mermaid
 sequenceDiagram
   participant n0 as "src/test/java/dev/voidcore/upgrade/UpgradeTreeV…"
   autonumber
-  n0->>n0: assertTrue · src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:7…
-  n0->>n0: codes · src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:54 · c…
-  n0->>n0: graph · src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:107 · …
-  n0->>n0: fan · src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:273 · ca…
-  n0->>n0: errors · src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:57 · …
-  n0->>n0: forks · src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:497 · …
+  n0->>n0: codes · src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:54 · e…
   n0->>n0: validate · src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:530…
-  Note over n0: 置信度 high；步骤 7/7
+  Note over n0: 置信度 medium；步骤 2/2
 ```
 
 ### 步骤表
 
 | 序号 | 位置 | 符号 | 作用 | 证据 |
 | --- | --- | --- | --- | --- |
-| 0 | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:75` | `assertTrue` | 进入流程（经 入口符号） | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:75` |
-| 1 | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:54` | `codes` | 调用下游（经 由 assertTrue 调用（调用点 src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:126）） | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:54` |
-| 2 | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:107` | `graph` | 调用下游（经 由 assertTrue 调用（调用点 src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:126）） | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:107` |
-| 3 | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:273` | `fan` | 调用下游（经 由 assertTrue 调用（调用点 src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:285）） | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:273` |
-| 4 | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:57` | `errors` | 调用下游（经 由 assertTrue 调用（调用点 src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:391）） | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:57` |
-| 5 | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:497` | `forks` | 调用下游（经 由 assertTrue 调用（调用点 src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:504）） | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:497` |
-| 6 | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:530` | `validate` | 调用下游（经 由 codes 调用（调用点 src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:55）） | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:530` |
+| 0 | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:54` | `codes` | 进入流程（经 入口符号） | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:54` |
+| 1 | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:530` | `validate` | 调用下游（经 由 codes 调用（调用点 src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:55）） | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:530` |
 
 ### 置信度与未解析说明
 
-- 置信度：high（来自流程分析（project-compass.json:flows））
-- 步骤：共 7 步，其中 7 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
+- 置信度：medium（来自流程分析（project-compass.json:flows））
+- 步骤：共 2 步，其中 2 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
+
+## 流程 11：公开 API：node
+
+- **类型**：library ｜ **置信度**：low
+- **入口**：`src/test/java/dev/voidcore/upgrade/client/ClientTreeStateTest.java:25`（符号 `node`）
+- **流程证据**：`src/test/java/dev/voidcore/upgrade/client/ClientTreeStateTest.java:25`
+
+```mermaid
+sequenceDiagram
+  participant n0 as "src/test/java/dev/voidcore/upgrade/client/Clien…"
+  autonumber
+  n0->>n0: node · src/test/java/dev/voidcore/upgrade/client/ClientTreeStateTest.java:25 · …
+  Note over n0: 置信度 low；步骤 1/1；该入口没有解析到向下的调用边（可能是薄封装、或调用目标未被静态解析）。
+```
+
+### 步骤表
+
+| 序号 | 位置 | 符号 | 作用 | 证据 |
+| --- | --- | --- | --- | --- |
+| 0 | `src/test/java/dev/voidcore/upgrade/client/ClientTreeStateTest.java:25` | `node` | 进入流程（经 入口符号） | `src/test/java/dev/voidcore/upgrade/client/ClientTreeStateTest.java:25` |
+
+### 置信度与未解析说明
+
+- 置信度：low（来自流程分析（project-compass.json:flows））；调用链存在较多未解析跳转，请人工确认
+- 步骤：共 1 步，其中 1 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
+- 生成器备注：该入口没有解析到向下的调用边（可能是薄封装、或调用目标未被静态解析）。
+
+## 流程 12：公开 API：byId
+
+- **类型**：library ｜ **置信度**：low
+- **入口**：`src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:259`（符号 `byId`）
+- **流程证据**：`src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:259`
+
+```mermaid
+sequenceDiagram
+  participant n0 as "src/test/java/dev/voidcore/upgrade/layout/TreeL…"
+  autonumber
+  n0->>n0: byId · src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:259 · entry
+  Note over n0: 置信度 low；步骤 1/1；该入口没有解析到向下的调用边（可能是薄封装、或调用目标未被静态解析）。
+```
+
+### 步骤表
+
+| 序号 | 位置 | 符号 | 作用 | 证据 |
+| --- | --- | --- | --- | --- |
+| 0 | `src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:259` | `byId` | 进入流程（经 入口符号） | `src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:259` |
+
+### 置信度与未解析说明
+
+- 置信度：low（来自流程分析（project-compass.json:flows））；调用链存在较多未解析跳转，请人工确认
+- 步骤：共 1 步，其中 1 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
+- 生成器备注：该入口没有解析到向下的调用边（可能是薄封装、或调用目标未被静态解析）。
 
 > 只展开前 12 条流程，其余 2 条见 `project-compass.json`。
 
@@ -422,7 +412,7 @@ sequenceDiagram
 
 当自动识别的流程不足时，按下面的顺序手工定位入口（每一步都给出可直接执行的依据）：
 
-1. 从 `profile.entrypoints` 开始：本项目记录了 14 个入口，优先看 `tools/CheckMekanismIsolation.java`（main，证据 public static void main (行 48)）、`tools/crosscheck_validators.py`（cli，证据 if __name__ == '__main__' (行 356)）、`tools/gen_textures.py`（cli，证据 if __name__ == '__main__' (行 392)）。
+1. 从 `profile.entrypoints` 开始：本项目记录了 16 个入口，优先看 `diag_crossings.py`（cli，证据 if __name__ == '__main__' (行 364)）、`measure_tree.py`（cli，证据 if __name__ == '__main__' (行 101)）、`tools/CheckMekanismIsolation.java`（main，证据 public static void main (行 48)）。
 2. IR 中没有路由记录：若项目是 CLI/库，入口在 `main` 导出或命令注册处；若是服务，搜索 `listen` / `createServer` / `app.run` 之类调用。
 3. 从枢纽节点反推：`src/main/java/dev/voidcore/VoidCore.java`、`src/main/java/dev/voidcore/blockentity/PowerCoreBlockEntity.java`、`src/main/java/dev/voidcore/upgrade/UpgradeNode.java` 被依赖最多，通常是流程汇聚点（来自 `graph.metrics.hubs`）。
 4. 用检索兜底：`compass ask <项目> "请求进来之后经过哪些模块？"`，回答会带 `path:line` 引用。

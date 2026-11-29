@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 6,
+  "kind": "numeric",
+  "role": "branch",
+  "pacing": "numeric_progression",
+  "category": "contact",
+  "enabled": true,
+  "note": "联系扩容 3：联系上限 +1.0",
+  "effects": [
+    {
+      "factor": "voidcore:contact.cap_bonus",
+      "op": "add",
+      "value": 1.0
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/quartz",
+      "count": 20
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "capbr_2"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

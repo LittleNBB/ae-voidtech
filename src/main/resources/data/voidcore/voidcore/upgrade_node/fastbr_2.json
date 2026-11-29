@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 6,
+  "kind": "numeric",
+  "role": "mainline",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "急速吞噬 2：批次 +21.6",
+  "effects": [
+    {
+      "factor": "voidcore:throughput.batch_bonus",
+      "op": "add",
+      "value": 21.6
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:dusts/redstone",
+      "count": 18
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "fastbr_1"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

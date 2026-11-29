@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "layer": 13,
+  "kind": "numeric",
+  "role": "junction",
+  "pacing": "numeric_progression",
+  "category": "convenience",
+  "enabled": true,
+  "note": "效率双路合流：同时继承三条支路的加成",
+  "effects": [
+    {
+      "factor": "voidcore:throughput.batch_bonus",
+      "op": "add",
+      "value": 26.4
+    },
+    {
+      "factor": "voidcore:output.multiplier_bonus",
+      "op": "add",
+      "value": 0.33
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:blocks/iron",
+      "count": 24
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "e2h_eff_a_2",
+      "e2h_eff_b_2"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 2
+}

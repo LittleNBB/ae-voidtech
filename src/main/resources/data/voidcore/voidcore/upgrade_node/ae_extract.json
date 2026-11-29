@@ -1,24 +1,24 @@
 {
   "schema_version": 1,
-  "layer": 1,
+  "layer": 3,
   "kind": "system",
-  "role": "mainline",
+  "role": "junction",
   "pacing": "major_mechanism",
-  "max_level": 1,
   "category": "convenience",
   "enabled": true,
-  "note": "解锁从 ME 网络主动抽取：改变核心的供给方式（成本为占位值）",
+  "note": "虚空抽取：解锁从 ME 网络主动抽取，改变核心的供给方式（机制节点）",
   "costs": [
-    { "tag": "c:gems/quartz", "count": 32 }
+    {
+      "tag": "c:gems/diamond",
+      "count": 40
+    }
   ],
   "prerequisites": {
     "all": [
-      "root"
+      "thr_2"
     ],
     "any": [],
-    "groups": [],
-    "not": []
+    "groups": []
   },
   "era": 1
 }
-

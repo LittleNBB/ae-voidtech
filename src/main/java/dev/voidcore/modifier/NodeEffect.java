@@ -15,11 +15,16 @@ import java.util.Objects;
  * <ul>
  *   <li>{@code factor}：<b>必须</b>是 {@link FactorRegistry} 里已注册的 id。
  *       未知 id → 加载期隔离该节点（不是静默忽略）；</li>
- *   <li>{@code op}：{@code add} / {@code multiply} / {@code min} / {@code max} / {@code override}。
+ *   <li>{@code op}：{@code add} / {@code multiply} / {@code multiply_raw} / {@code min}
+ *       / {@code max} / {@code override}。
  *       <b>可省略</b>，省略时用该因子的默认规则；</li>
  *   <li>{@code value}：数值。多级节点按 {@link FactorContribution#forLevel} 的
- *       按操作语义展开（ADD 线性 / MULTIPLY 幂次 / MIN·MAX·OVERRIDE 不乘）。</li>
+ *       按操作语义展开（ADD 线性 / MULTIPLY·MULTIPLY_RAW 幂次 / MIN·MAX·OVERRIDE 不乘）。</li>
  * </ul>
+ *
+ * <p><b>{@code multiply} 与 {@code multiply_raw} 的区别</b>：前者乘 {@code (1+v)}
+ * （写 0.5 = +50%），后者乘 {@code v} 本身（写 0.9 = 变成 0.9 倍）。
+ * 选错不会有任何报错，只会得到差量级的结果 —— 详见 {@link MergeRule#MULTIPLY_RAW}。</p>
  *
  * <h2>不允许的东西（用户硬要求）</h2>
  * <p>「不允许通过 JSON 指定任意 Java 类名、脚本或代码执行入口。」

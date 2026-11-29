@@ -81,6 +81,27 @@ public final class FactorRegistry {
     public static final String CONTACT_RISE_TICKS = id("contact.rise_ticks");
     public static final String CONTACT_DECAY_TICKS = id("contact.decay_ticks");
     public static final String THROUGHPUT_BASE = id("throughput.base");
+    /** 维度 1「批量加成」：Σ基数，加在基础批次上（ADD）。 */
+    public static final String THROUGHPUT_BATCH_BONUS = id("throughput.batch_bonus");
+    /** 维度 2「批次比例」：Σ比例，最终乘数 (1 + Σ)（ADD，**不是复利**）。 */
+    public static final String THROUGHPUT_BATCH_RATIO = id("throughput.batch_ratio");
+    /** 维度 3「间隔剩余」：吞噬间隔 = 基础间隔 × 本值（MULTIPLY_RAW，写 0.9 = 0.9 倍）。 */
+    public static final String THROUGHPUT_INTERVAL_REMAINING =
+            id("throughput.interval_remaining");
+
+    /**
+     * 旧因子 id：吞吐升级的「每级增量」，<b>Phase 2 已退役</b>（不在 REGISTRY 里）。
+     *
+     * <p><b>历史与教训</b>：Phase 0 的 R1 回归就是把它从 REGISTRY 删掉、
+     * 却没同步改 {@code bandwidth.json} 的 effects 造成的 ——
+     * 校验器报 {@code UNKNOWN_FACTOR}(fatal) → 隔离该节点 → 购买闸门报 {@code NO_NODE}
+     * → <b>玩家买不了吞吐升级</b>，且编译通过、无异常日志。</p>
+     *
+     * <p>Phase 2 按正确顺序退役：<b>先把 {@code bandwidth.json} 改成引用
+     * {@code throughput.batch_bonus}，再移除本注册</b>，同一次改动完成。
+     * 保留常量只为让第三方数据包仍写旧名时得到可读的 {@code UNKNOWN_FACTOR} 诊断。</p>
+     */
+    @Deprecated
     public static final String THROUGHPUT_PER_LEVEL = id("throughput.per_level");
     public static final String OUTPUT_MAX_VOID_ENERGY = id("output.max_void_energy");
     public static final String OUTPUT_MULTIPLIER_BONUS = id("output.multiplier_bonus");
@@ -198,24 +219,76 @@ public final class FactorRegistry {
                 "ticks",
                 "满量程下降所需 tick 数（20000 = 1000 秒）。");
 
-        // ---- ① 吞吐 ----------------------------------------------------------------------
-        // ⚠ 注意：throughput.base / per_level 在 Step 1 **不参与计算**。
-        // 现有的带宽计算是 CoreMath.bandwidth(params, bandwidthLevel)，
-        // 由 VoidCoreConfig.Params 提供 base/perLevel。这两个因子的作用是
-        // 为 Step 3 的迁移预留声明（届时 applyEffects 改为往这里贡献）。
-        // Step 1 注册它们但不消费，因此不影响任何现有数值。
-        reg(THROUGHPUT_BASE, FactorDef.FactorType.DOUBLE, 1.0D,
+        // ---- ① 吞吐（Phase 2 / M2-061：三维结构）-------------------------------------------
+        //
+        // 用户 2026-11-29 定案的**三维**结构（不是一个标量）：
+        //
+        //   维度 1  批量加成 batch_bonus      Σ 加法，加在基础批次上
+        //   维度 2  批次比例 batch_ratio      Σ 比例，1 + Σ 后乘上去
+        //   维度 3  间隔剩余 interval_remaining Π 各节点的绝对倍率
+        //
+        //   单次吞吐量 Q_batch = (throughput.base + Σ batch_bonus) × (1 + Σ batch_ratio)
+        //   吞噬间隔   I       = 20t × Π interval_remaining          下限 1t
+        //   吞吐速率   Q_tick  = Q_batch / I
+        //   每秒吞吐   Q_second = Q_batch × 20 / I
+        //
+        // ⚠ 这三个维度**不是**完备定义（用户明确要求记录下来）：
+        //   将来允许继续加入新的吞吐影响因素（例如「并行通道数」「突发倍率」）。
+        //   现在的三个维度只是**当前版本**的全部影响因素，不宣称已封闭。
+        //
+        // 三个因子 + base 的分工（互不重叠）：
+        //     throughput.base               基础批次量（不被节点改，留给配置/模块/时代）
+        //     throughput.batch_bonus        Σ基数：每个节点 +N（ADD，线性累加）
+        //     throughput.batch_ratio        Σ比例：每个节点 +x%（ADD 求和后 1+Σ，**不是复利**）
+        //     throughput.interval_remaining 间隔剩余比例（MULTIPLY_RAW，写 0.9 = 变成 0.9 倍）
+        //
+        // ⚠ 为什么 batch_ratio 用 ADD 而不是 MULTIPLY（Phase 2 修正）：
+        //   用户裁决原文「两个节点各 +10% 应当得到 1.20，不是 1.21」。
+        //   用 MULTIPLY（复利）：(1+0.1)×(1+0.1) = 1.21 —— 多出来的 0.01 是复利效应，
+        //   与「比例相加」的直觉不符。用 ADD 累计 Σ=0.20，再统一 1+Σ = 1.20。
+        //
+        // ⚠ 为什么 interval_remaining 用 MULTIPLY_RAW 而不是 MULTIPLY（Phase 2 修正）：
+        //   MULTIPLY 乘的是 (1+v)，写 0.9 会变成 ×1.9 —— 间隔变长 3.6 倍，荒谬且无报错。
+        //   MULTIPLY_RAW 乘的是 v 本身，写 0.9 就是「变成 0.9 倍」。
+        //   这正是 Phase 1 引入 MULTIPLY_RAW 的目的。
+        reg(THROUGHPUT_BASE, FactorDef.FactorType.DOUBLE, 20.0D,
                 MergeRule.ADD, Set.of(MergeRule.ADD, MergeRule.MULTIPLY,
                         MergeRule.OVERRIDE),
                 0.0D, 1.0E9D, Stage.THROUGHPUT,
-                "items/tick",
-                "基础吞吐量。");
+                "items/event",
+                "基础批次量：每次吞噬的基础个数。默认 20 = 间隔 20t 时恰好 1 个/tick。"
+                        + "这是**测试值**，不是最终平衡设计。");
 
-        reg(THROUGHPUT_PER_LEVEL, FactorDef.FactorType.DOUBLE, 1.0D,
-                MergeRule.ADD, Set.of(MergeRule.ADD, MergeRule.MULTIPLY),
+        reg(THROUGHPUT_BATCH_BONUS, FactorDef.FactorType.DOUBLE, 0.0D,
+                MergeRule.ADD, Set.of(MergeRule.ADD),
                 0.0D, 1.0E9D, Stage.THROUGHPUT,
-                "items/tick/level",
-                "吞吐升级每级增量。");
+                "items",
+                "Σ基数（维度 1）：所有「+N 单次吞吐」节点的累加量，加在 throughput.base 上。"
+                        + "默认 0 = 不加成。");
+
+        reg(THROUGHPUT_BATCH_RATIO, FactorDef.FactorType.DOUBLE, 0.0D,
+                MergeRule.ADD, Set.of(MergeRule.ADD),
+                -0.99D, 1.0E6D, Stage.THROUGHPUT,
+                "ratio",
+                "Σ比例（维度 2）：所有「+x% 单次吞吐」节点的**求和**。"
+                        + "最终乘数为 (1 + Σ)，所以两个 +10% 得到 ×1.20 而不是 ×1.21。"
+                        + "默认 0 = 不加成（1+0 = 1）。");
+
+        reg(THROUGHPUT_INTERVAL_REMAINING, FactorDef.FactorType.DOUBLE, 1.0D,
+                MergeRule.MULTIPLY_RAW, Set.of(MergeRule.MULTIPLY_RAW),
+                0.01D, 100.0D, Stage.THROUGHPUT,
+                "ratio",
+                "间隔剩余比例（维度 3）：吞噬间隔 = 基础间隔 × 本值。"
+                        + "每个「−10% 间隔」节点写 0.9，两个这样的节点得到 0.81。"
+                        + "默认 1.0 = 间隔不变（**不是 0** —— 0 会让间隔归零）。"
+                        + "下限 0.01 防止把间隔压成 0；实际间隔另有 1 tick 的地板。");
+
+        // ⚠ Phase 0 / R1 兼容修复 + Phase 2 退役：旧因子。
+        //
+        // 它当前**已从 REGISTRY 移除**（见下方说明），但带宽节点改成引用
+        // throughput.batch_bonus，所以内置数据包不再引用它。
+        // 保留常量只为让第三方数据包引用旧名时能得到 UNKNOWN_FACTOR 的可读诊断，
+        // 而不是静默无效果。
 
         // ---- ④ 输出 ----------------------------------------------------------------------
         // 完整公式（因子规格唯一权威表见 FACTOR_SPEC.md）：

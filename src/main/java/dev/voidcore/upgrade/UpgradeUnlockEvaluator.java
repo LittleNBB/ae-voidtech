@@ -281,8 +281,11 @@ public final class UpgradeUnlockEvaluator {
         }
 
         int currentLevel = state.levelOf(nodeId);
-        if (currentLevel >= node.maxLevel()) {
-            return block(new BlockReason.LevelMaxed(nodeId, currentLevel, node.maxLevel()), List.of());
+        // Phase 3：节点一次可买。`max_level` 已退役，"满级"这个概念换成"已购买"。
+        // 仍复用 LevelMaxed 这个 BlockReason（它只是"已达上限"的措辞载体），
+        // 上限恒为 1 —— 这样 GUI 侧"已满级/已购买"的文案切换只需改 lang 文件。
+        if (currentLevel >= 1) {
+            return block(new BlockReason.LevelMaxed(nodeId, currentLevel, 1), List.of());
         }
 
         // ===================== ② 时代门禁（必须在③之前，§3.3）=====================

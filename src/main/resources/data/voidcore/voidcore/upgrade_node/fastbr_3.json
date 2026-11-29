@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 7,
+  "kind": "numeric",
+  "role": "branch",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "急速吞噬 3：间隔收紧 ×0.88",
+  "effects": [
+    {
+      "factor": "voidcore:throughput.interval_remaining",
+      "op": "multiply_raw",
+      "value": 0.88
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:dusts/redstone",
+      "count": 24
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "fastbr_2"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

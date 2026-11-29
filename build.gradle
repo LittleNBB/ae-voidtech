@@ -55,6 +55,15 @@ test {
         events 'passed', 'failed', 'skipped'
         exceptionFormat 'full'
     }
+    // 诊断开关：`-Dvoidcore.dumpLayout=true` 让 LayoutDumpTest 把真实布局算法的
+    // 输出写到 layout_dump.json，供预览渲染脚本画图（避免预览用另一份近似实现）。
+    // Gradle 不会自动把命令行 -D 转给 test JVM，这里显式转发。
+    systemProperty 'voidcore.dumpLayout',
+            System.getProperty('voidcore.dumpLayout', 'false')
+    // 可选：`-Dvoidcore.dumpEra=1` 只导出某个时代（时代Ⅱ 还是旧的占位长链，
+    // 会撑高包围盒，让时代Ⅰ 单独验收看不出真实占比）。
+    systemProperty 'voidcore.dumpEra',
+            System.getProperty('voidcore.dumpEra', '')
 }
 
 version = mod_version

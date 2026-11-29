@@ -32,6 +32,8 @@ final class NodeBuilder {
     private String eraEntry;
     private String note = "test";
     private String source = "builtin";
+    private final List<dev.voidcore.modifier.NodeEffect> effects = new ArrayList<>();
+    private UpgradeNode.Category category = UpgradeNode.Category.THROUGHPUT;
 
     NodeBuilder(String id, int layer) {
         this.id = id;
@@ -52,11 +54,14 @@ final class NodeBuilder {
     NodeBuilder eraEntry(String v) { this.eraEntry = v; return this; }
     NodeBuilder note(String v) { this.note = v; return this; }
     NodeBuilder source(String v) { this.source = v; return this; }
+    NodeBuilder effect(dev.voidcore.modifier.NodeEffect v) { this.effects.add(v); return this; }
+    NodeBuilder category(UpgradeNode.Category v) { this.category = v; return this; }
 
     UpgradeNode build() {
         return new UpgradeNode(id, layer, kind, role, pacing,
                 List.copyOf(all), List.copyOf(any), List.copyOf(groups),
                 List.copyOf(notNodes), List.copyOf(costs), maxLevel, enabled, era, eraEntry,
-                note, source);
+                note, source, List.copyOf(effects),
+                category);
     }
 }

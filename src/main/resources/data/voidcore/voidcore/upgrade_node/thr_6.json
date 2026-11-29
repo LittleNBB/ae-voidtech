@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 6,
+  "kind": "numeric",
+  "role": "branch",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "虚空吞吐 6：批次比例 +0.14",
+  "effects": [
+    {
+      "factor": "voidcore:throughput.batch_ratio",
+      "op": "add",
+      "value": 0.14
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:dusts/redstone",
+      "count": 42
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "thr_5"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

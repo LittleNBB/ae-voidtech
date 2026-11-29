@@ -2,7 +2,7 @@ package dev.voidcore.compat.mekanism;
 
 import dev.voidcore.blockentity.ChemicalInputPort;
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
-import dev.voidcore.logic.UpgradeTree;
+import dev.voidcore.logic.NodeIds;
 import mekanism.api.Action;
 import mekanism.api.chemical.ChemicalStack;
 import mekanism.api.chemical.IChemicalHandler;
@@ -161,7 +161,7 @@ public final class MekanismChemicalHandler implements IChemicalHandler, Chemical
             return false;
         }
         // 核废料闸门：辐射品需要额外解锁（用户裁决「核废料前期无法处理」）。
-        if (stack.isRadioactive() && !this.core.isUnlocked(UpgradeTree.NUCLEAR_INPUT)) {
+        if (stack.isRadioactive() && !this.core.isUnlocked(NodeIds.NUCLEAR_INPUT)) {
             return false;
         }
         if (this.tank.isEmpty()) {

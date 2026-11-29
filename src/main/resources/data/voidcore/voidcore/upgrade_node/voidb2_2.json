@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 6,
+  "kind": "numeric",
+  "role": "mainline",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "虚空回响 2：保底发电 +8.64",
+  "effects": [
+    {
+      "factor": "voidcore:output.base_ae",
+      "op": "add",
+      "value": 8.64
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:ingots/netherite",
+      "count": 9
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "voidb2_1"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

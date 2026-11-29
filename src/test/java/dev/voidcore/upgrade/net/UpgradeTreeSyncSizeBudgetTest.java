@@ -30,7 +30,7 @@ class UpgradeTreeSyncSizeBudgetTest {
     private static final int PACKET_LIMIT = 2 * 1024 * 1024;
 
     /** 与 {@code UpgradeTreeSyncPayload.MAX_NODES} 保持同步。 */
-    private static final int MAX_NODES = 800;
+    private static final int MAX_NODES = 760;
 
     /**
      * 与 {@code NodeEffectWire.MAX_EFFECTS} 保持同步。
@@ -72,7 +72,8 @@ class UpgradeTreeSyncSizeBudgetTest {
             b += 1;
         }
 
-        b += 1 + 1;                               // maxLevel + era 存在位
+        // Phase 3：max_level 已从线格式删除，不再计入预算（原来这里算 1 字节）。
+        b += 1;                                   // era 存在位
         if (n.era() != null) {
             b += 1;
         }
@@ -138,11 +139,43 @@ class UpgradeTreeSyncSizeBudgetTest {
                 List.of(), 3, true, 1, null, note, "builtin");
     }
 
-    /** 一条最坏效果的形态：31 字符 factorId（= 上限）+ 最长的 op（{@code multiply}，8 字符）。 */
+    /**
+     * 一条最坏效果的形态：31 字符 factorId（= 上限）+ <b>枚举里最长的 op</b>。
+     *
+     * <p><b>Phase 1 修正</b>：这里原先<b>硬编码</b> {@code "multiply"}（8 字符）当最坏值。
+     * 引入 {@code MULTIPLY_RAW}（{@code "multiply_raw"}，12 字符）后那个假设就错了 ——
+     * 最坏节点实际比估算大 {@code 32 × (13 - 10) = 96} 字节。
+     * 现在改成从 {@link MergeRule} 现算最长 id，加新规则时预算自动跟上。</p>
+     */
     private static dev.voidcore.modifier.NodeEffect worstEffect(int i) {
         // factor id 取 31 字符：writeUtf 前缀 1 字节 + 31 = 32 字节
         return new dev.voidcore.modifier.NodeEffect(
-                "voidcore:" + "f".repeat(22), "multiply", i);
+                "voidcore:" + "f".repeat(22), longestOpId(), i);
+    }
+
+    /**
+     * 全部合并规则里最长的 id 字符串。
+     *
+     * <p>不硬编码，是因为「最长 op」会随枚举演进（{@code multiply} 9 → 之前 8）——
+     * 写死一个具体字符串就等于把预算绑死在那个枚举快照上。</p>
+     */
+    private static String longestOpId() {
+        return java.util.Arrays.stream(dev.voidcore.modifier.MergeRule.values())
+                .map(dev.voidcore.modifier.MergeRule::id)
+                .max(java.util.Comparator.comparingInt(String::length))
+                .orElseThrow();
+    }
+
+    @Test
+    @DisplayName("最坏 op 长度按枚举现算：multiply_raw（12）比 multiply（8）长")
+    void longestOpIsComputedFromEnum() {
+        // 这条把「预算用的长度就是真实的长度」钉住。
+        // 若有人再加一个更长的规则，worstEffect 会自动用它；本测试同时提醒
+        // NodeEffectWire 的注释预算需要复核。
+        String longest = longestOpId();
+        assertTrue(longest.length() >= "multiply_raw".length(),
+                "当前最长 op 应至少是 multiply_raw（12 字符），实际 " + longest
+                        + "（长度 " + longest.length() + "）");
     }
 
     /** 真实节点的效果：一个节点通常声明 1–2 条（拆得越细越可读）。 */
@@ -177,10 +210,11 @@ class UpgradeTreeSyncSizeBudgetTest {
 
     /** 把一个节点换成带 effects 的副本（record 不可变，只能重建）。 */
     private static UpgradeNode withEffects(UpgradeNode n) {
+        // Phase 3：用 record 的**规范构造器**（无 maxLevel）。
         return new UpgradeNode(n.id(), n.layer(), n.kind(), n.role(), n.pacing(),
                 n.all(), n.any(), n.groups(), n.notNodes(), n.costs(),
-                n.maxLevel(), n.enabled(), n.era(), n.eraEntry(), n.note(), n.source(),
-                realisticEffects());
+                n.enabled(), n.era(), n.eraEntry(), n.note(), n.source(),
+                realisticEffects(), n.categoryRaw());
     }
 
     @Test
@@ -245,16 +279,18 @@ class UpgradeTreeSyncSizeBudgetTest {
     }
 
     @Test
-    @DisplayName("节点数上限被设为 800（含 effects 后重算的安全值）")
+    @DisplayName("节点数上限被设为 760（引入 multiply_raw 后重算的安全值）")
     void maxNodesValue() {
         // 与生产代码同步的契约：改 MAX_NODES 要同时改这里和测试，否则会漏掉大小重估。
         //
-        // 这条断言的价值（有两次真实历史）：
+        // 这条断言的价值（有三次真实历史）：
         //   ① 最早设 4096 → 最坏 3.49 MB > 2 MiB，包发不出去；
         //   ② 降到 2048（当时无 effects，最坏 894 字节 → 1.75 MB）合格；
         //   ③ Step 2 给线格式加了 effects，最坏单节点涨到 2496 字节
-        //      → 2048 × 2496 ≈ 5.11 MB 再次超限，故降到 800（≈1.90 MB）。
+        //      → 2048 × 2496 ≈ 5.11 MB 再次超限，故降到 800（≈1.90 MB）；
+        //   ④ Phase 1 引入 MULTIPLY_RAW（最长 op 9 → 12 字符），每节点 +96 字节
+        //      → 800 × 2624 = 2,099,200 > 2 MiB（超 2048 字节），故降到 760（≈1.90 MB）。
         // 这个测试就是防止有人再拍脑袋调大它。
-        assertEquals(800, MAX_NODES);
+        assertEquals(760, MAX_NODES);
     }
 }

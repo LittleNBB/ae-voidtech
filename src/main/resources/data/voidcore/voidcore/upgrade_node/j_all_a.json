@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "layer": 7,
+  "kind": "numeric",
+  "role": "junction",
+  "pacing": "numeric_progression",
+  "category": "convenience",
+  "enabled": true,
+  "note": "双组合流（跨层汇合）：同时获得多种加成",
+  "effects": [
+    {
+      "factor": "voidcore:throughput.batch_bonus",
+      "op": "add",
+      "value": 23.2
+    },
+    {
+      "factor": "voidcore:output.multiplier_bonus",
+      "op": "add",
+      "value": 0.29
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:blocks/iron",
+      "count": 20
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "j_thr_con",
+      "j_out_void"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

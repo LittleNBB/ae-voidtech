@@ -77,11 +77,12 @@ class FactorMergerTest {
         @Test
         @DisplayName("ADD：多来源累加")
         void addAccumulates() {
-            // throughput.base 默认 1.0，允许 ADD
+            // 期望值用默认值现算（见 addRunsBeforeMultiply 的说明），不写死 1.0。
+            double base = FactorRegistry.get(FactorRegistry.THROUGHPUT_BASE).defaultValue();
             FactorMerger.Result r = FactorMerger.merge(List.of(
                     c(FactorRegistry.THROUGHPUT_BASE, MergeRule.ADD, 2.0, "a"),
                     c(FactorRegistry.THROUGHPUT_BASE, MergeRule.ADD, 3.0, "b")));
-            assertEquals(1.0D + 2.0D + 3.0D, r.get(FactorRegistry.THROUGHPUT_BASE), 1.0E-12D);
+            assertEquals(base + 2.0D + 3.0D, r.get(FactorRegistry.THROUGHPUT_BASE), 1.0E-12D);
             assertTrue(r.errors().isEmpty());
         }
 
@@ -137,9 +138,13 @@ class FactorMergerTest {
             FactorMerger.Result b = FactorMerger.merge(List.of(
                     c(FactorRegistry.THROUGHPUT_BASE, MergeRule.ADD, 4.0, "y"),
                     c(FactorRegistry.THROUGHPUT_BASE, MergeRule.MULTIPLY, 1.0, "x")));
-            // ADD：(1 + 4) = 5；MULTIPLY：5 × 2 = 10
-            assertEquals(10.0D, a.get(FactorRegistry.THROUGHPUT_BASE), 1.0E-12D);
-            assertEquals(10.0D, b.get(FactorRegistry.THROUGHPUT_BASE), 1.0E-12D,
+            // ⚠ 期望值不能用字面量 10：THROUGHPUT_BASE 的默认值是因子规格的一部分，
+            // 会随设计演进（Phase 2 从 1.0 改成 20.0）。用默认值现算才对，
+            // 否则「改默认值」这种合法变更会误伤这条**关于顺序**的测试。
+            double base = FactorRegistry.get(FactorRegistry.THROUGHPUT_BASE).defaultValue();
+            double expected = (base + 4.0) * 2.0;   // 先 ADD(+4)，再 MULTIPLY(×2)
+            assertEquals(expected, a.get(FactorRegistry.THROUGHPUT_BASE), 1.0E-12D);
+            assertEquals(expected, b.get(FactorRegistry.THROUGHPUT_BASE), 1.0E-12D,
                     "贡献顺序不得影响结果（执行顺序由 MergeRule.executionOrder 固定）");
         }
     }
@@ -224,22 +229,36 @@ class FactorMergerTest {
     class LevelSemantics {
 
         @Test
-        @DisplayName("ADD：value × level（线性）")
+        @DisplayName("ADD：Phase 3 起不随等级放大（一次性购买，level 恒为 1）")
         void addScalesLinearly() {
+            var c1 = FactorContribution.forLevel(FactorRegistry.OUTPUT_MULTIPLIER_BONUS,
+                    MergeRule.ADD, 0.5, 1, "node");
+            assertNotNull(c1);
+            assertEquals(0.5D, c1.value(), 1.0E-12D,
+                    "一次性购买：买 1 次就贡献 1 份");
+
+            // 旧存档里可能残留 level > 1。语义已变，但**不能因此多给**：
+            // 一次购买只贡献一次，多余等级被忽略（与「>=1 → purchased」一致）。
             var c3 = FactorContribution.forLevel(FactorRegistry.OUTPUT_MULTIPLIER_BONUS,
                     MergeRule.ADD, 0.5, 3, "node");
             assertNotNull(c3);
-            assertEquals(1.5D, c3.value(), 1.0E-12D, "0.5 × 3 = 1.5");
+            assertEquals(0.5D, c3.value(), 1.0E-12D,
+                    "残留的 3 级不得变成 1.5 —— 否则旧存档玩家凭空多拿 3 倍收益");
         }
 
         @Test
-        @DisplayName("MULTIPLY：value ^ level（复利）")
+        @DisplayName("MULTIPLY：Phase 3 起不随等级放大（幂次语义已退役）")
         void multiplyScalesExponentially() {
+            var c1 = FactorContribution.forLevel(FactorRegistry.OUTPUT_MAX_VOID_ENERGY,
+                    MergeRule.MULTIPLY, 1.5, 1, "node");
+            assertNotNull(c1);
+            assertEquals(1.5D, c1.value(), 1.0E-12D);
+
             var c3 = FactorContribution.forLevel(FactorRegistry.OUTPUT_MAX_VOID_ENERGY,
                     MergeRule.MULTIPLY, 1.5, 3, "node");
             assertNotNull(c3);
-            // 1.5^3 = 3.375
-            assertEquals(3.375D, c3.value(), 1.0E-12D);
+            assertEquals(1.5D, c3.value(), 1.0E-12D,
+                    "旧语义是 1.5^3 = 3.375；Phase 3 一次性购买后不再复利");
         }
 
         @Test

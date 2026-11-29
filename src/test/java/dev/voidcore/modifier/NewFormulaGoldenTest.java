@@ -88,7 +88,7 @@ class NewFormulaGoldenTest {
         return new CalculationContext(
                 64.0, 10.0, 0.0, 1.0, 1.0,   // contact 映射（中性：上限 1.0、无加成）
                 0.005, 200, 20000,           // 追随（与输出无关，取配置默认）
-                1.0,                         // throughput（与输出无关）
+                1.0, 20.0,                   // throughput batch / interval（与输出无关）
                 pBase, vMax, bC, bO, eta, k, // 输出六因子
                 100,                         // emaWindow（与输出无关）
                 0.0, 0.0, -1L, 0.0,          // 运行期（与输出无关）

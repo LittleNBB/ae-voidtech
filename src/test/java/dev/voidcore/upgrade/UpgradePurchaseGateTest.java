@@ -129,18 +129,27 @@ class UpgradePurchaseGateTest {
             // 核心已是 1 级，但重放的那条包说「我以为还是 0 级」
             UpgradePlayerState state = UpgradePlayerState.of(Map.of("root", 1, "a", 1), 1);
             UpgradePurchaseGate.Decision d = UpgradePurchaseGate.check(tree(), state, "a", 0);
-            assertEquals(UpgradePurchaseGate.Reject.STALE_LEVEL, d.reject());
+            assertEquals(UpgradePurchaseGate.Reject.STALE_STATE, d.reject());
             assertNull(d.reason(), "幂等闸门与规则层无关，不该编造 BlockReason");
         }
 
         @Test
-        @DisplayName("LEVEL_UNSPECIFIED → 跳过闸门（不返回 STALE_LEVEL）")
+        @DisplayName("LEVEL_UNSPECIFIED → 跳过幂等闸门（但仍受「已购买」约束）")
         void unspecifiedSkipsGate() {
-            // 与上一条同样的状态，只是不声明等级：服务端内部路径的语义
-            UpgradePlayerState state = UpgradePlayerState.of(Map.of("root", 1, "a", 1), 1);
+            // 服务端内部路径不声明等级，跳过幂等闸门。
+            // 但 Phase 3 起「已购买」是独立于闸门的一条规则，仍然生效 ——
+            // 跳过闸门不等于跳过一切。这里用**未购买**的节点验证闸门确实被跳过。
+            UpgradePlayerState fresh = UpgradePlayerState.of(Map.of("root", 1), 1);
+            UpgradePurchaseGate.Decision ok = UpgradePurchaseGate.check(
+                    tree(), fresh, "a", UpgradePurchaseGate.LEVEL_UNSPECIFIED);
+            assertTrue(ok.ok(), "未指定等级时不该被幂等闸门拦下，实际 " + ok.reject());
+
+            // 已购买时即便跳过闸门也仍然拒绝 —— 证明两道规则是独立的。
+            UpgradePlayerState bought = UpgradePlayerState.of(Map.of("root", 1, "a", 1), 1);
             UpgradePurchaseGate.Decision d = UpgradePurchaseGate.check(
-                    tree(), state, "a", UpgradePurchaseGate.LEVEL_UNSPECIFIED);
-            assertTrue(d.ok(), "未指定等级时不该被幂等闸门拦下，实际 " + d.reject());
+                    tree(), bought, "a", UpgradePurchaseGate.LEVEL_UNSPECIFIED);
+            assertEquals(UpgradePurchaseGate.Reject.ALREADY_PURCHASED, d.reject(),
+                    "跳过幂等闸门不影响「已购买」判定");
         }
 
         @Test
@@ -153,12 +162,13 @@ class UpgradePurchaseGateTest {
         }
 
         @Test
-        @DisplayName("已满级 → MAXED（且不再是 STALE_LEVEL 已拦的情形）")
+        @DisplayName("已购买 → ALREADY_PURCHASED（且不再是 STALE_STATE 已拦的情形）")
         void maxed() {
-            // maxLevel=2，玩家已在 2 级；expectedLevel 也报 2 → 通过闸门后撞满级
+            // 玩家已购买（旧存档里可能是 2 级）；expectedLevel 也报同样的值
+            // → 通过幂等闸门后撞「已购买」。
             UpgradePlayerState state = UpgradePlayerState.of(Map.of("root", 1, "a", 2), 1);
             UpgradePurchaseGate.Decision d = UpgradePurchaseGate.check(tree(), state, "a", 2);
-            assertEquals(UpgradePurchaseGate.Reject.MAXED, d.reject());
+            assertEquals(UpgradePurchaseGate.Reject.ALREADY_PURCHASED, d.reject());
             assertInstanceOf(UpgradeUnlockEvaluator.BlockReason.LevelMaxed.class, d.reason());
         }
     }
@@ -232,32 +242,29 @@ class UpgradePurchaseGateTest {
         }
     }
 
-    // ---- 4. 多级升级：1 级之后必须还能继续买 ------------------------------------------------
+    // ---- 4. 一次性购买（Phase 3 取代了旧的「多级可继续买」）--------------------------------
 
     /**
-     * 回归锁：{@code max_level > 1} 的节点，买过 1 级之后必须<b>仍可购买</b>。
+     * 一次性购买契约：买过就不能再买；旧存档的 1/2/3 级都算「已购买」。
      *
-     * <h2>这个 bug 是真机上被玩家撞出来的</h2>
-     * <p>用户实测原话：「我身上带着铜锭和钻石，点击节点再升级无反应，始终是 1 级。」</p>
+     * <h2>历史：这里原本锁的是相反的行为</h2>
+     * <p>Phase 3 之前节点可以多级，本测试类锁的是「1 级之后必须仍可购买」。
+     * 那条契约来自一个真机 bug（用户原话：「我身上带着铜锭和钻石，点击节点再升级无反应，
+     * 始终是 1 级」）—— 根因在客户端 {@code UpgradeTreeScreen.stateOf}：
+     * {@code level >= 1} 先返回 {@code UNLOCKED}，而 {@code tryBuy} 只认
+     * {@code PURCHASABLE}，于是请求在发包<b>之前</b>就 return 了，
+     * 服务端连一条「购买被拒」的日志都不会有。</p>
      *
-     * <p><b>根因在客户端，不在服务端</b>：{@code UpgradeTreeScreen.stateOf} 里
-     * {@code level >= 1} 会先返回 {@code NodeState.UNLOCKED}，而 {@code tryBuy} 当时
-     * 只认 {@code PURCHASABLE} → 请求在发包<b>之前</b>就 return 了。服务端连一条
-     * 「购买被拒」的日志都不会有（因为根本没收到包），所以这是最难查的一类静默失败。</p>
-     *
-     * <p><b>为什么测试当初没抓住</b>：所有测试都只测服务端
-     * {@link UpgradePurchaseGate}，而服务端的判定从头到尾都是对的 ——
-     * 它确实允许「1 级 → 2 级」。缺的是「客户端会不会把这条请求发出去」。
-     * {@code NodeState} 是 {@code UpgradeTreeScreen} 的私有枚举（客户端类，
-     * 依赖 MC classpath），无法在零 MC 的 test 源集里直接构造，所以这里在
-     * <b>闸门这一侧</b>锁住「多级可继续买」这条服务端契约，客户端那一半由
-     * {@code isBuyable()} 的单一实现保证（见该枚举的注释）。</p>
+     * <p><b>等级退役后那个 bug 的形态消失了</b>（没有「第二级」可买），
+     * 但**同类静默失败**仍然可能发生：客户端以为「没买」、服务端已经「买了」时，
+     * 请求会因幂等闸门被拒。所以这里仍然保留「状态过期」的显式断言，
+     * 只是契约从「多级可继续」换成了「已购买必须拒绝」。</p>
      */
     @Nested
-    @DisplayName("4. 多级升级：1 级之后仍可继续购买")
-    class MultiLevel {
+    @DisplayName("4. 一次性购买：买过就不能再买（Phase 3）")
+    class SinglePurchase {
 
-        /** maxLevel=3 的节点，前置 root。 */
+        /** 前置 root 的普通节点。max_level 已退役，构造参数里的 3 被忽略。 */
         private UpgradeTreeSnapshot tree() {
             return snapshotOf(List.of(
                     root(),
@@ -265,52 +272,47 @@ class UpgradePurchaseGateTest {
         }
 
         @Test
-        @DisplayName("0 级 → 可买（第一级）")
+        @DisplayName("未购买 → 可买")
         void fromZero() {
             UpgradePlayerState state = UpgradePlayerState.of(Map.of("root", 1), 1);
             UpgradePurchaseGate.Decision d = UpgradePurchaseGate.check(tree(), state, "bw", 0);
-            assertTrue(d.ok(), "0 级应可买第一级，实际 " + d.reject());
+            assertTrue(d.ok(), "未购买应可买，实际 " + d.reject());
         }
 
         @Test
-        @DisplayName("1 级 → 仍可买第二级（这就是「卡在 1 级」那个 bug 的服务端侧）")
-        void fromOne() {
+        @DisplayName("已购买 → ALREADY_PURCHASED（不能再买第二次）")
+        void alreadyBought() {
             UpgradePlayerState state = UpgradePlayerState.of(Map.of("root", 1, "bw", 1), 1);
             UpgradePurchaseGate.Decision d = UpgradePurchaseGate.check(tree(), state, "bw", 1);
-            assertTrue(d.ok(),
-                    "1 级且未满级(3) 必须还能继续升级 —— 否则玩家会永久卡在 1 级，"
-                            + "实际 " + d.reject());
+            assertEquals(UpgradePurchaseGate.Reject.ALREADY_PURCHASED, d.reject(),
+                    "Phase 3：节点一次可买，买过后必须拒绝第二次");
         }
 
         @Test
-        @DisplayName("2 级 → 仍可买第三级")
-        void fromTwo() {
-            UpgradePlayerState state = UpgradePlayerState.of(Map.of("root", 1, "bw", 2), 1);
-            UpgradePurchaseGate.Decision d = UpgradePurchaseGate.check(tree(), state, "bw", 2);
-            assertTrue(d.ok(), "2 级且未满级(3) 必须还能继续升级，实际 " + d.reject());
-        }
-
-        @Test
-        @DisplayName("3 级（= 满级）→ MAXED，到此为止")
-        void atMax() {
-            UpgradePlayerState state = UpgradePlayerState.of(Map.of("root", 1, "bw", 3), 1);
-            UpgradePurchaseGate.Decision d = UpgradePurchaseGate.check(tree(), state, "bw", 3);
-            assertEquals(UpgradePurchaseGate.Reject.MAXED, d.reject());
-        }
-
-        @Test
-        @DisplayName("逐级走完 0→1→2→3，每一步都必须放行")
-        void everyStepAllowed() {
-            // 这条用例的意义是「顺序走一遍」，而不是只看单点：
-            // 实战里玩家就是一级一级点上去的，任何一步被误拒都会表现为「卡住」。
-            for (int level = 0; level < 3; level++) {
-                UpgradePlayerState state = level == 0
-                        ? UpgradePlayerState.of(Map.of("root", 1), 1)
-                        : UpgradePlayerState.of(Map.of("root", 1, "bw", level), 1);
+        @DisplayName("旧存档的 2/3 级 → 仍视为「已购买」，不得再买")
+        void legacyLevelsCountAsPurchased() {
+            // 旧存档里可能有 level=2/3（那时是多级节点）。迁移规则是 >=1 → purchased，
+            // 所以它们必须是「已购买」，绝不能因为 level < 旧 maxLevel 又放行一次。
+            for (int legacy : new int[]{2, 3}) {
+                UpgradePlayerState state =
+                        UpgradePlayerState.of(Map.of("root", 1, "bw", legacy), 1);
                 UpgradePurchaseGate.Decision d =
-                        UpgradePurchaseGate.check(tree(), state, "bw", level);
-                assertTrue(d.ok(), "从 " + level + " 级升下一级应放行，实际 " + d.reject());
+                        UpgradePurchaseGate.check(tree(), state, "bw", legacy);
+                assertEquals(UpgradePurchaseGate.Reject.ALREADY_PURCHASED, d.reject(),
+                        "旧存档 level=" + legacy + " 应按「已购买」处理，"
+                                + "否则玩家能再买一次、白拿双份效果");
             }
+        }
+
+        @Test
+        @DisplayName("幂等闸门先于「已购买」：状态不符时报 STALE_STATE")
+        void staleComesBeforeAlreadyPurchased() {
+            // 双击的第二个包：客户端以为还是 0 级，服务端已经是 1 级。
+            // 先报 STALE_STATE 才说得清「你这条请求基于过期状态」。
+            UpgradePlayerState state = UpgradePlayerState.of(Map.of("root", 1, "bw", 1), 1);
+            UpgradePurchaseGate.Decision d = UpgradePurchaseGate.check(tree(), state, "bw", 0);
+            assertEquals(UpgradePurchaseGate.Reject.STALE_STATE, d.reject(),
+                    "expectedLevel 落后时必须先报 STALE_STATE（诊断价值更高）");
         }
     }
 }

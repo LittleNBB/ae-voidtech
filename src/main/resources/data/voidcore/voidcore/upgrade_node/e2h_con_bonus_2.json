@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 11,
+  "kind": "numeric",
+  "role": "sub_branch",
+  "pacing": "numeric_progression",
+  "category": "contact",
+  "enabled": true,
+  "note": "联系推进 2：效果值 0.4",
+  "effects": [
+    {
+      "factor": "voidcore:output.contact_bonus",
+      "op": "add",
+      "value": 0.4
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 56
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "e2h_con_bonus_1"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 2
+}

@@ -15,7 +15,7 @@ import dev.voidcore.logic.Payments;
 import dev.voidcore.logic.Upgrade;
 import dev.voidcore.logic.UpgradeCost;
 import dev.voidcore.logic.UpgradeLevels;
-import dev.voidcore.logic.UpgradeTree;
+import dev.voidcore.logic.NodeIds;
 import dev.voidcore.upgrade.UpgradeNode;
 import dev.voidcore.upgrade.UpgradePlayerState;
 import dev.voidcore.upgrade.UpgradePurchaseGate;
@@ -74,6 +74,12 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     private static final String NBT_CONTACT_DECAY_START = "contactDecayStart";
     /** 联系度下降的起点值；与 {@link #NBT_CONTACT_DECAY_START} 配对。 */
     private static final String NBT_CONTACT_DECAY_FROM = "contactDecayFrom";
+    /**
+     * 上一次真正吞噬的 tick（M2-061 的「吞噬间隔」节流用）。
+     *
+     * <p>{@code -1} = 从未吞噬过（新核心 / 旧存档）→ 下一个 tick 立即允许吞。</p>
+     */
+    private static final String NBT_LAST_CONSUME_TICK = "lastConsumeTick";
     /**
      * 旧格式等级键（M2-006 迁移前）：值是按下标排列的 {@code int[]}。
      *
@@ -146,6 +152,15 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * <p>存档地址见 {@code NBT_CONTACT_DECAY_START}。</p>
      */
     private long contactDecayStartTick = -1L;
+
+    /**
+     * 上一次真正吞噬的 tick（M2-061）。{@code -1} = 从未吞噬。
+     *
+     * <p><b>为什么必须存档</b>：不存的话每次退出重进都会让「距离上次吞噬多久」
+     * 重置，玩家可以靠反复重进把吞噬钉在最高频（间隔被永久清零）。
+     * 这与 {@code contactDecayStartTick} 必须存档是同一类理由。</p>
+     */
+    private long lastConsumeTick = -1L;
 
     /**
      * 本次下降起始时的联系度。与 {@link #contactDecayStartTick} 配对使用。
@@ -257,10 +272,17 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         };
 
         this.inputHandler = new ItemStackHandler(1) {
-            /** 容量 = 吞吐上限（向下取整，至少 1），所以“槽容量”天然就是每 tick 的最大吞噬量。 */
+            /**
+             * 容量 = **单次吞噬批次**（floor，至少 1）。
+             *
+             * <p>Phase 0 / R3：这里曾经用 {@code throughputPerTick()}（个/tick，默认 1），
+             * 而一次结算要吞 {@code batch}（个/次，默认 20）⇒ 槽永远装不满一批，
+             * 每次只能吞到 1 个，实际速率恒为设计值的 1/20。
+             * 现在按 batch 算，保证「管道能推进来一整批」。</p>
+             */
             @Override
             public int getSlotLimit(int slot) {
-                return Math.max(1, (int) throughputPerTick());
+                return Math.max(1, (int) Math.floor(currentBatch()));
             }
 
             /** 工具类物品不当燃料（兼容卡）。 */
@@ -328,26 +350,51 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
 
         // ---- 统一吞噬结算（防双倍消耗）：所有供给通道共用**同一个**吞吐额度。----
         //
-        // ① 本 tick 吞吐额度（个/tick）。来源是 Context 里已解析好的 throughput
-        //    （收集层按 `bandwidthBase + bandwidthPerLevel × 带宽等级` 算的）。
-        //    ⚠ 旧实现是 `(int) Math.floor(bandwidth)` —— 带宽 < 1 时吞吐变成 0，
-        //    核心一粒料都不吃，玩家看到的是「料塞进槽里永远不动」。而且 floor 让
-        //    带宽的小数部分被无条件丢弃，与「带宽是连续量」的设计冲突。
-        //    现在保留 double，四个通道按 double 额度分配，各自向下取整到整数物品
-        //    （物品不能吃半个），多出来的小数额度留给后面的通道 —— 总额度仍然不超。
-        double throughput = ctx.bandwidth();
-        // ② 先从输入槽吞噬（外部管道推送 + 玩家右键进来的）。
-        int fromInput = consumeFromInputSlot((int) Math.floor(throughput));
-        // ③ M2-001-C2：流体与化学品各自排队领取**剩余**额度，按固定优先级串行扣减：
-        //    物品 → 流体 → 化学品 → AE。阶梯式扣减保证 Σ 用量 <= throughput（见各方法注释）。
-        double afterItems = Math.max(0.0D, throughput - fromInput);
-        int fromFluid = consumeFromFluid((int) Math.floor(afterItems));
-        double afterFluid = Math.max(0.0D, afterItems - fromFluid);
-        int fromChemical = consumeFromChemical((int) Math.floor(afterFluid));
-        double afterChemical = Math.max(0.0D, afterFluid - fromChemical);
-        int fromAe = extractFromAe((int) Math.floor(afterChemical));
-        // ④ 合并结算：每条通道拿到的额度都是「前面扣完的剩余量」，
-        //    所以 consumed <= throughput 恒成立（递推，无需再夹一次）。
+        // M2-061：「吞吐」不再等于「每 tick 能吃多少」，而是拆成
+        //     单次吞吐量 batch（每次吃几个） × 吞噬间隔 interval（多久吃一次）
+        // 所以本 tick 要么**一口气吃 batch 个**，要么**一个都不吃**（还没到间隔）。
+        //
+        // ⚠ 平衡红线仍然成立，只是换了形式：
+        //   旧：consumed ≤ throughput（每 tick）
+        //   新：单次 consumed ≤ batch，且长期平均 = batch/interval ≤ 设计速率
+        //   前者由「一次只结算一轮」保证；后者由 batch 与 interval 的因子共同决定。
+        long now = this.level.getGameTime();
+        double interval = ctx.consumeInterval();
+        // 「该吞的 tick」：距上次吞噬已过 interval，或从未吞过（-1）。
+        // 用 >= 而不是 ==，避免卡顿/跳 tick 时永久错过（配合 floor 补偿）。
+        boolean due = this.lastConsumeTick < 0L
+                || (double) (now - this.lastConsumeTick) >= interval;
+
+        int fromInput = 0;
+        int fromFluid = 0;
+        int fromChemical = 0;
+        int fromAe = 0;
+        if (due) {
+            // ① 本 tick 的**单次**吞噬额度（个/次）。
+            //    ⚠ 旧实现是 `(int) Math.floor(throughput)` —— 带宽 < 1 时吞吐变成 0，
+            //    核心一粒料都不吃。现在保留 double，四个通道按 double 额度分配，
+            //    各自向下取整到整数物品（物品不能吃半个），多出来的小数额度留给
+            //    后面的通道 —— 总额度仍然不超。
+            double batch = ctx.throughputBatch();
+            // ② 先从输入槽吞噬（外部管道推送 + 玩家右键进来的）。
+            fromInput = consumeFromInputSlot((int) Math.floor(batch));
+            // ③ M2-001-C2：流体与化学品各自排队领取**剩余**额度，按固定优先级串行扣减：
+            //    物品 → 流体 → 化学品 → AE。阶梯式扣减保证 Σ 用量 <= batch。
+            double afterItems = Math.max(0.0D, batch - fromInput);
+            fromFluid = consumeFromFluid((int) Math.floor(afterItems));
+            double afterFluid = Math.max(0.0D, afterItems - fromFluid);
+            fromChemical = consumeFromChemical((int) Math.floor(afterFluid));
+            double afterChemical = Math.max(0.0D, afterFluid - fromChemical);
+            fromAe = extractFromAe((int) Math.floor(afterChemical));
+
+            // 只有真吞到了东西才更新 lastConsumeTick。
+            // 若槽是空的，保持不动 → 下个 tick 再试，玩家一放料立刻就能吃。
+            int gotAny = fromInput + fromFluid + fromChemical + fromAe;
+            if (gotAny > 0) {
+                this.lastConsumeTick = now;
+            }
+        }
+        // ④ 合并结算：每条通道拿到的额度都是「前面扣完的剩余量」。
         double consumed = fromInput + fromFluid + fromChemical + fromAe;
 
         // Context 已带运行期状态（contact / ema / decay 进度），直接用。
@@ -360,7 +407,11 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         this.wasteAccum += out.waste();
         this.lastAePerTick = out.aePerTick();
         this.lastSpeedRatio = out.speedRatio();
-        this.lastBandwidth = throughput;
+        // GUI 显示的「吞吐」按**摊销速率**（个/tick），与联系度映射用的是同一个量。
+        // 显示单次量会让玩家误以为「我一次能吃 20 个」而看不到实际速率。
+        // ⚠ 注意这与「槽容量」是两个不同的量纲：容量按 batch（个/次），显示按 per-tick。
+        // Phase 0 / R3 修复的正是把这两者混为一谈（容量曾按 per-tick 算 ⇒ 差 20 倍）。
+        this.lastBandwidth = ctx.throughputPerTick();
         // 下降进度必须跟着状态走，否则每次 tick 都会「重启 1000 秒」，永远降不完。
         this.contactDecayStartTick = out.decayStartTick();
         this.contactDecayFrom = out.decayFromContact();
@@ -464,8 +515,8 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      *   <li>额度是当量单位，所以 {@code maxItems = budget / unitsPerItem}；富矿每吃 1 个要付
      *       {@code unitsPerItem} 份额度，5 倍富矿本 tick 就只吃 1/5 的物品个数；</li>
      *   <li>于是返回值 {@code eaten * unitsPerItem <= budget} 恒成立，外层
-     *       {@code consumed <= throughput} 的递推不变式原样保留，
-     *       {@link #throughputPerTick()} 不会被倍率突破（吞吐是平衡核心，不能因为倍率漏额度）；</li>
+     *       {@code consumed <= batch} 的递推不变式原样保留，
+     *       {@link #currentBatch()} 不会被倍率突破（吞吐是平衡核心，不能因为倍率漏额度）；</li>
      *   <li>富矿的收益体现在「同样的吞吐额度换来更多当量 → 更高发电」，而不是「同一 tick 多吃物品」。</li>
      * </ul>
      *
@@ -561,7 +612,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         if (budget <= 0) {
             return 0;
         }
-        if (!UpgradeTree.isUnlocked(this.levels, UpgradeTree.FLUID_INPUT)) {
+        if (!NodeIds.isUnlocked(this.levels, NodeIds.FLUID_INPUT)) {
             return 0;   // 未解锁：连槽都不碰
         }
         FluidInputHandler handler = this.fluidHandler;
@@ -595,7 +646,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         if (budget <= 0) {
             return 0;
         }
-        if (!UpgradeTree.isUnlocked(this.levels, UpgradeTree.CHEMICAL_INPUT)) {
+        if (!NodeIds.isUnlocked(this.levels, NodeIds.CHEMICAL_INPUT)) {
             return 0;
         }
         ChemicalInputPort port = this.chemicalPort;
@@ -662,7 +713,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         if (remainingBudget <= 0) {
             return 0;
         }
-        if (!UpgradeTree.isUnlocked(this.levels, UpgradeTree.AE_EXTRACT)) {
+        if (!NodeIds.isUnlocked(this.levels, NodeIds.AE_EXTRACT)) {
             return 0;
         }
         // 2. 网格：AD-0 同款门禁，只看「有没有接上网格」，不看 isActive()——
@@ -720,7 +771,44 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     }
 
     /**
-     * 当前吞吐上限（个/tick），供输入槽容量与吞噬量共用。
+     * 当前**单次吞噬批次**（个/次），供输入槽容量与单次结算共用。
+     *
+     * <h2>Phase 0 / R3：容量必须按 batch，不能按 throughputPerTick()</h2>
+     *
+     * <p>这是两个<b>不同量纲</b>的量，混淆过一次，后果是吞吐实际低 20 倍：</p>
+     * <ul>
+     *   <li>{@code ctx.throughputBatch()} = 单次吞噬量（个/次）—— 默认 20；</li>
+     *   <li>{@code ctx.throughputPerTick()} = 长期平均速率（个/tick）—— 默认 20/20 = 1。</li>
+     * </ul>
+     *
+     * <p>{@code tickServer} 在「到点的那个 tick」要一口气吞 {@code batch} 个。
+     * 若槽容量按 {@code throughputPerTick()} 算，默认只有 1 —— 管道最多推得进 1 个，
+     * 而一次结算要 20 个，于是<b>每次都只能吞到 1 个</b>，实际速率永远是设计值的 1/20。
+     * 表现为「吞吐升级点了，但喂料速度没变化」。</p>
+     *
+     * <p>所以容量口径必须是 {@code Capacity >= batch}（用户裁决原文：
+     * 「Phase 0 应该让槽容量至少容纳一次完整吞噬批次」）。</p>
+     *
+     * <p><b>为什么不把容量固化成常量</b>：batch 会随吞吐因子变化（Phase 2 会引入
+     * {@code batch_bonus} / {@code batch_ratio}），容量必须跟着<b>真实 batch</b> 走，
+     * 否则升级后容量刚好又不够了。这里每次现算。</p>
+     *
+     * <p><b>成本</b>：与旧 {@link #throughputPerTick()} 一致，只在「槽容量 / GUI 显示 /
+     * 额度查询」这些非热路径被调用（每 tick 的结算额度由 {@code tickServer} 里的
+     * Context 直接提供）。</p>
+     */
+    public double currentBatch() {
+        dev.voidcore.modifier.CalculationContext ctx = dev.voidcore.modifier.ModifierCollector.collect(
+                this.levels,
+                dev.voidcore.upgrade.UpgradeTreeHolder.current(),
+                VoidCoreConfig.Params.fromConfig(),
+                this.contact, this.emaRate,
+                this.contactDecayStartTick, this.contactDecayFrom);
+        return ctx.throughputBatch();
+    }
+
+    /**
+     * 当前吞吐上限（个/tick，摊销值），供 GUI 显示。
      *
      * <p><b>M2-059 Step 3a：与主路径同源</b>。旧实现这里自己造一份
      * {@code Params.fromConfig()} 而不经 {@code applyEffects}，与 {@code tickServer}
@@ -728,7 +816,11 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 「槽容量按 A 算、实际吞噬按 B 算」（症状：槽能装 N 个却每 tick 只吃 M 个）。
      * 现在两者都走 {@code ModifierCollector}，结构上不可能再分叉。</p>
      *
-     * <p><b>成本</b>：本方法只在「槽容量 / GUI 显示 / 额度查询」这些非热路径被调用
+     * <p><b>⚠ 不要再用它算槽容量</b>（Phase 0 / R3）：它是「个/tick」的摊销速率，
+     * 而一次吞噬要「个/次」的 batch。槽容量请用 {@link #currentBatch()}。
+     * 本方法现在只服务 GUI 的「喂料速度」显示。</p>
+     *
+     * <p><b>成本</b>：只在「GUI 显示 / 额度查询」这些非热路径被调用
      * （每 tick 的吞噬额度由 {@code tickServer} 里的 Context 提供，不调它）。
      * 因此这里重新收集一次是可以接受的；若将来它进了热路径，应当在 tick 开头
      * 复用同一份 Context。</p>
@@ -841,6 +933,10 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 玩家反复退出重进就能把联系度永久钉高（等于绕过衰减机制）。
         tag.putLong(NBT_CONTACT_DECAY_START, this.contactDecayStartTick);
         tag.putDouble(NBT_CONTACT_DECAY_FROM, this.contactDecayFrom);
+        // M2-061：吞噬节流进度也必须存档。不存的话重进世界会让「距上次吞噬多久」
+        // 归零（= 立即可吞），玩家反复重进就能把吞噬频率钉在最高 —— 与上面
+        // 下降进度同一个理由。
+        tag.putLong(NBT_LAST_CONSUME_TICK, this.lastConsumeTick);
         // M2-006：存档迁移。只写新格式 "upg2"（契约 §2.5），且**并进** BE 的 tag 而不是覆盖 ——
         // UpgradeLevels.save() 返回的是「只含 upg2 一个键的独立 tag」，直接 tag.put(...) 会
         // 覆盖不了别的键，但这里仍按「逐键并入」的写法，保证 save() 未来多加键时自动跟进。
@@ -877,6 +973,10 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 这与旧版的语义一致：旧版没有下降进度这个概念）。
         this.contactDecayStartTick = tag.contains(NBT_CONTACT_DECAY_START)
                 ? tag.getLong(NBT_CONTACT_DECAY_START) : -1L;
+        // M2-061：吞噬节流进度。旧存档没有这个键 → -1（= 下一个 tick 立即允许吞），
+        // 与「新核心」同一路径，不会让老存档卡住。
+        this.lastConsumeTick = tag.contains(NBT_LAST_CONSUME_TICK)
+                ? tag.getLong(NBT_LAST_CONSUME_TICK) : -1L;
         this.contactDecayFrom = CoreMath.clamp01(tag.getDouble(NBT_CONTACT_DECAY_FROM));
         // 旧存档里的 "pending" 键已废弃：不读、不报错（getDouble 缺失即 0，这里根本不碰）。
         // M2-001-B：feStored 由 int 升级为 double。旧存档的 "fe" 是 TAG_INT，
@@ -955,8 +1055,12 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     /**
      * 输入槽处理器（Slice 1 起对外暴露 {@code Capabilities.ItemHandler.BLOCK}）。
      *
-     * <p>槽容量 = 吞吐上限（{@link ItemStackHandler#getSlotLimit(int)} 重写），所以“能塞多少”
-     * 与“每 tick 吞多少”是同一个数。物品进槽后下一 tick 就被吞噬，不留存。</p>
+     * <p>槽容量 = <b>单次吞噬批次</b>（{@link ItemStackHandler#getSlotLimit(int)} 重写），
+     * 所以「能塞多少」= 「一次结算要吞多少」。物品进槽后在下一次结算时被吞噬，不留存。</p>
+     *
+     * <p>⚠ Phase 0 / R3：这里曾经写成「吞吐上限」，而那时的吞吐是「每 tick 几个」；
+     * 现在吞吐拆成 batch（个/次）× interval（tick），容量必须跟 batch 走，
+     * 否则一次结算需要的量超过槽容量，实际速率被槽容量钉死。</p>
      */
     public net.neoforged.neoforge.items.IItemHandler getInputHandler() {
         // 对外返回只进门面（不可 extractItem），见 inputView 的说明。
@@ -979,18 +1083,23 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     }
 
     /**
-     * 流体槽容量（mB）= 吞吐上限 × {@value #MB_PER_ITEM}。
+     * 流体槽容量（mB）= **单次吞噬批次** × {@value #MB_PER_ITEM}。
      *
-     * <p>与 {@code inputHandler.getSlotLimit()} 同一口径：容量就是「每 tick 最多吞多少」，
-     * 所以「能灌多少」天然等于「能喂多快」（§2.5 的模型直接复用，无需额外限流）。</p>
+     * <p>与 {@code inputHandler.getSlotLimit()} 同一口径（Phase 0 / R3）：
+     * 容量必须容得下<b>一整批</b>，否则「能灌多少」小于「一次要吞多少」，
+     * 吞噬事件永远喂不满，实际速率被容量钉死在 batch 的几分之一。</p>
+     *
+     * <p>⚠ 不要改回 {@code throughputPerTick()}：那是「个/tick」的摊销速率
+     * （默认 1），而一次吞的是「个/次」（默认 20），差 20 倍。
+     * 见 {@link #currentBatch()} 的说明。</p>
      */
     public int fluidCapacityMb() {
-        double throughput = throughputPerTick();
-        if (!(throughput > 0.0D)) {
+        double batch = currentBatch();
+        if (!(batch > 0.0D)) {
             return 0;
         }
-        // 吞吐上限的 config 范围是 [1, 100+]，×100 后远小于 Integer.MAX_VALUE，不会溢出。
-        long mb = (long) Math.floor(throughput) * (long) MB_PER_ITEM;
+        // batch 的 config 范围是 [1, 1e9]，×100 后仍可能大于 int：显式夹取。
+        long mb = (long) Math.floor(batch) * (long) MB_PER_ITEM;
         return (int) Math.min(mb, (long) Integer.MAX_VALUE);
     }
 
@@ -1053,22 +1162,23 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     }
 
     /**
-     * 化学品槽容量（化学品单位）= 吞吐上限 × {@link ChemicalInputPort#UNITS_PER_ITEM}。
+     * 化学品槽容量（化学品单位）= **单次吞噬批次** × {@link ChemicalInputPort#UNITS_PER_ITEM}。
      *
-     * <p>没装 Mekanism 时端口不存在，容量报 0：GUI/诊断据此显示「不可用」，
+     * <p>Phase 0 / R3：与物品槽、流体槽同一口径（batch，不是 per-tick）。
+     * 没装 Mekanism 时端口不存在，容量报 0：GUI/诊断据此显示「不可用」，
      * 而不是显示一个永远装不进去的数字。</p>
      */
     public long chemicalCapacityUnits() {
-        double throughput = throughputPerTick();
-        if (!(throughput > 0.0D)) {
+        double batch = currentBatch();
+        if (!(batch > 0.0D)) {
             return 0L;
         }
-        return (long) Math.floor(throughput) * ChemicalInputPort.UNITS_PER_ITEM;
+        return (long) Math.floor(batch) * ChemicalInputPort.UNITS_PER_ITEM;
     }
 
     /** 某一项输入资源类型在当前存档里是否已解锁（GUI / 能力 provider 共用）。 */
     public boolean isUnlocked(String nodeId) {
-        return UpgradeTree.isUnlocked(this.levels, nodeId);
+        return NodeIds.isUnlocked(this.levels, nodeId);
     }
 
     // ---- 固定面语义（M2-005：用户裁决取代 AD-5 的可配置面）---------------------------------
@@ -1110,7 +1220,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
 
     /** {@code ae_extract} 是否已解锁（GUI / 诊断可用；等级 ≥ 1 即解锁）。 */
     public boolean isAeExtractUnlocked() {
-        return UpgradeTree.isUnlocked(this.levels, UpgradeTree.AE_EXTRACT);
+        return NodeIds.isUnlocked(this.levels, NodeIds.AE_EXTRACT);
     }
 
     /**
@@ -1204,7 +1314,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * <p><b>不再有「下标」语义</b>：旧签名 {@code int[] getLevels()} 让消费方用
      * {@code getLevels()[nodeIndex]} 按下标取值，这正是本次迁移要拆掉的耦合。
      * 取某节点等级请用 {@link #getLevel(String)}（按节点 id）；若手里只有下标，
-     * 请先用 {@code UpgradeTree.all().get(i).id()} 换成 id 再查（见 {@code PowerCoreMenu}）。</p>
+     * 请先用 {@code ServerUpgradeAccess.all().get(i).id()} 换成 id 再查（见 {@code PowerCoreMenu}）。</p>
      */
     public UpgradeLevels getLevels() {
         return this.levels;
@@ -1212,7 +1322,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
 
     /** 某节点的当前等级；未知 id 返回 0。 */
     public int getLevel(String id) {
-        return UpgradeTree.levelOf(this.levels, id);
+        return NodeIds.levelOf(this.levels, id);
     }
 
     /** 联系度千分比（GUI 用整型，PLAN §7.3）。 */
@@ -1285,7 +1395,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 表现为「所有节点都是 0 级」：满级拦不住、幂等闸门恒判过期。
         Map<String, Integer> levels = new java.util.LinkedHashMap<>();
         for (UpgradeNode candidate : snapshot.validNodes()) {
-            int level = UpgradeTree.levelOf(this.levels, candidate.id());
+            int level = NodeIds.levelOf(this.levels, candidate.id());
             if (level > 0) {
                 levels.put(candidate.id(), level);
             }
@@ -1314,7 +1424,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             return false;
         }
         int current = state.levelOf(key);
-        UpgradeCost cost = UpgradeTree.costAt(node, current);
+        UpgradeCost cost = node.nextCost(current);
         if (cost == null) {
             // 满级 / 成本表缺项：闸门已拦满级，这里兜住「成本表比等级上限短」的数据问题。
             player.displayClientMessage(Component.translatable("voidcore.msg.upgrade.max"), false);
@@ -1328,7 +1438,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // idOf 不依赖扣料（它只把 node.id() 转成 ResourceLocation），所以可以提前算：
         // 这条失败路径在支付【之前】就返回，材料根本没动过 —— 漏洞消失，
         // 而不需要写一套退款逻辑。
-        ResourceLocation levelId = UpgradeTree.idOf(node.id());
+        ResourceLocation levelId = NodeIds.idOf(node.id());
         if (levelId == null) {
             player.displayClientMessage(Component.translatable("voidcore.msg.upgrade.locked"), false);
             return false;
@@ -1424,12 +1534,12 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      */
     private void rejectUpgrade(Player player, String id, UpgradePurchaseGate.Decision decision) {
         switch (decision.reject()) {
-            case MAXED -> player.displayClientMessage(
+            case ALREADY_PURCHASED -> player.displayClientMessage(
                     Component.translatable("voidcore.msg.upgrade.max"), false);
-            case STALE_LEVEL -> {
-                // 复用 stale 文案：对玩家而言症状就是「界面上的等级不是服务端上的等级」，
+            case STALE_STATE -> {
+                // 复用 stale 文案：对玩家而言症状就是「界面上的状态不是服务端上的状态」，
                 // 与「树被 /reload 换过」的那句话一致，所以不新增 lang 键。
-                VoidCore.LOGGER.info("[voidcore] 升级请求被幂等闸门拦下（{} 基于过期等级）", id);
+                VoidCore.LOGGER.info("[voidcore] 升级请求被幂等闸门拦下（{} 基于过期状态）", id);
                 player.displayClientMessage(
                         Component.translatable("voidcore.msg.upgrade.stale"), true);
             }

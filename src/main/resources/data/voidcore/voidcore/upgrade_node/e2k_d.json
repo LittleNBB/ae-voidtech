@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "layer": 14,
+  "kind": "numeric",
+  "role": "junction",
+  "pacing": "numeric_progression",
+  "category": "convenience",
+  "enabled": true,
+  "note": "输出急速汇合：二次收束",
+  "effects": [
+    {
+      "factor": "voidcore:throughput.batch_bonus",
+      "op": "add",
+      "value": 26.4
+    },
+    {
+      "factor": "voidcore:output.max_void_energy",
+      "op": "add",
+      "value": 84.48
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:blocks/iron",
+      "count": 28
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "e2j_out",
+      "e2j_fast"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 2
+}

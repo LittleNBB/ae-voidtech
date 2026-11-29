@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 9,
+  "kind": "numeric",
+  "role": "mainline",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "深空吞吐枢纽：时代Ⅱ 的四条主方向之一",
+  "effects": [
+    {
+      "factor": "voidcore:throughput.batch_bonus",
+      "op": "add",
+      "value": 75.0
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 32
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "era2_entry"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 2
+}

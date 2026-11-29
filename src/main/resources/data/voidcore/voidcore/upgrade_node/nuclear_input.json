@@ -1,24 +1,24 @@
 {
   "schema_version": 1,
-  "layer": 4,
+  "layer": 6,
   "kind": "system",
   "role": "leaf_reward",
   "pacing": "minor_unlock",
-  "max_level": 1,
   "category": "convenience",
   "enabled": true,
-  "note": "核废料输入：时代Ⅰ末端奖励，不接时代入口（成本为占位值）",
+  "note": "核废料侵蚀：时代Ⅰ末端奖励，只能选一次（机制节点）",
   "costs": [
-    { "tag": "c:gems/diamond", "count": 4 }
+    {
+      "tag": "c:gems/diamond",
+      "count": 48
+    }
   ],
   "prerequisites": {
     "all": [
       "chemical_input"
     ],
     "any": [],
-    "groups": [],
-    "not": []
+    "groups": []
   },
   "era": 1
 }
-

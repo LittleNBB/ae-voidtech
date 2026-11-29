@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 10,
+  "kind": "numeric",
+  "role": "branch",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "保底精炼 1：效果值 48.0",
+  "effects": [
+    {
+      "factor": "voidcore:output.base_ae",
+      "op": "add",
+      "value": 48.0
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 48
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "e2h_pbase"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 2
+}

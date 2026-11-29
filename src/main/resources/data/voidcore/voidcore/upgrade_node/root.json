@@ -4,7 +4,6 @@
   "kind": "root",
   "role": "root",
   "pacing": "milestone",
-  "max_level": 1,
   "category": "convenience",
   "enabled": true,
   "note": "虚空核心：所有升级的共同起点",
@@ -12,8 +11,6 @@
   "prerequisites": {
     "all": [],
     "any": [],
-    "groups": [],
-    "not": []
+    "groups": []
   }
 }
-

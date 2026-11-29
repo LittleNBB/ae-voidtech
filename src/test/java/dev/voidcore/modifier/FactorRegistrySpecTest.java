@@ -316,17 +316,18 @@ class FactorRegistrySpecTest {
         }
 
         @Test
-        @DisplayName("因子总数 = 16（13 − 1 删除 + 4 新增）")
+        @DisplayName("因子总数 = 18（Phase 2 退役 throughput.per_level）")
         void totalCount() {
-            // 13（Step 1 既有）
-            //   − 1（删除 output.contact_exp）
-            //   + 4（新增 contact_curve_k / contact_bonus / efficiency / base_ae）
-            //   ± 0（改名 output.base → max_void_energy 不改数量）
-            // = 16
-            assertEquals(16, FactorRegistry.count(),
-                    "13 个既有因子 − 1（删除 output.contact_exp）"
-                            + " + 4（新增 contact_curve_k / contact_bonus / efficiency"
-                            + " / base_ae）= 16。改名不改数量");
+            // 演进史：
+            //   16 = 13（Step 1）− 1（删 output.contact_exp）+ 4（输出新增四因子）
+            //   M2-061：− 1（删 per_level）+ 3（batch_add / batch_scale / interval）→ 18
+            //   Phase 0 / R1：+ 1（恢复 per_level，因 bandwidth.json 仍引用它）→ 19
+            //   Phase 2：− 1（**按正确顺序**退役 per_level：先改 bandwidth.json 的
+            //              effects 指向 batch_bonus，再移除注册）→ 18
+            assertEquals(18, FactorRegistry.count(),
+                    "18 = 19 − 1（Phase 2 退役 throughput.per_level）。"
+                            + "batch_add/batch_scale/interval 改名为 "
+                            + "batch_bonus/batch_ratio/interval_remaining，数量不变");
         }
 
         @Test

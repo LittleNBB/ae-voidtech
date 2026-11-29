@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 5,
+  "kind": "numeric",
+  "role": "mainline",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "批次共振 2：批次 +21.6",
+  "effects": [
+    {
+      "factor": "voidcore:throughput.batch_bonus",
+      "op": "add",
+      "value": 21.6
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:dusts/redstone",
+      "count": 18
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "ratiobr_1"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

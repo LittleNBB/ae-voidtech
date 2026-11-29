@@ -294,7 +294,7 @@ public final class UpgradeNodeLoader
         // Step 2 遗留缺陷就在这里：本方法曾漏掉 effects。
         return new UpgradeNode(node.id(), node.layer(), node.kind(), node.role(), node.pacing(),
                 node.all(), node.any(), node.groups(), node.notNodes(), node.costs(),
-                node.maxLevel(), node.enabled(), node.era(), node.eraEntry(),
+                node.enabled(), node.era(), node.eraEntry(),
                 node.note(), source, node.effects(), node.category());
     }
 

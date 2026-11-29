@@ -42,14 +42,30 @@ class CategoryAndSchemaVersionTest {
     // 构造助手
     // =====================================================================================
 
-    private static UpgradeNode node(String id, int layer, String categoryRaw,
+    private static UpgradeNode node(String id, int layer, UpgradeNode.Category category,
                                     String... prereqs) {
+        return rawNode(id, layer, category == null ? null : category.id(), prereqs);
+    }
+
+    /**
+     * 用**原始字符串**构造 category 的节点。
+     *
+     * <p>本测试类的核心用途之一就是验证「作者写了不存在的 category」会被判为
+     * {@code CATEGORY_INVALID} 并隔离 —— 那种输入<b>无法用枚举表达</b>
+     * （{@code "not_a_category"} / {@code "throutput"} / {@code "   "}）。
+     * 所以必须保留一条能塞任意字符串的构造路径。</p>
+     *
+     * <p>Phase 3 之后 {@code UpgradeNode} 的规范构造器收 {@code String categoryRaw}
+     * （这正是 record 的字段类型），所以这里直接用规范形式。</p>
+     */
+    private static UpgradeNode rawNode(String id, int layer, String categoryRaw,
+                                       String... prereqs) {
         return new UpgradeNode(id, layer,
                 layer == 0 ? UpgradeNode.Kind.ROOT : UpgradeNode.Kind.SYSTEM,
                 layer == 0 ? UpgradeNode.Role.ROOT : UpgradeNode.Role.BRANCH,
                 layer == 0 ? UpgradeNode.Pacing.MILESTONE : UpgradeNode.Pacing.MINOR_UNLOCK,
                 List.of(prereqs), List.of(), List.of(), List.of(),
-                List.of(), 1, true, layer == 0 ? null : 1, null, "", "builtin",
+                List.of(), true, layer == 0 ? null : 1, null, "", "builtin",
                 List.of(), categoryRaw);
     }
 
@@ -98,8 +114,8 @@ class CategoryAndSchemaVersionTest {
         void noDiagnosticsForValid() {
             for (String cat : new String[]{"throughput", "contact", "convenience"}) {
                 UpgradeTreeValidator.Result r = validate(
-                        node("root", 0, cat),
-                        node("a", 1, cat, "root"));
+                        rawNode("root", 0, cat),
+                        rawNode("a", 1, cat, "root"));
                 assertFalse(hasError(r, "CATEGORY_INVALID"), "合法值不该报错：" + cat);
                 assertFalse(hasWarning(r, "CATEGORY_MISSING"), "合法值不该报缺失：" + cat);
             }
@@ -169,7 +185,7 @@ class CategoryAndSchemaVersionTest {
         @Test
         @DisplayName("拼错的值（throutput）：category() 为 null 但 categoryRaw() 非 null")
         void typoKeepsRaw() {
-            UpgradeNode n = node("a", 1, "throutput", "root");
+            UpgradeNode n = rawNode("a", 1, "throutput", "root");
             assertNotNull(n.categoryRaw(), "原始串必须保留 —— 否则无法区分「没写」与「写错」");
             assertEquals("throutput", n.categoryRaw());
             assertNull(n.category(), "拼错的值解析不出枚举");
@@ -179,8 +195,8 @@ class CategoryAndSchemaVersionTest {
         @DisplayName("非法值 → CATEGORY_INVALID 错误，且节点被隔离")
         void invalidIsQuarantined() {
             UpgradeTreeValidator.Result r = validate(
-                    node("root", 0, "convenience"),
-                    node("a", 1, "throutput", "root"));
+                    rawNode("root", 0, "convenience"),
+                    rawNode("a", 1, "throutput", "root"));;
 
             assertTrue(hasError(r, "CATEGORY_INVALID"), "应报 CATEGORY_INVALID 错误");
             assertTrue(r.quarantine().containsKey("a"), "非法 category 的节点必须被隔离");
@@ -193,8 +209,8 @@ class CategoryAndSchemaVersionTest {
             // 校验器会同时报 CATEGORY_MISSING（当成没写），作者就永远不知道
             // 自己拼错了。这条断言锁住「二者互斥」。
             UpgradeTreeValidator.Result r = validate(
-                    node("root", 0, "convenience"),
-                    node("a", 1, "not_a_category", "root"));
+                    rawNode("root", 0, "convenience"),
+                    rawNode("a", 1, "not_a_category", "root"));;
 
             assertTrue(hasError(r, "CATEGORY_INVALID"));
             assertFalse(hasWarning(r, "CATEGORY_MISSING"),
@@ -205,8 +221,8 @@ class CategoryAndSchemaVersionTest {
         @DisplayName("诊断信息里列出合法值（作者能直接看到怎么改）")
         void errorMessageListsAllowed() {
             UpgradeTreeValidator.Result r = validate(
-                    node("root", 0, "convenience"),
-                    node("a", 1, "bogus", "root"));
+                    rawNode("root", 0, "convenience"),
+                    rawNode("a", 1, "bogus", "root"));;
 
             String msg = r.errors().stream()
                     .filter(i -> "CATEGORY_INVALID".equals(i.code()))
@@ -220,7 +236,7 @@ class CategoryAndSchemaVersionTest {
         @Test
         @DisplayName("空串等同没写（作者写 \"\" 与不写在实践中同义）")
         void blankRawIsTreatedAsMissing() {
-            UpgradeNode n = node("a", 1, "   ", "root");
+            UpgradeNode n = rawNode("a", 1, "   ", "root");
             assertNull(n.categoryRaw(), "空白应规范化为 null");
             assertNull(n.category());
         }
@@ -239,11 +255,11 @@ class CategoryAndSchemaVersionTest {
         void doesNotAffectTopology() {
             // 同一棵树，只改 category，拓扑诊断必须完全一致
             UpgradeTreeValidator.Result a = validate(
-                    node("root", 0, "throughput"),
-                    node("x", 1, "throughput", "root"));
+                    rawNode("root", 0, "throughput"),
+                    rawNode("x", 1, "throughput", "root"));;
             UpgradeTreeValidator.Result b = validate(
-                    node("root", 0, "convenience"),
-                    node("x", 1, "convenience", "root"));
+                    rawNode("root", 0, "convenience"),
+                    rawNode("x", 1, "convenience", "root"));;
 
             assertEquals(codesOf(a.errors()), codesOf(b.errors()),
                     "category 不该改变错误码集合");
@@ -261,16 +277,16 @@ class CategoryAndSchemaVersionTest {
                     UpgradeNode.Kind.NUMERIC, UpgradeNode.Role.MAINLINE,
                     UpgradeNode.Pacing.NUMERIC_PROGRESSION,
                     List.of(), List.of(), List.of(), List.of(), List.of(),
-                    3, true, 1, null, "", "builtin",
+                    true, 1, null, "", "builtin",
                     List.of(new NodeEffect(FactorRegistry.OUTPUT_CONTACT_BONUS, "add", 0.5)),
-                    "contact");
+                    UpgradeNode.Category.CONTACT);
             UpgradeNode b = new UpgradeNode("a", 1,
                     UpgradeNode.Kind.NUMERIC, UpgradeNode.Role.MAINLINE,
                     UpgradeNode.Pacing.NUMERIC_PROGRESSION,
                     List.of(), List.of(), List.of(), List.of(), List.of(),
-                    3, true, 1, null, "", "builtin",
+                    true, 1, null, "", "builtin",
                     List.of(new NodeEffect(FactorRegistry.OUTPUT_CONTACT_BONUS, "add", 0.5)),
-                    "throughput");
+                    UpgradeNode.Category.THROUGHPUT);
 
             var ca = a.effects().get(0).toContribution(3, a.id(), a.effects().get(0).validate());
             var cb = b.effects().get(0).toContribution(3, b.id(), b.effects().get(0).validate());

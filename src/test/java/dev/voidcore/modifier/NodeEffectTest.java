@@ -117,19 +117,20 @@ class NodeEffectTest {
     class Expansion {
 
         @Test
-        @DisplayName("ADD 多级：value × level")
+        @DisplayName("ADD 已购买：只贡献一份（Phase 3 起不按等级放大）")
         void addScales() {
             NodeEffect e = new NodeEffect(MULT_BONUS, "add", 0.5);
             var v = e.validate();
             FactorContribution c = e.toContribution(2, "voidcore:output", v);
             assertNotNull(c);
-            assertEquals(1.0, c.value(), 1.0E-12D, "0.5 × 2 = 1.0");
+            assertEquals(0.5, c.value(), 1.0E-12D,
+                    "一次性购买只贡献 0.5。旧语义 0.5 × 2 = 1.0 已退役");
             assertEquals("upgrade:voidcore:output", c.sourceId(),
                     "sourceId 应带节点头，诊断时能追溯来源");
         }
 
         @Test
-        @DisplayName("MULTIPLY 多级：value ^ level")
+        @DisplayName("MULTIPLY 已购买：只贡献一份（幂次语义已退役）")
         void multiplyPowers() {
             // ⚠ 用常量而不是硬编码字符串：2026-11-29 把 voidcore:output.base
             // 改名为 voidcore:output.max_void_energy 时，这里原本写死的旧 id
@@ -140,7 +141,8 @@ class NodeEffectTest {
             var v = e.validate();
             FactorContribution c = e.toContribution(2, "voidcore:output", v);
             assertNotNull(c);
-            assertEquals(2.25, c.value(), 1.0E-12D, "1.5^2 = 2.25");
+            assertEquals(1.5, c.value(), 1.0E-12D,
+                    "一次性购买只贡献 1.5。旧语义 1.5^2 = 2.25 已退役");
         }
 
         @Test

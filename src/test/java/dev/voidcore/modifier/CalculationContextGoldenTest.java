@@ -254,34 +254,32 @@ class CalculationContextGoldenTest {
     // =====================================================================================
 
     @Test
-    @DisplayName("CalculationContext 组件数 21；FactorRegistry 因子数 16")
+    @DisplayName("CalculationContext 组件数 21；FactorRegistry 因子数 17")
     void structureCounts() {
-        // Context 21 个组件，逐项列清以便核对（加/删字段时这里必须同步）：
+        // Context 22 个组件，逐项列清以便核对（加/删字段时这里必须同步）：
         //   ① 联系度目标映射 5：qReference, logBend, capBonus, capBase, capLimit
         //   ② 联系度追随    3：riseMin, riseTicks, decayTicks
-        //   ③ 吞吐          1：throughput（**已解析为上限**，不再是 base+perLevel 两个）
+        //   ③ 吞吐          2：throughputBatch, throughputInterval
         //   ④ 输出六因子    6：baseAe, maxVoidEnergy, contactBonus,
         //                       multiplierBonus, efficiency, contactCurveK
         //   ⑤ EMA 窗口      1：emaWindowTicks
         //   ⑥ 运行期状态    4：currentContact, emaRate, decayStartTick, decayFromContact
         //   ⑦ 诊断          1：traces
-        //   合计 5+3+1+6+1+4+1 = 21
+        //   合计 5+3+2+6+1+4+1 = 22
         //
-        // M2-059 Step 3a 相对 Step 1 的变化：
-        //   − legacyBandwidthLevel / legacyOutputLevel（等级字段已删，−2）
-        //   − throughputBase / throughputPerLevel（合并为已解析的 throughput，−1）
-        //   + outputBaseAe / outputMaxVoidEnergy / outputContactBonus / outputEfficiency（+4，
-        //     其中 outputBase 与 outputContactExp 是既有字段改名，不增数）
-        //   + outputContactCurveK（+1）
-        //   + emaWindowTicks（+1，EMA 窗口从 Params 搬进 Context）
-        //   20 − 2 − 1 + 4 + 1 + 1 − 2（改名不计数）… 以实际为准：21
+        // M2-061 相对 M2-059：吞吐从 1 个组件（已解析成「每 tick 速率」）
+        // 拆成 2 个原始组件（单次量 batch + 间隔 interval），故 21 → 22。
+        // 「每 tick 速率」不再存字段，改由 throughputPerTick() 现算 —— 存下来就有两个真相。
         int contextComponents = CalculationContext.class.getRecordComponents().length;
-        assertEquals(21, contextComponents,
+        assertEquals(22, contextComponents,
                 "CalculationContext 的组件数变了。若你加了因子，请同步 FactorRegistry、"
                         + "ModifierCollector.collect、本测试，以及 FACTOR_SPEC.md。");
 
-        assertEquals(16, FactorRegistry.count(),
-                "FactorRegistry 注册的因子数变了。请同步本测试与 FACTOR_SPEC.md。");
+        assertEquals(18, FactorRegistry.count(),
+                "FactorRegistry 注册的因子数变了。请同步本测试与 FACTOR_SPEC.md。"
+                        + "Phase 2：18 = 19 − 1（退役 throughput.per_level）+ 0"
+                        + "（batch_add/batch_scale/interval 改名为 batch_bonus/batch_ratio/"
+                        + "interval_remaining，数量不变）");
     }
 
     @Test

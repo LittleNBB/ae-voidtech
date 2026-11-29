@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 6,
+  "kind": "numeric",
+  "role": "branch",
+  "pacing": "numeric_progression",
+  "category": "contact",
+  "enabled": true,
+  "note": "联系深度 6：联系度 +0.35",
+  "effects": [
+    {
+      "factor": "voidcore:output.contact_bonus",
+      "op": "add",
+      "value": 0.35
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/quartz",
+      "count": 35
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "con_5"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

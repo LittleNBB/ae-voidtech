@@ -79,9 +79,9 @@ import java.util.Set;
  * @param any      至少一个（语法糖，展开为 {@code minRequired = 1}）
  * @param groups   N of M 条件组
  * @param notNodes 否定条件；第一版只允许表达「该节点未达某等级」
- * @param costs    每级成本（{@code item} / {@code tag} + 数量）；空表 = 纯前置条件节点，
- *                 不等于免费。见 {@code UPGRADE_COST_DESIGN.md} §1 与类注释里的取舍说明
- * @param maxLevel 最大购买等级
+ * @param costs    购买成本（{@code item} / {@code tag} + 数量）。
+ *                 <b>Phase 3 起只用下标 0</b>：节点是一次性购买，故只有一份价格。
+ *                 空表 = 纯前置条件节点，不等于免费（见 {@code UPGRADE_COST_DESIGN.md} §1）
  * @param enabled  是否参与实际游戏
  * @param era      时代编号（严格递增）；root 用 {@code null}
  * @param eraEntry 本节点是哪个时代的入口（值是入口节点自己的 id）；非入口为 {@code null}
@@ -103,7 +103,6 @@ public record UpgradeNode(
         List<PrereqGroup> groups,
         List<String> notNodes,
         List<dev.voidcore.logic.CostEntry> costs,
-        int maxLevel,
         boolean enabled,
         Integer era,
         String eraEntry,
@@ -160,11 +159,37 @@ public record UpgradeNode(
     }
 
     /**
+     * 一次性购买的索要成本；{@code null} = 免费节点（纯前置 / 解锁类）。
+     *
+     * <p><b>Phase 3：节点一次可买，所以只有</b>{@code costs.get(0)}<b> 有意义</b>。
+     * {@code costs.size() > 1} 是作者错误（旧的多级成本表没裁），由
+     * {@code UpgradeTreeValidator} 报 {@code COST_COUNT_INVALID}。</p>
+     *
+     * <p>这里对 {@code size() > 1} 只取第 0 项、不抛异常：
+     * 加载期已经报过错，运行期不该因为一份坏数据让整个核心停摆。
+     * 与「隔离该节点」的处置相比，这条路径更温和，且症状可见（成本只收了第一项）。</p>
+     */
+    public dev.voidcore.logic.CostEntry singleCost() {
+        return this.costs.isEmpty() ? null : this.costs.get(0);
+    }
+
+    /** 本节点是否已购买（{@code true} 即生效；等级概念已退役）。 */
+    public static boolean isPurchased(dev.voidcore.logic.UpgradeLevels levels, String nodeId) {
+        return levels != null && nodeId != null
+                && levels.levelOf(dev.voidcore.logic.NodeIds.idOf(nodeId)) >= 1;
+    }
+
+    /**
      * 兼容旧 17 参构造（M2-060 之前的所有调用点，含测试）。
      *
-     * <p>没有 category 的节点等价于 {@code categoryRaw = null}，
-     * 与「旧 JSON 没有 category 字段」的语义完全一致。</p>
+     * <p><b>Phase 3：`maxLevel` 参数仍接受但被忽略。</b>
+     * 保留这个签名是为了让旧调用点不必在同一提交里全部改写 ——
+     * 但语义已经变成「节点一次可买」，传进来的任何值都不再影响行为。
+     * 逐步清理后用 {@code -Xlint:deprecation} 找出残留调用点。</p>
+     *
+     * @deprecated 新代码请用不带 {@code maxLevel} 的构造器
      */
+    @Deprecated
     public UpgradeNode(String id, int layer, Kind kind, Role role, Pacing pacing,
                        List<String> all, List<String> any, List<PrereqGroup> groups,
                        List<String> notNodes, List<dev.voidcore.logic.CostEntry> costs,
@@ -172,13 +197,16 @@ public record UpgradeNode(
                        String note, String source,
                        List<dev.voidcore.modifier.NodeEffect> effects) {
         this(id, layer, kind, role, pacing, all, any, groups, notNodes, costs,
-                maxLevel, enabled, era, eraEntry, note, source, effects,
+                enabled, era, eraEntry, note, source, effects,
                 (String) null);
     }
 
     /**
      * 便捷构造：直接给枚举（测试与内部构造用）。
+     *
+     * @deprecated 新代码请用不带 {@code maxLevel} 的构造器
      */
+    @Deprecated
     public UpgradeNode(String id, int layer, Kind kind, Role role, Pacing pacing,
                        List<String> all, List<String> any, List<PrereqGroup> groups,
                        List<String> notNodes, List<dev.voidcore.logic.CostEntry> costs,
@@ -187,23 +215,42 @@ public record UpgradeNode(
                        List<dev.voidcore.modifier.NodeEffect> effects,
                        Category category) {
         this(id, layer, kind, role, pacing, all, any, groups, notNodes, costs,
-                maxLevel, enabled, era, eraEntry, note, source, effects,
+                enabled, era, eraEntry, note, source, effects,
                 category == null ? null : category.id());
     }
 
     /**
      * 兼容旧 16 参构造（Step 2 之前的所有调用点，含测试）。
      *
-     * <p>没有 effects 的节点等价于 {@code effects = List.of()}，
-     * 与「旧 JSON 没有 effects 字段」的语义完全一致。</p>
+     * @deprecated 新代码请用不带 {@code maxLevel} 的构造器
      */
+    @Deprecated
     public UpgradeNode(String id, int layer, Kind kind, Role role, Pacing pacing,
                        List<String> all, List<String> any, List<PrereqGroup> groups,
                        List<String> notNodes, List<dev.voidcore.logic.CostEntry> costs,
                        int maxLevel, boolean enabled, Integer era, String eraEntry,
                        String note, String source) {
         this(id, layer, kind, role, pacing, all, any, groups, notNodes, costs,
-                maxLevel, enabled, era, eraEntry, note, source, List.of());
+                enabled, era, eraEntry, note, source,
+                List.<dev.voidcore.modifier.NodeEffect>of(), (String) null);
+    }
+
+    /**
+     * <p><b>Phase 3 无需额外构造器</b>：record 的<b>规范构造器</b>本来就是
+     * 「无 {@code maxLevel}」的那一版（字段已删）。新代码直接用它即可。</p>
+     */
+
+    /** Phase 3 便捷版：给 {@link Category} 枚举而不是原始字符串。 */
+    public UpgradeNode(String id, int layer, Kind kind, Role role, Pacing pacing,
+                       List<String> all, List<String> any, List<PrereqGroup> groups,
+                       List<String> notNodes, List<dev.voidcore.logic.CostEntry> costs,
+                       boolean enabled, Integer era, String eraEntry,
+                       String note, String source,
+                       List<dev.voidcore.modifier.NodeEffect> effects,
+                       Category category) {
+        this(id, layer, kind, role, pacing, all, any, groups, notNodes, costs,
+                enabled, era, eraEntry, note, source, effects,
+                category == null ? null : category.id());
     }
 
     private static <T> List<T> copy(List<T> src) {

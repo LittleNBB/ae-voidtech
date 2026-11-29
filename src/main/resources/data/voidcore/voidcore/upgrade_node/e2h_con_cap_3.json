@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 12,
+  "kind": "numeric",
+  "role": "sub_branch",
+  "pacing": "numeric_progression",
+  "category": "contact",
+  "enabled": true,
+  "note": "上限推进 3：效果值 1.5",
+  "effects": [
+    {
+      "factor": "voidcore:contact.cap_bonus",
+      "op": "add",
+      "value": 1.5
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 64
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "e2h_con_cap_2"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 2
+}

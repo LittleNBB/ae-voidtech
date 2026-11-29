@@ -54,15 +54,22 @@ public record CalculationContext(
         int contactRiseTicks,
         int contactDecayTicks,
 
-        // ---- 吞吐（① THROUGHPUT）---------------------------------------------------------
+        // ---- 吞吐（① THROUGHPUT，M2-061 三段式）--------------------------------------------
         /**
-         * 本 tick 的吞吐上限（个/tick），<b>已由收集层从等级解析完成</b>。
+         * 单次吞吐量（个/次）：
+         * {@code (throughput.base + Σbatch_bonus) × (1 + Σbatch_ratio)}。
          *
-         * <p>存解析后的值而不是 {@code base + perLevel×level} 两个因子 + 等级，
-         * 是为了守住「CoreMath 不认识等级」这条边界：等级属于收集层的输入，
-         * 不属于计算层的参数。两个真相（等级 vs 解析值）不一致时症状极难查。</p>
+         * <p><b>已由收集层算好，不是原始因子</b>。原因同下：CoreMath 不认识等级，
+         * 也不该知道「基数/比例」怎么组合——那是收集层的职责。</p>
          */
-        double throughput,
+        double throughputBatch,
+        /**
+         * 吞噬间隔（tick），默认 20（1 秒一次）。下限 1。
+         *
+         * <p>与 {@link #throughputBatch} 一起决定实际速率：
+         * {@code 吞吐/秒 = throughputBatch × 20 / interval}。</p>
+         */
+        double throughputInterval,
 
         // ---- 输出（④ OUTPUT）--------------------------------------------------------------
         /** {@code output.base_ae} —— P_base，独立保底发电量（不是虚空能）。 */
@@ -190,14 +197,45 @@ public record CalculationContext(
     }
 
     /**
-     * 带宽（个/tick）—— 已经是本 tick 的解析结果。
+     * 吞吐速率（个/tick，摊销值）—— {@code 单次量 / 间隔}。
      *
-     * <p>保留无参形式是为了让 {@code CoreMath} 的调用点读起来像「取上限」而不是
-     * 「算上限」。解析（{@code base + perLevel×level}）发生在
-     * {@link ModifierCollector#collect} 里。</p>
+     * <p><b>M2-061 语义变更</b>：旧版这里是「本 tick 能吃多少」的硬上限，
+     * 现在是「长期平均每 tick 吃多少」。差异在<b>短窗口</b>：间隔 20t 时，
+     * 核心不是每 tick 吃 1 个，而是每 20 tick 一口气吃 20 个。</p>
+     *
+     * <p><b>为什么保留这个名字</b>：它是「喂料速度」这个物理量的正确表达，
+     * 且 {@code EMA} / {@code contactTarget} 都按速率工作，语义正好对上。</p>
+     *
+     * <p><b>为什么不直接给 CoreMath 原始因子</b>：{@code CoreMath} 不认识
+     * 「基数 / 比例 / 间隔」这三个概念，只知道「速率」。拆分与组合在收集层做。</p>
      */
+    public double throughputPerTick() {
+        double interval = Math.max(1.0D, this.throughputInterval);
+        return Math.max(0.0D, this.throughputBatch / interval);
+    }
+
+    /**
+     * 兼容旧调用点的名字（{@code CoreMath} / BE 仍读 {@code bandwidth()}）。
+     *
+     * @deprecated 语义已从「tick 上限」变成「摊销速率」，请用
+     *             {@link #throughputPerTick()}。保留此方法只是为了让调用点
+     *             不必在同一提交里全部改名。
+     */
+    @Deprecated
     public double bandwidth() {
-        return Math.max(0.0D, this.throughput);
+        return throughputPerTick();
+    }
+
+    /**
+     * 单次吞噬量（个/次）。{@code CoreMath} 在「该吞的 tick」用它做一次结算。
+     */
+    public double throughputBatch() {
+        return Math.max(0.0D, this.throughputBatch);
+    }
+
+    /** 吞噬间隔（tick），已夹到 {@code >= 1}。 */
+    public double consumeInterval() {
+        return Math.max(1.0D, this.throughputInterval);
     }
 
     /** 把值夹到 [0,1]；{@code NaN} 视为 0（防止损坏存档把 NaN 带进公式）。 */
@@ -217,7 +255,7 @@ public record CalculationContext(
         return new CalculationContext(this.contactQReference, this.contactLogBend,
                 this.contactCapBonus, this.contactCapBase, this.contactCapLimit,
                 this.contactRiseMin, this.contactRiseTicks, this.contactDecayTicks,
-                this.throughput,
+                this.throughputBatch, this.throughputInterval,
                 this.outputBaseAe, this.outputMaxVoidEnergy, this.outputContactBonus,
                 this.outputMultiplierBonus, this.outputEfficiency, this.outputContactCurveK,
                 this.emaWindowTicks,
@@ -231,7 +269,7 @@ public record CalculationContext(
         return new CalculationContext(this.contactQReference, this.contactLogBend,
                 this.contactCapBonus, this.contactCapBase, this.contactCapLimit,
                 this.contactRiseMin, this.contactRiseTicks, this.contactDecayTicks,
-                this.throughput,
+                this.throughputBatch, this.throughputInterval,
                 this.outputBaseAe, this.outputMaxVoidEnergy, this.outputContactBonus,
                 this.outputMultiplierBonus, this.outputEfficiency, this.outputContactCurveK,
                 this.emaWindowTicks,
@@ -241,11 +279,11 @@ public record CalculationContext(
     /**
      * 只换吞吐的副本（吞吐等级在本 tick 内不变，但收集层与计算层分离时需要）。
      */
-    public CalculationContext withThroughput(double newThroughput) {
+    public CalculationContext withThroughput(double newThroughputBatch) {
         return new CalculationContext(this.contactQReference, this.contactLogBend,
                 this.contactCapBonus, this.contactCapBase, this.contactCapLimit,
                 this.contactRiseMin, this.contactRiseTicks, this.contactDecayTicks,
-                newThroughput,
+                newThroughputBatch, this.throughputInterval,
                 this.outputBaseAe, this.outputMaxVoidEnergy, this.outputContactBonus,
                 this.outputMultiplierBonus, this.outputEfficiency, this.outputContactCurveK,
                 this.emaWindowTicks,
@@ -290,8 +328,19 @@ public record CalculationContext(
                 p.contactRiseMinPerTick,
                 p.contactRiseTicksMax,
                 p.contactDecayTicks,
-                // ① THROUGHPUT —— 解析成「本 tick 上限」
-                Math.max(0.0D, p.bandwidthBase + p.bandwidthPerLevel * Math.max(0, bandwidthLevel)),
+                // ① THROUGHPUT（Phase 2 三维结构）
+                //   本方法**只服务旧调用点与测试**（生产路径走 ModifierCollector.collect）。
+                //   旧配置的语义是「每 tick 吃几个」，新结构是「每次吃几个 × 多久吃一次」。
+                //   要把「每 tick N 个」在**间隔恰为 20t** 的前提下等价表达，
+                //   批次必须是 N×20 —— 这里的 ×20 是**自洽**的，因为本方法的
+                //   间隔也被同一行钉死成 BASE_INTERVAL_TICKS(20)，两者不会各乘一次。
+                //
+                //   ⚠ 这与 batchOf 里的 ×20 不是一回事：那里间隔可被因子改动，
+                //   批次再乘 20 就会与间隔的调整叠加，造成 20 倍偏差（Phase 2 已撤销）。
+                Math.max(0.0D, p.bandwidthBase
+                        + p.bandwidthPerLevel * Math.max(0, bandwidthLevel))
+                        * ModifierCollector.BASE_INTERVAL_TICKS,
+                ModifierCollector.BASE_INTERVAL_TICKS,
                 // ④ OUTPUT —— 因子取默认值；V_max/P_base 沿用旧配置同名概念
                 defaultOf(baseAe, p.baseAePerTick),
                 defaultOf(maxVoid, p.maxAePerTick),
@@ -313,4 +362,5 @@ public record CalculationContext(
         return def == null ? fallback : def.defaultValue();
     }
 }
+
 

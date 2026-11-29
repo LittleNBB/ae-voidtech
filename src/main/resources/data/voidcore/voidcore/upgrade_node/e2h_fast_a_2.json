@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 11,
+  "kind": "numeric",
+  "role": "sub_branch",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "急速精炼 2：效果值 0.84",
+  "effects": [
+    {
+      "factor": "voidcore:throughput.interval_remaining",
+      "op": "multiply_raw",
+      "value": 0.84
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 56
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "e2h_fast_a_1"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 2
+}

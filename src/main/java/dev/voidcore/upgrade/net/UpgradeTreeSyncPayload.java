@@ -53,13 +53,26 @@ public record UpgradeTreeSyncPayload(
      * </pre>
      * <p>历史：最早是 4096（最坏 3.49 MB，也已超限），Step 2 之前降到 2048
      * （当时无 effects，最坏 894 字节 → 1.75 MB 合格）。这次因为 effects 再次超限，
-     * 降到 800。</p>
+     * 降到 800。**Phase 1 再降到 760** —— 见下。</p>
      *
-     * <p><b>真实数据规模参考</b>：当前 9 个节点共 1 KB 左右。800 个节点对升级树来说
-     * 仍是极宽松的余量（400 个节点已经是极大的天赋树）。真到那一步应当<b>分包</b>，
-     * 而不是继续抬这个数 —— 抬高它只会让「合法但发不出去」的包重新出现。</p>
+     * <h2>为什么 800 → 760（Phase 1，引入 MULTIPLY_RAW）</h2>
+     * <p>新增 {@code multiply_raw} 后，最长的 op 字符串从 9 字符（{@code multiply} /
+     * {@code override}）变成 12 字符，每条 effect 多 3 字节。
+     * 最坏节点有 32 条 effect → 每节点多 96 字节；
+     * 800 节点 × 96 = <b>76,800 字节</b>，把最坏总量从 1.99 MB 推到 2,099,200 字节，
+     * <b>超出 2 MiB（2,097,152）2048 字节</b> —— 恰好是「合法但发不出去」的那类故障。</p>
+     *
+     * <p>{@code UpgradeTreeSyncSizeBudgetTest} 抓到了它（这是那条测试存在的意义）。
+     * 修法不是豁免测试，而是<b>按测试自己的指引下调上限</b>：760 × 2624 字节/节点
+     * ≈ 1,994,240 字节，留有约 100 KB 余量应对将来再加规则。</p>
+     *
+     * <p>注意这里<b>不是</b>「为了通过测试而改数字」：真实规模是 9 个节点 1 KB 左右，
+     * 760 仍是极宽松的余量（400 个节点已是极大的天赋树）。真要更多节点应<b>分包</b>，
+     * 而不是继续抬这个数。</p>
+     *
+     * <p><b>真实数据规模参考</b>：当前 9 个节点共 1 KB 左右。</p>
      */
-    public static final int MAX_NODES = 800;
+    public static final int MAX_NODES = 760;
 
     /**
      * Payload 类型 id：{@code voidcore:upgrade_tree_sync}（用户裁决 §1：独立于注册表）。
@@ -92,6 +105,30 @@ public record UpgradeTreeSyncPayload(
      * 且值都是 "1"，而只有后者真的传给了 {@code event.registrar(...)} ——
      * 于是本常量成了没人读的死代码。现在发送器直接引用本常量，升号只有一个地方要改。</p>
      *
+     * <h2>为什么升到 "3"（Phase 1，引入 MULTIPLY_RAW）</h2>
+     * <p>Phase 1 让 {@code op} 字符串多了一个合法值 {@code multiply_raw}（12 字符，
+     * 比原最长的 {@code multiply} 多 3 字节），最坏单节点从 2624... 见
+     * {@link #MAX_NODES} 的重算说明：上限随之从 800 降到 760。</p>
+     *
+     * <p><b>为什么这是「格式变更」而不是「纯服务端改动」</b>：
+     * <ol>
+     *   <li>旧客户端不认识 {@code multiply_raw}，收到含它的节点会把它当
+     *       {@code INVALID_OP} 处理 —— 而服务端认为数据合法。两边对同一份数据
+     *       得出不同结论，属于典型的「静默语义分叉」；</li>
+     *   <li>{@link #MAX_NODES} 是<b>两端共享的契约</b>：服务端按 760 编码、
+     *       旧客户端按 800 解码不会出错，但「760/800 之间」的行为无法预期。</li>
+     * </ol>
+     * 升号让 NeoForge 在握手阶段就拒绝不一致的客户端（见下），
+     * 而不是等玩家点开升级树才发现某个节点点了没反应。</p>
+     *
+     * <h2>为什么升到 "4"（Phase 3，退役 max_level）</h2>
+     * <p>节点的线格式<b>删除</b>了 {@code max_level} 字段。这是比追加更危险的一类改动：
+     * 旧客户端会少读一个 varint，之后所有字段整体前移，
+     * 症状与 M2-045 那次「VarInt too big」同源 —— 进世界时崩溃或解析出一堆不存在的节点。</p>
+     *
+     * <p>升号让 NeoForge 在握手阶段就拒绝不一致的客户端（见下），
+     * 而不是等玩家点开升级树才发现某个节点点了没反应。</p>
+     *
      * <h2>版本不一致时框架会拒绝连接（无需自写兼容层）</h2>
      * <p>NeoForge 在握手阶段协商通道版本：{@code NetworkComponentNegotiator} 发现
      * 两端版本字符串不等就判定协商失败（{@code version.mismatch}），下发
@@ -99,7 +136,7 @@ public record UpgradeTreeSyncPayload(
      * 读到错位的数据 —— 它在世界加载前就被挡在门外了。这也是本模组不需要
      * 「按版本分支解码」的原因：版本号本身就是拒绝条件。</p>
      */
-    public static final String PROTOCOL_VERSION = "2";
+    public static final String PROTOCOL_VERSION = "4";
 
     // -----------------------------------------------------------------------
     // 单个节点的线格式
@@ -135,7 +172,7 @@ public record UpgradeTreeSyncPayload(
 
 
                     List<String> not = ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()).decode(buf);
-                    int maxLevel = ByteBufCodecs.VAR_INT.decode(buf);
+                    // Phase 3：max_level 已删除，此处不再读（顺序见 encode 侧注释）。
                     boolean eraPresent = buf.readBoolean();
                     Integer era = eraPresent ? ByteBufCodecs.VAR_INT.decode(buf) : null;
                     String eraEntry = ByteBufCodecs.STRING_UTF8.decode(buf);
@@ -157,7 +194,7 @@ public record UpgradeTreeSyncPayload(
                             ? asFriendly(buf).readUtf() : null;
                     return new UpgradeNode(id, layer, kind, role, pacing,
                             all, any, groups, not,
-                            costs, maxLevel, true, era, eraEntry, note, "builtin", effects, categoryRaw);
+                            costs, true, era, eraEntry, note, "builtin", effects, categoryRaw);
                 }
 
                 @Override
@@ -184,7 +221,10 @@ public record UpgradeTreeSyncPayload(
                     // sent. Live client died with 'VarInt too big' on entering a world.
                     ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()).encode(buf, node.notNodes());
 
-                    ByteBufCodecs.VAR_INT.encode(buf, node.maxLevel());
+                    // Phase 3：max_level 已从线格式删除（节点一次可买）。
+                    // ⚠ 必须与 UpgradeNodeCodec.STREAM_CODEC 的读写顺序**逐字节一致** ——
+                    // 这两处不一致会直接导致「服务端算对了、客户端显示了别的」，
+                    // 且只在真实联机时才暴露（M2-045 就是这么炸过一次）。
                     buf.writeBoolean(node.era() != null);
                     if (node.era() != null) {
                         ByteBufCodecs.VAR_INT.encode(buf, node.era());

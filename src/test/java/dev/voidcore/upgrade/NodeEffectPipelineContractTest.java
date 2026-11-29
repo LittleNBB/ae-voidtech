@@ -249,9 +249,20 @@ class NodeEffectPipelineContractTest {
                         + "两个「协议版本」常量里必然有一个是死代码");
 
         // 线格式在 costs 之后新增了 effects → 版本必须升号。
+        //
+        // ⚠ 这里断言的是「不低于 2」而不是「等于 2」：
+        // 版本号会随线格式演进继续上涨（Phase 1 因引入 MULTIPLY_RAW 升到 3）。
+        // 锁死具体值会让每次合理升号都被迫改测试，久而久之变成「测试挡路就改测试」。
+        // 真正要守的是下面这条不变式：**不低于引入 effects 的那个版本**。
         String payload = readCode("upgrade/net/UpgradeTreeSyncPayload.java");
-        assertTrue(payload.contains("PROTOCOL_VERSION = \"2\""),
-                "PROTOCOL_VERSION 必须升到 2：线格式在 costs 之后追加了 effects，"
-                        + "不升号时旧客户端会把 effects 的字节当成下一个节点的 id 读，整包串位");
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("PROTOCOL_VERSION\\s*=\\s*\"(\\d+)\"").matcher(payload);
+        assertTrue(m.find(),
+                "UpgradeTreeSyncPayload 里必须有 PROTOCOL_VERSION = \"<数字>\" 常量");
+        int version = Integer.parseInt(m.group(1));
+        assertTrue(version >= 2,
+                "PROTOCOL_VERSION 必须 >= 2：线格式在 costs 之后追加了 effects，"
+                        + "不升号时旧客户端会把 effects 的字节当成下一个节点的 id 读，整包串位。"
+                        + "实际版本 " + version);
     }
 }

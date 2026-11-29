@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "layer": 7,
+  "kind": "numeric",
+  "role": "junction",
+  "pacing": "numeric_progression",
+  "category": "convenience",
+  "enabled": true,
+  "note": "联系扩容与转化精炼合流：同时获得多种加成",
+  "effects": [
+    {
+      "factor": "voidcore:contact.cap_bonus",
+      "op": "add",
+      "value": 1.0
+    },
+    {
+      "factor": "voidcore:output.efficiency",
+      "op": "add",
+      "value": 0.174
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:blocks/iron",
+      "count": 20
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "capbr_3",
+      "effbr_3"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

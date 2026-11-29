@@ -92,7 +92,7 @@ public final class ModifierCollector {
             return 0;
         }
         // 先按 UpgradeTree 的规范化路径查（它处理了裸名 → voidcore: 的转换）
-        int viaTree = dev.voidcore.logic.UpgradeTree.levelOf(levels, nodeId);
+        int viaTree = dev.voidcore.logic.NodeIds.levelOf(levels, nodeId);
         if (viaTree != 0) {
             return viaTree;
         }
@@ -227,13 +227,12 @@ public final class ModifierCollector {
                 params.contactRiseMinPerTick,
                 params.contactRiseTicksMax,
                 params.contactDecayTicks,
-                // ---- 吞吐：配置基线 × 等级，在收集层解析成「本 tick 上限」----
-                // 用户裁决：Step 3a 不改变输入吞吐量到联系度的对数映射，
-                // 所以吞吐等级仍按旧的 base + perLevel×level 线性解析，
-                // 只是把「解析」这一步从 CoreMath 移到了这里。
-                Math.max(0.0D, params.bandwidthBase
-                        + params.bandwidthPerLevel * Math.max(0, levelOf(levels,
-                        dev.voidcore.logic.UpgradeTree.BANDWIDTH))),
+                // ---- 吞吐（Phase 2 三维结构）----
+                //   单次吞吐量 = (throughput.base + Σ batch_bonus) × (1 + Σ batch_ratio)
+                //   吞噬间隔   = 20t × Π interval_remaining
+                // 这两个值在收集层算好，CoreMath 只认「单次量」与「间隔」两个标量。
+                batchOf(params, merged),
+                intervalOf(merged),
                 // ---- 输出：六个因子，全部来自 FactorMerger ----
                 merged.get(FactorRegistry.OUTPUT_BASE_AE),
                 merged.get(FactorRegistry.OUTPUT_MAX_VOID_ENERGY),
@@ -250,7 +249,63 @@ public final class ModifierCollector {
                 collectTraces ? merged.traces() : null);
     }
 
-    /** 便捷：不收集轨迹（正常 tick 路径）。 */
+    /**
+     * 单次吞吐量（个/次）：{@code (throughput.base + Σ batch_bonus) × (1 + Σ batch_ratio)}。
+     *
+     * <h2>Phase 2：撤销了「配置基线 × 20」的兼容乘数</h2>
+     * <p>旧实现里写的是 {@code params.bandwidthBase * 20.0}，理由是把「每 tick 吃几个」
+     * 折算成「每 20t 一次吃几个」。但那个折算<b>把「间隔 = 20」硬编码进了批次计算</b>：
+     * 一旦 {@code interval_remaining} 让间隔不是 20，批次量就跟着错，两处同时乘以 20，
+     * 速率会偏 20 倍。现在批次量完全由因子决定，配置里的 {@code bandwidthBase}
+     * <b>不再参与</b>（旧字段仍保留以兼容存档与 GUI，但不影响吞吐）。</p>
+     *
+     * <h2>Phase 2：Σ比例 用 ADD 而不是 MULTIPLY</h2>
+     * <p>用户裁决：「两个节点各 +10% 应当得到 1.20，不是 1.21」。
+     * {@code batch_ratio} 用 ADD 累计 Σ，再统一 {@code (1 + Σ)}。
+     * 若用 MULTIPLY 会变成复利 {@code (1+0.1)×(1+0.1) = 1.21}，多出 0.01。</p>
+     *
+     * <p><b>夹取</b>：结果为负一律归 0（损坏数据不该让核心倒吐物品）。</p>
+     */
+    private static double batchOf(VoidCoreConfig.Params params,
+                                  FactorMerger.Result merged) {
+        double base = merged.get(FactorRegistry.THROUGHPUT_BASE);
+        double bonus = merged.get(FactorRegistry.THROUGHPUT_BATCH_BONUS);
+        double ratio = merged.get(FactorRegistry.THROUGHPUT_BATCH_RATIO);
+        double value = (base + bonus) * (1.0D + ratio);
+        return Math.max(0.0D, value);
+    }
+
+    /**
+     * 吞噬间隔（tick）= {@code 基础间隔 20t × throughput.interval_remaining}，已夹到 {@code >= 1}。
+     *
+     * <h2>Phase 2：语义从「绝对 tick 数」改成「剩余比例」</h2>
+     * <p>旧因子 {@code throughput.interval} 直接存 tick 数（默认 20），降幅要写成负值
+     * {@code -0.05}；新因子 {@code interval_remaining} 存**剩余比例**（默认 1.0），
+     * 降幅直接写 {@code 0.9}。配合 {@link MergeRule#MULTIPLY_RAW}，
+     * 「两个节点各 −10%」得到 {@code 0.9 × 0.9 = 0.81}，间隔 {@code 20 × 0.81 = 16.2t}。</p>
+     *
+     * <p><b>为什么基础间隔是常量 20 而不是因子</b>：它是「一秒一次」这个手感基线，
+     * 属于 B 档配置（改它等于改整个手感），不该被数据包随手调。
+     * 时代 / 模块若要改它，将来加一个 {@code throughput.base_interval} 因子，
+     * 而不是让节点直接写绝对 tick 数 —— 那会让「比例」与「绝对值」两个真相并存。</p>
+     */
+    private static double intervalOf(FactorMerger.Result merged) {
+        double remaining = merged.get(FactorRegistry.THROUGHPUT_INTERVAL_REMAINING);
+        // 先夹 remaining 到正数（损坏数据不该产生 0 或负间隔），再乘基础间隔，最后夹 >= 1。
+        double safeRemaining = Math.max(1.0E-6D, remaining);
+        return Math.max(1.0D, BASE_INTERVAL_TICKS * safeRemaining);
+    }
+
+    /**
+     * 基础吞噬间隔（tick）。20t = 1 秒一次。
+     *
+     * <p>它是<b>手感基线</b>而不是因子：改它等于改整个吞料节奏，属于 B 档配置。
+     * 节点只能通过 {@code interval_remaining} 表达「剩几成」，不能直接写绝对 tick 数。</p>
+     */
+    public static final double BASE_INTERVAL_TICKS = 20.0D;
+
+    /**
+     * 便捷：不收集轨迹（正常 tick 路径）。 */
     public static CalculationContext collect(
             @Nullable dev.voidcore.logic.UpgradeLevels levels,
             @Nullable dev.voidcore.upgrade.UpgradeTreeSnapshot snapshot,

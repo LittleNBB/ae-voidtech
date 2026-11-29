@@ -88,19 +88,49 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
     /** 核心是否在线（来自终端 Part 的 {@code isCoreOnline()}，由调用方注入）。 */
     public static final int DATA_CORE_ONLINE = 1;
 
-    /** 第一个等级槽；第 i 个节点用 {@code DATA_LEVEL_0 + i}。 */
+    /** 第一个购买状态槽；第 i 个节点用 {@code DATA_LEVEL_0 + i / 32}。 */
     public static final int DATA_LEVEL_0 = 2;
 
     /**
-     * 等级槽容量（固定 64）。
+     * 购买状态槽容量（固定 64 个 int 槽）。
      *
      * <p>不随节点数变化，理由见类注释：长度可变会让「客户端与服务端数据槽数量不等」
-     * 变成一次下标越界。超出容量的节点读到的是 0 级，界面表现为「看得到、点不动」，
-     * 而不是崩溃。</p>
+     * 变成一次下标越界。</p>
      */
     public static final int LEVEL_CAPACITY = 64;
 
-    /** 数据槽总数 = 2 + 64 = 66。 */
+    /**
+     * 每个槽打包多少位（一个 int = 32 位）。
+     *
+     * <h2>Phase 4：从「1 节点/槽」改成「32 节点/槽」</h2>
+     * <p>Phase 3 之前节点可以多级，槽里存的是 {@code level}（0..maxLevel），
+     * 一个槽只能放一个节点，于是 64 个槽 = <b>64 个节点的上限</b>。
+     * 节点副本化之后，作者可能把同一效果复制很多份，64 很快就装不下 ——
+     * 超出的节点读到 0（「未购买」），表现为<b>看得到、点不动</b>的静默截断。</p>
+     *
+     * <p><b>为什么用位打包而不是加页</b>：{@code levelOfSlot} 不只用于显示，
+     * 它还是「前置是否满足」「N 选 M 计数」「连线颜色」的输入。
+     * 分页后跨页的前置会被读成「未购买」，画出错误的可购买状态。
+     * 位打包让<b>全部节点始终在同步范围里</b>，不存在跨页问题。</p>
+     *
+     * <p><b>为什么不是「盲目放大单个 ContainerData」</b>：槽的数量一个没加，
+     * 只是把每槽的利用率从 1/32 提到 32/32。64 槽 × 32 位 = <b>2048 个节点</b>，
+     * 是 {@code UpgradeTreeSyncPayload.MAX_NODES}（760）的 2.7 倍 —— 网络层先拦，
+     * 这一层永远够用。</p>
+     *
+     * <p>Phase 3 起节点的状态是布尔（买过/没买过），所以 1 位刚好够用。
+     * 如果将来重新引入「等级」，这里要改成每节点 2 位或更多，届时
+     * {@link #BITS_PER_NODE} 与 {@link #MAX_SYNCED_NODES} 会一起变。</p>
+     */
+    public static final int BITS_PER_NODE = 1;
+
+    /** 每个 int 槽能容纳的节点数（= 32 / BITS_PER_NODE）。 */
+    public static final int NODES_PER_SLOT = Integer.SIZE / BITS_PER_NODE;
+
+    /** 位打包后能同步的节点总数 = 64 × 32 = 2048。 */
+    public static final int MAX_SYNCED_NODES = LEVEL_CAPACITY * NODES_PER_SLOT;
+
+    /** 数据槽总数 = 2 + 64 = 66（**不随可同步节点数变化**）。 */
     public static final int DATA_COUNT = DATA_LEVEL_0 + LEVEL_CAPACITY;
 
     /** 槽位数量 = 0（树是画布，终端不收纳物品）。 */
@@ -300,15 +330,22 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
     }
 
     /**
-     * 第 {@code slot} 个节点（按 id 排序后的下标）的等级；越界或未同步返回 0。
+     * 第 {@code slot} 个节点（按 id 排序后的下标）的购买状态：1 = 已购买，0 = 未购买。
      *
-     * <p>0 级与「查不到」等价，与 {@code UpgradePlayerState#levelOf} 的口径一致。</p>
+     * <p>越界或未同步返回 0。0 与「查不到」等价，与
+     * {@code UpgradePlayerState#levelOf} 的口径一致。</p>
+     *
+     * <h2>Phase 4：从「一个槽一个节点」改成「一个槽装 32 个节点」</h2>
+     * <p>{@code slot} 仍然是「id 排序后的第几个节点」，<b>调用方完全不用改</b> ——
+     * 位打包是这个方法内部的实现细节。槽号 = {@code slot / 32}，
+     * 位偏移 = {@code slot % 32}。</p>
      */
     public int levelOfSlot(int slot) {
-        if (slot < 0 || slot >= LEVEL_CAPACITY) {
+        if (slot < 0 || slot >= MAX_SYNCED_NODES) {
             return 0;
         }
-        return Math.max(0, this.data.get(DATA_LEVEL_0 + slot));
+        int raw = this.data.get(DATA_LEVEL_0 + BitPacking.slotOf(slot));
+        return BitPacking.unpack(raw, BitPacking.bitOf(slot));
     }
 
     /** 终端方块坐标（客户端也用它做渲染无关的诊断）。 */
@@ -367,14 +404,14 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
      *
      * @param terminalOnline 终端是否接入 ME 网络
      * @param coreOnline     核心是否在线（就是 {@code VoidTerminalPart#isCoreOnline()}）
-     * @param levelBySlot    第 i 个节点（id 排序后）的等级；越界调用方自行返回 0
+     * @param purchasedByNode 第 i 个节点（id 排序后）是否已购买；越界调用方自行返回 0
      */
     public static ContainerData liveData(BooleanSupplier terminalOnline,
                                          BooleanSupplier coreOnline,
-                                         IntUnaryOperator levelBySlot) {
+                                         IntUnaryOperator purchasedByNode) {
         Objects.requireNonNull(terminalOnline, "terminalOnline");
         Objects.requireNonNull(coreOnline, "coreOnline");
-        Objects.requireNonNull(levelBySlot, "levelBySlot");
+        Objects.requireNonNull(purchasedByNode, "purchasedByNode");
         return new ContainerData() {
 
             @Override
@@ -385,11 +422,27 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
                 if (index == DATA_CORE_ONLINE) {
                     return coreOnline.getAsBoolean() ? 1 : 0;
                 }
-                int slot = index - DATA_LEVEL_0;
-                if (slot < 0 || slot >= LEVEL_CAPACITY) {
+                int slotIndex = index - DATA_LEVEL_0;
+                if (slotIndex < 0 || slotIndex >= LEVEL_CAPACITY) {
                     return 0;
                 }
-                return Math.max(0, levelBySlot.applyAsInt(slot));
+                // Phase 4：把这个槽负责的 32 个节点打包成一个 int。
+                //
+                // 逐个现读而不是缓存：与改位打包之前的行为一致 ——
+                // 核心可能在这一 tick 内被拆掉/换掉，缓存会把 A 核心的状态
+                // 显示在 B 核心的界面上（见 VoidTerminalPart#buildMenuData 的注释）。
+                int base = slotIndex * NODES_PER_SLOT;
+                int packed = 0;
+                for (int bit = 0; bit < NODES_PER_SLOT; bit++) {
+                    int nodeIndex = base + bit;
+                    if (nodeIndex >= MAX_SYNCED_NODES) {
+                        break;
+                    }
+                    if (purchasedByNode.applyAsInt(nodeIndex) > 0) {
+                        packed = BitPacking.pack(packed, bit, true);
+                    }
+                }
+                return packed;
             }
 
             @Override

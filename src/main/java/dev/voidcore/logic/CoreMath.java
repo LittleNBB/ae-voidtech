@@ -146,20 +146,41 @@ public final class CoreMath {
 
         // ---- 2. 平滑吞吐（EMA）-------------------------------------------------------------
         //
+        // M2-061：吞噬改成「每次吞 batch 个、每 interval tick 一次」。
+        // consumedThisTick 是**本 tick 实际吞到的**（没到间隔就是 0）。
+        //
+        // 【Phase 0 / R2 修复】这里**不能**再除 interval。
+        //
+        // 曾经写成 `amortized = consumed / interval`，意图是「把一次 batch 摊成每 tick 速率」。
+        // 但那是对既定事实的**重复摊销**：调用方（PowerCoreBlockEntity.tickServer）
+        // 本来就在「没到间隔的 tick 传 0」，EMA 自己已经把这串 0 平均进去了 ——
+        // 长期平均天然就是 batch/interval。再除一次 interval，EMA 看到的是
+        // batch/interval² = 20/400 = 0.05，比真值 1 小 20 倍。
+        //
+        // 症状：玩家明明在稳定喂料，联系度目标却算成 Q=0.05 而不是 1，
+        // 表现为「喂料但联系度几乎不涨」。没有异常日志，只有玩家能感知。
+        //
+        // 正确口径：consumed 已经是「本 tick 实际吞吐」（items/tick），直接进 EMA。
+        //   每 20 tick 吞 20 个 → 序列 20,0,0,...,0 → 窗口内均值 = 20/20 = 1 items/tick ✓
+        //   每 tick 吞 1 个       → 序列 1,1,1,...       → 均值 = 1 items/tick ✓
+        // 两种频率、相同的长期速率，收敛到同一个观测值 —— 这正是摊销 EMA 的目标。
+        //
         // ⚠ 顺序：**先 EMA，后夹带宽**。不是先夹再 EMA。
         // 旧实现先算 `min(consumed, bandwidth)` 再喂 EMA，会让 ema 被带宽「拖低」——
         // 例如 emaWindow=5、ema=5、consumed=3、bandwidth=1 时：
         //   先夹后 EMA：ema = 5×0.8 + min(3,1)×0.2 = 4.2   ← 错：把自己压到了带宽以下
         //   先 EMA 后夹：ema = 5×0.8 + 3×0.2      = 4.6   ← 对：ema 描述的是**实际喂料速度**
         // ema 的职责是「平滑观测到的供料速度」，供料速度与带宽上限是两件事；
-        // 带宽只在后面把「有效输入」封顶。
+        // 带宽只在后面把「有效输入」封顶。（R2 修复只改了摊销口径，没动这个顺序。）
+        double amortized = consumed;
+
         int window = Math.max(1, ctx.emaWindowTicks());
         double k = 1.0D / (double) window;
-        double emaRate = Math.max(0.0D, ctx.emaRate()) * (1.0D - k) + consumed * k;
+        double emaRate = Math.max(0.0D, ctx.emaRate()) * (1.0D - k) + amortized * k;
 
-        // ---- 3. 有效输入 = min(平滑后的供料速度, 带宽上限) -----------------------------------
-        // 带宽在这里封顶，之后才进联系度映射。这样「带宽是处理能力」这条语义是干净的：
-        // 它限制能吃多少，不影响「玩家喂得多快」这个观测值。
+        // ---- 3. 有效输入 = min(平滑后的供料速度, 吞吐速率) -----------------------------------
+        // 这里用「摊销速率」（batch/interval）而不是 batch 本身：
+        // 带宽的语义是「长期处理能力」，不是「一次能吃多少」。
         double effectiveQ = Math.min(emaRate, bandwidthPerTick);
 
         // ---- 4. 阶段①：输入吞吐 → 目标联系度（对数映射）------------------------------------

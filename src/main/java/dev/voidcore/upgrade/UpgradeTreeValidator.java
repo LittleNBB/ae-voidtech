@@ -948,25 +948,22 @@ public final class UpgradeTreeValidator {
      * {@code BuiltInRegistries}、不构造 {@code ItemStack}），因此所有结论在
      * {@code /reload} 的解析阶段就能算出，与注册表是否已冻结无关。</p>
      *
-     * <h2>{@code costs} 的两种（且只有两种）合法形态</h2>
+     * <h2>{@code costs} 的两种（且只有两种）合法形态（Phase 3 更新）</h2>
      * <ol>
      *   <li><b>空列表</b> = 免费，纯前置解锁节点（{@code UPGRADE_COST_DESIGN.md} §2
      *       「空 costs ✅ 允许」）。root 就是这一形态。</li>
-     *   <li><b>长度恰好等于 {@code maxLevel}</b> = 每级一条（{@code Upgrade.java:10} 的契约
-     *       {@code costs.get(level)} = 从 {@code level} 升到 {@code level + 1}）。</li>
+     *   <li><b>长度恰好为 1</b> = 一次性购买的单价。运行时只读 {@code costs.get(0)}
+     *       （见 {@link UpgradeNode#singleCost()}）。</li>
      * </ol>
      *
-     * <p><b>第三种形态「长度 1 且 maxLevel &gt; 1 = 每级同价」刻意不支持</b>，报
-     * {@code COST_LEVEL_MISMATCH}（warn）而不是静默按第一种解释：</p>
-     * <ul>
-     *   <li>「长度 1」与「只有 1 级」在数据上<b>无法区分</b>。若按「每级同价」解释，
-     *       作者把 {@code max_level} 从 1 改成 3 却忘了补成本时，玩家会看到 1 条成本、
-     *       系统却按 3 条扣——一个改数据的人以为改了、实际没改的字段。</li>
-     *   <li>逐级显式的成本正是 {@code UPGRADE_CONTENT_API.md} §6.1 选的路线
-     *       （「哪级不对看那级」）；支持同价简写等于在同一个格式里引入第二条定价语义。</li>
-     *   <li>代价很小：3 级节点多写 2 行 JSON，且复制粘贴即可。</li>
-     * </ul>
-     * <p>数量为 {@code 1} 且 {@code max_level} 也为 {@code 1} 时<b>不</b>报警（那是形态二）。</p>
+     * <p><b>长度 &gt; 1 报 {@code COST_COUNT_INVALID}</b>（warn）：多出来的条目
+     * <b>永远不会被读到</b>，属于「写了但不生效」的静默缺口。典型来源是把旧的
+     * 多级成本表留下了 —— Phase 3 之前 {@code costs.get(level)} 按等级取价，
+     * 现在只有一份价格。修法：删掉多余条目；若原本想「多级更强」，
+     * 应改为多个节点副本，每个一份价格（用户裁决）。</p>
+     *
+     * <p><b>历史</b>：这条规则原本校验「长度 == maxLevel」（每级一条），
+     * 因为旧实现按等级取价。{@code max_level} 退役后该约束失去意义。</p>
      *
      * <h2>为什么「标签与物品重叠」不在这里检查</h2>
      * <p>{@code #c:ingots/iron} 与 {@code minecraft:iron_ingot} 可能指向同一个物品
@@ -1067,34 +1064,27 @@ public final class UpgradeTreeValidator {
     /**
      * {@code costs.size()} 与 {@code maxLevel} 的一致性。对应 {@code COST_LEVEL_MISMATCH}（warn）。
      *
-     * <p>合法：{@code size == 0}（免费）或 {@code size == maxLevel}（每级一条）。
-     * 其余一律 warn —— 包括「{@code size == 1 && maxLevel > 1}」这种看起来像「每级同价简写」的
-     * 形态，理由见 {@link #ruleCosts} 的 javadoc：{@code Upgrade.nextCost} 在
-     * {@code costs.size() < maxLevel} 时返回 {@code null}，与「已满级」<b>不可区分</b>
-     * （{@code UPGRADE_COST_AUDIT.md} P2-9），所以少写一级的真实后果是
-     * 「玩家升到第 2 级时界面显示已满级」，而不是「自动按 1 级同价收费」。</p>
+     * <p><b>Phase 3 新规则：合法形态只有 {@code size == 0}（免费）或 {@code size == 1}。</b>
+     * 节点一次可买，所以只有一份价格。{@code size > 1} 说明作者把旧的多级成本表留下了 ——
+     * 那多出来的条目<b>永远不会被读到</b>（运行时只取 {@code costs.get(0)}），
+     * 属于「写了但不生效」的静默缺口，必须提醒作者裁掉。</p>
      *
-     * <p>定为 warn 而非 error：它能被后面的「长度补全」修复，且退化行为是「该级不可购买」
-     * （安全的一侧），不会像 count=0 那样让玩家白拿。但作者必须看到它，否则就是一个
-     * 只在特定等级才暴露的静默缺口。</p>
+     * <p>为什么是 warn 而非 error：多出的条目不影响游戏正确性（第 0 项仍是权威价格），
+     * 只是数据冗余。定为 error 会让一份能正常玩的旧数据包整棵树不可用，代价过大。</p>
+     *
+     * <p>历史：这条规则原本校验「{@code size == maxLevel}」（每级一条），
+     * 因为旧实现用 {@code costs.get(level)} 按等级取价。等级退役后该约束失去意义。</p>
      */
     private static void ruleCostLevelShape(List<Issue> warnings, UpgradeNode node, List<CostEntry> costs) {
         int size = costs.size();
-        int maxLevel = node.maxLevel();
-        if (size == 0 || size == maxLevel) {
-            return;
+        if (size <= 1) {
+            return;   // 免费（0）或单份价格（1），都是合法形态
         }
-        if (size == 1 && maxLevel > 1) {
-            warn(warnings, "COST_LEVEL_MISMATCH",
-                    node.id() + ": costs 只有 1 条但 max_level=" + maxLevel
-                            + "。不支持「每级同价」简写 —— 请把每一级的成本都显式写出来"
-                            + "（否则第 2 级起会被当成已满级，见 P2-9）", node.id());
-            return;
-        }
-        String detail = size < maxLevel ? "少于" : "多于";
-        warn(warnings, "COST_LEVEL_MISMATCH",
-                node.id() + ": costs 有 " + size + " 条，" + detail + " max_level=" + maxLevel
-                        + "（合法形态只有两种：空列表 = 免费，或长度恰好 = max_level）", node.id());
+        warn(warnings, "COST_COUNT_INVALID",
+                node.id() + ": costs 有 " + size + " 条，但节点是**一次性购买**，"
+                        + "只有第 1 条会被读取，其余永远不会生效。"
+                        + "请把剩下的条目删掉（若原本是「多级价格」，"
+                        + "应改为多个节点副本，每个一份价格）", node.id());
     }
 
     // -----------------------------------------------------------------------

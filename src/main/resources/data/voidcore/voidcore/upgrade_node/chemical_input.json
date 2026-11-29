@@ -1,24 +1,24 @@
 {
   "schema_version": 1,
-  "layer": 3,
+  "layer": 5,
   "kind": "system",
-  "role": "mainline",
+  "role": "branch",
   "pacing": "minor_unlock",
-  "max_level": 1,
   "category": "convenience",
   "enabled": true,
-  "note": "解锁化学品输入：资源类型扩展（成本为占位值）",
+  "note": "化学侵蚀：解锁化学品输入（机制节点）",
   "costs": [
-    { "tag": "c:ingots/gold", "count": 8 }
+    {
+      "tag": "c:gems/diamond",
+      "count": 32
+    }
   ],
   "prerequisites": {
     "all": [
       "fluid_input"
     ],
     "any": [],
-    "groups": [],
-    "not": []
+    "groups": []
   },
   "era": 1
 }
-

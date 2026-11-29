@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "layer": 15,
+  "kind": "numeric",
+  "role": "junction",
+  "pacing": "numeric_progression",
+  "category": "convenience",
+  "enabled": true,
+  "note": "时代Ⅱ 总汇合：八个枢纽全部收束",
+  "effects": [
+    {
+      "factor": "voidcore:throughput.batch_bonus",
+      "op": "add",
+      "value": 28.0
+    },
+    {
+      "factor": "voidcore:output.contact_bonus",
+      "op": "add",
+      "value": 0.35
+    },
+    {
+      "factor": "voidcore:output.max_void_energy",
+      "op": "add",
+      "value": 89.6
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:blocks/iron",
+      "count": 36
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "e2k_a",
+      "e2k_b",
+      "e2k_c",
+      "e2k_d"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 2
+}

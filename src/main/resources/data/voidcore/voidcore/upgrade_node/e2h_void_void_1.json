@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 10,
+  "kind": "numeric",
+  "role": "branch",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "虚空推进 1：效果值 384.0",
+  "effects": [
+    {
+      "factor": "voidcore:output.max_void_energy",
+      "op": "add",
+      "value": 384.0
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 48
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "e2h_void"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 2
+}

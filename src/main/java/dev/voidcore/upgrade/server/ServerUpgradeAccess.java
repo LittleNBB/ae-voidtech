@@ -164,7 +164,10 @@ public final class ServerUpgradeAccess {
      * 在校验器能区分这两种情况之前，宁可回退占位。</p>
      */
     private static Upgrade toUpgrade(UpgradeNode node) {
-        int maxLevel = node.maxLevel();
+        // Phase 3：节点一次可买，max_level 恒为 1（该字段已从 UpgradeNode 退役）。
+        // 这里构造的是**旧硬编码 Upgrade 类型**（本屏既有绘制逻辑仍用它），
+        // 传 1 让「升级 1/3」的文案自动退化成「已购买」。
+        int maxLevel = 1;
         List<UpgradeCost> costs = buildCosts(node, maxLevel);
         return Upgrade.of(node.id(), maxLevel, costs, node.enabled(), node.nameKey());
     }
@@ -196,11 +199,23 @@ public final class ServerUpgradeAccess {
     }
 
     /**
-     * 占位成本：仅作为「节点未配置 costs」时的回退。
-     * 一旦所有内置节点都配好 costs，本方法可以删除。
+     * 占位成本：仅作为「节点未配置 costs 时的回退。
+     *
+     * <p><b>Phase 3 起这条路径基本不会走到</b>：一次性购买只需要 1 条成本，
+     * 且{@code costs: []} 是「免费」的合法表达。这里保留回退是为了
+     * 「完全没写 costs 字段」的旧数据包不至于变成免费（Codec 无法区分两者）。</p>
+     *
+     * <p>旧实现委托给 {@code UpgradeTree}（已删除），现在本地生成。</p>
      */
     private static List<UpgradeCost> placeholderCosts(int maxLevel) {
-        return dev.voidcore.logic.UpgradeTree.placeholderCostsForMigration(maxLevel);
+        // 一次性购买：最多 1 条。
+        int count = Math.max(0, Math.min(1, maxLevel));
+        if (count == 0) {
+            return List.of();
+        }
+        return List.of(UpgradeCost.ofEntries(List.of(
+                dev.voidcore.logic.CostEntry.ofItem(
+                        net.minecraft.resources.ResourceLocation.parse("minecraft:flint"), 1))));
     }
 
     /** 当前快照的一行摘要（命令/日志用）。 */

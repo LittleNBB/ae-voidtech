@@ -143,9 +143,23 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
 
     // ---- 缩放 ---------------------------------------------------------------------------
 
-    /** 最小 / 最大缩放。 */
+    /** 最小 / 最大缩放（玩家手动滚轮的范围）。 */
     private static final float MIN_ZOOM = 0.5F;
     private static final float MAX_ZOOM = 2.0F;
+
+    /**
+     * 自动适配缩放的下限。
+     *
+     * <p>比手动缩放的 {@link #MIN_ZOOM} 更低：整棵 134 节点的树要一屏看全，
+     * 0.5 根本不够。但也不能无限低 —— 节点上的首字在 0.1x 时完全没法辨认。
+     * 这个值是「概览可行」与「文字可辨」的折中；</p>
+     *
+     * <p>⚠ 它是<b>测试值</b>，需要按实际观感调（配合节点半径一起看）。</p>
+     */
+    private static final float FIT_MIN_ZOOM = 0.12F;
+
+    /** 自动适配时四周留白（像素）。 */
+    private static final double FIT_MARGIN = 12.0D;
     /** 每格滚轮的缩放系数。 */
     private static final float ZOOM_STEP = 1.1F;
     /** Ctrl / Shift + 滚轮 的滚动步长（像素）。 */
@@ -201,6 +215,16 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
     /** 首次布局是否已经居中到视口（避免每帧重置玩家拖过的位置）。 */
     private boolean centered;
 
+    /**
+     * 本帧悬停的节点（{@code null} = 没有）。
+     *
+     * <p>Phase 5 新增：{@link #drawHoverEdges} 要用它画跨层前置的虚线，
+     * {@link #render} 里的 tooltip 也要用它。<b>每帧只算一次</b>，
+     * 不要在各处重复调 {@code nodeAt}。</p>
+     */
+    @Nullable
+    private NodeView hovered;
+
     public UpgradeTreeScreen(UpgradeTreeMenu menu, Inventory playerInventory, Component title) {
         super(menu, playerInventory, title);
         this.imageWidth = MIN_W;
@@ -232,72 +256,71 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
     /**
      * 把快照里的节点排成树空间坐标。
      *
-     * <p>⚠ <b>这是临时方案</b>（见类注释）：{@code lane}/{@code order} 尚未进数据包，
-     * 同层按 {@code id} 字典序横向排开；数据包补字段后只替换本方法里算 {@code worldX}
-     * 的那一行即可。</p>
-     *
-     * <p>三个刻意的性质：</p>
+     * <p><b>Phase 5：算法已搬到 {@link dev.voidcore.upgrade.layout.TreeLayout}</b>
+     * （纯 JDK，可单测、可被预览渲染复用）。本方法只做两件事：</p>
      * <ol>
-     *   <li><b>不做「三列」假设</b>：只按 {@code layer} 分组，组内数量任意。</li>
-     *   <li><b>不读 category</b>：排队顺序只看 id，与内容分类无关（§8 第二条）。</li>
-     *   <li><b>坐标与连线解耦</b>：本方法只产生坐标，{@link #drawEdges} 只读
-     *       {@code prerequisites}。改布局不会凭空长出连线，反之亦然。</li>
+     *   <li>把 {@link UpgradeNode} 投影成 {@link dev.voidcore.upgrade.layout.TreeLayout.NodeSpec}
+     *       （只取 id / layer / 前置 / 半径）；</li>
+     *   <li>把结果拷回本类的 {@code layout} / {@code drawOrder} / 包围盒。</li>
      * </ol>
+     *
+     * <h2>为什么不再用「同层按 id 字典序居中」</h2>
+     * <p>那个临时方案有两个致命后果：横向位置与拓扑无关，于是
+     * <b>连线必然斜穿整个画面</b>；而且每层都居中，视觉上永远是个纺锤形，
+     * 左右大片空间浪费。新算法用分层 DAG 的重心法 + 保序回归，
+     * 让横坐标反映「谁是谁的孩子」。</p>
+     *
+     * <p><b>不承诺绝对零交叉</b>（那是 NP-hard）：优先级是
+     * 节点不重叠 &gt; 分支可读 &gt; 交叉尽量少。布局确定性由 id 兜底保证。</p>
      */
     private void buildLayout(List<UpgradeNode> nodes) {
         // 槽位号 = 按 id 排序后的下标（与 ServerUpgradeAccess.all() 同一规则）。
+        // ⚠ 槽位号与「布局位置」是两件事：槽位号决定等级同步的下标，布局只决定坐标。
         List<UpgradeNode> sortedById = new ArrayList<>(nodes);
         sortedById.sort(Comparator.comparing(UpgradeNode::id));
 
-        // 预建 id → 槽位号：用 indexOf 会变成 O(n²)，而这条路径在 /reload 后也会重跑。
         Map<String, Integer> slotById = new LinkedHashMap<>();
         for (int i = 0; i < sortedById.size(); i++) {
             slotById.put(sortedById.get(i).id(), i);
         }
 
-        // layer → 该层节点（同层再按 id 排，保证横向顺序稳定）
-        TreeMap<Integer, List<UpgradeNode>> byLayer = new TreeMap<>();
+        List<dev.voidcore.upgrade.layout.TreeLayout.NodeSpec> specs =
+                new ArrayList<>(sortedById.size());
         for (UpgradeNode node : sortedById) {
-            byLayer.computeIfAbsent(node.layer(), k -> new ArrayList<>()).add(node);
+            specs.add(new dev.voidcore.upgrade.layout.TreeLayout.NodeSpec(
+                    node.id(), node.layer(), node.allPrereqIds(),
+                    node.kind() == UpgradeNode.Kind.RULE ? RULE_RADIUS : NODE_RADIUS));
         }
+
+        dev.voidcore.upgrade.layout.TreeLayout.Result res =
+                dev.voidcore.upgrade.layout.TreeLayout.compute(specs, LAYER_STEP, LANE_STEP);
 
         Map<String, NodeView> views = new LinkedHashMap<>();
         List<NodeView> order = new ArrayList<>(sortedById.size());
-        double minX = Double.POSITIVE_INFINITY;
-        double maxX = Double.NEGATIVE_INFINITY;
-        double minY = Double.POSITIVE_INFINITY;
-        double maxY = Double.NEGATIVE_INFINITY;
-
-        for (Map.Entry<Integer, List<UpgradeNode>> entry : byLayer.entrySet()) {
-            List<UpgradeNode> layerNodes = entry.getValue();
-            layerNodes.sort(Comparator.comparing(UpgradeNode::id));
-            int count = layerNodes.size();
-            for (int i = 0; i < count; i++) {
-                UpgradeNode node = layerNodes.get(i);
-                // ⚠ 临时横向规则：同层按 id 排序后居中排开（无 lane/order 时的唯一稳定解）。
-                double worldX = (i - (count - 1) / 2.0D) * LANE_STEP;
-                // 纵向：layer 0 在最底部，层号越大越靠上。
-                double worldY = -entry.getKey() * LAYER_STEP;
-                double radius = node.kind() == UpgradeNode.Kind.RULE ? RULE_RADIUS : NODE_RADIUS;
-
-                NodeView view = new NodeView(node, worldX, worldY, radius,
-                        slotById.getOrDefault(node.id(), 0));
-                views.put(node.id(), view);
-                order.add(view);
-
-                minX = Math.min(minX, worldX - radius);
-                maxX = Math.max(maxX, worldX + radius);
-                minY = Math.min(minY, worldY - radius);
-                maxY = Math.max(maxY, worldY + radius);
-            }
+        for (dev.voidcore.upgrade.layout.TreeLayout.Pos p : res.drawOrder()) {
+            int slot = slotById.getOrDefault(p.id(), 0);
+            NodeView view = new NodeView(
+                    byId(sortedById, p.id()), p.x(), p.y(), p.radius(), slot);
+            views.put(p.id(), view);
+            order.add(view);
         }
 
         this.layout = views;
         this.drawOrder = List.copyOf(order);
-        this.boundsMinX = minX;
-        this.boundsMaxX = maxX;
-        this.boundsMinY = minY;
-        this.boundsMaxY = maxY;
+        this.boundsMinX = res.minX();
+        this.boundsMaxX = res.maxX();
+        this.boundsMinY = res.minY();
+        this.boundsMaxY = res.maxY();
+    }
+
+    /** 按 id 找节点（布局回填时用；节点数上百，建一次索引比线性查找划算）。 */
+    private static UpgradeNode byId(List<UpgradeNode> sorted, String id) {
+        for (UpgradeNode n : sorted) {
+            if (n.id().equals(id)) {
+                return n;
+            }
+        }
+        throw new IllegalStateException("布局返回了不存在的节点：" + id);
     }
 
     /**
@@ -317,11 +340,33 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
         this.centered = false;
     }
 
-    /** 把整棵树的包围盒居中到视口（只在首次布局 / 重建后调用，不覆盖玩家拖过的位置）。 */
+    /**
+     * 把整棵树框进视口：<b>先算适配缩放，再居中</b>（只在首次布局 / 重建后调用，
+     * 不覆盖玩家后来拖过的位置与缩放过的手感）。
+     *
+     * <h2>Phase 5：从「固定 0.5 下限 + 人工拖动」改成「自动适配」</h2>
+     * <p>节点从 9 个涨到 134 个之后，固定 {@code MIN_ZOOM=0.5} 根本框不下整棵树 ——
+     * 玩家最小只能缩到 0.5，还是看不全。现在的做法：
+     * {@code zoom = min((W-2m)/treeW, (H-2m)/treeH)}，再夹到
+     * {@code [FIT_MIN_ZOOM, MAX_ZOOM]}。</p>
+     *
+     * <p><b>为什么还要有下限</b>（用户裁决）：一屏看全是<b>概览能力</b>，
+     * 不代表概览时每个节点都必须清晰可读。若树极端宽高比导致缩放要低于下限，
+     * 就停在下限、让玩家自己平移 —— 而不是把文字缩到不可辨认。</p>
+     */
     private void centerOnTree() {
         if (this.centered || this.layout.isEmpty()) {
             return;
         }
+        // 先按包围盒算「刚好铺满视口」的缩放。
+        float fit = dev.voidcore.upgrade.layout.TreeLayout.fitZoom(
+                new dev.voidcore.upgrade.layout.TreeLayout.Result(
+                        Map.of(), List.of(),
+                        this.boundsMinX, this.boundsMaxX, this.boundsMinY, this.boundsMaxY),
+                viewRight() - viewLeft(), viewBottom() - viewTop(),
+                FIT_MARGIN, FIT_MIN_ZOOM, MAX_ZOOM);
+        this.zoom = fit;
+
         double worldCenterX = (this.boundsMinX + this.boundsMaxX) / 2.0D;
         double worldCenterY = (this.boundsMinY + this.boundsMaxY) / 2.0D;
         this.panX = -worldCenterX * this.zoom;
@@ -572,6 +617,11 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
      * 表现是「点了没反应」，而不是任何错误提示，所以最难查。
      * 注释写在这里而不是只写在 {@code tryBuy} 里：状态枚举的定义本身就该说明
      * 「它不是购买资格的判据」。</p>
+     *
+     * <p><b>Phase 3 后这条坑的形态消失</b>：节点一次可买，没有「第二级」要买。
+     * 但<b>同类静默失败</b>仍可能发生 —— 客户端以为「没买」而服务端「已买」时，
+     * 请求会被幂等闸门拒掉且玩家看不到原因。所以「状态枚举不是购买判据」这条
+     * 纪律仍然有效，不要因为「现在只有一次」就把 {@code isBuyable()} 的单一实现拆掉。</p>
      */
     private enum NodeState {
         /** 已满级：最亮填充。不能再买。 */
@@ -655,7 +705,7 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
             return NodeState.UNREACHABLE;
         }
         int level = levelOf(node);
-        int max = Math.max(1, node.maxLevel());
+        int max = 1;   // Phase 3：节点一次可买，上限恒为 1（max_level 已退役）
         // ② not 排除条件：第一版只表达「该节点已达 1 级」，成立即永久不可满足。
         if (notActive(node)) {
             return NodeState.UNREACHABLE;
@@ -797,6 +847,8 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
             guiGraphics.enableScissor(viewLeft(), viewTop(), viewRight(), viewBottom());
             try {
                 drawEdges(guiGraphics);
+                // Phase 5：悬停时用虚线补出被隐藏的跨层前置关系（画在相邻边之上、节点之下）。
+                drawHoverEdges(guiGraphics);
                 drawNodes(guiGraphics);
             } finally {
                 // 必须配对关闭：异常路径下没关掉会让后续整屏都被裁剪。
@@ -855,6 +907,15 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
     /**
      * 连线：<b>唯一</b>的数据源是 {@link UpgradeNode#allPrereqIds()}。
      *
+     * <p><b>Phase 5：常态只画相邻层边（{@code layer 差 == 1}）。</b>
+     * 用户裁决原文：「隐藏所有跨越多层的长边，不只是隐藏交叉边」。
+     * 依据是：上百个节点的树里，跨层长边会横穿整个画布，把画面搅乱；
+     * 而它们的拓扑信息在悬停时用虚线补上（见 {@link #drawHoverEdges}）。</p>
+     *
+     * <p><b>视觉层与逻辑层必须分离</b>（用户特别强调）：隐藏长边
+     * <b>不改变</b>这些依赖的效力 —— {@code UpgradeTreeValidator} 照常校验，
+     * 服务端 {@code UpgradePurchaseGate} 照常按它们判定。本方法只决定「画不画」。</p>
+     *
      * <p>三条必须同时成立才画一条线（§8.2 第 1 个 bug 就是缺了其中任一条）：</p>
      * <ol>
      *   <li>前置 id 出现在 {@code all / any / groups} 里 —— 不做「同层相邻就补一条」；</li>
@@ -867,6 +928,14 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
      * {@code leaf_reward} 天然没有出边（它是终点），所以不需要额外规则。</p>
      */
     private void drawEdges(GuiGraphics guiGraphics) {
+        drawEdges(guiGraphics, false);
+    }
+
+    /**
+     * @param includeLongEdges {@code false} = 常态（只画相邻层）；
+     *                         {@code true} = 悬停模式（画全部前置，含跨层）
+     */
+    private void drawEdges(GuiGraphics guiGraphics, boolean includeLongEdges) {
         for (NodeView child : this.drawOrder) {
             UpgradeNode node = child.node();
             List<String> prereqs = node.allPrereqIds();
@@ -880,6 +949,9 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
                 NodeView parent = this.layout.get(prereqId);
                 if (parent == null) {
                     continue;   // 前置不在快照里（被隔离 / 数据包坏）：不画假线
+                }
+                if (!includeLongEdges && !isAdjacent(parent, child)) {
+                    continue;   // 跨层长边：常态隐藏，悬停时由 drawHoverEdges 补
                 }
                 int bx = (int) Math.round(toScreenX(parent.worldX()));
                 int by = (int) Math.round(toScreenY(parent.worldY()));
@@ -898,6 +970,58 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
                         : VoidPalette.SHADOW;
                 drawLine(guiGraphics, bx, by, ax, ay, thickness, color);
             }
+        }
+    }
+
+    /**
+     * 悬停节点的前置关系：用<b>虚线</b>把当前节点与它的<b>全部</b>前置连起来，
+     * 包括那些常态被隐藏的跨层长边。
+     *
+     * <p>这样玩家仍然能看到完整的前置关系，只是不必在常态下被它们干扰。</p>
+     */
+    private void drawHoverEdges(GuiGraphics guiGraphics) {
+        NodeView hovered = this.hovered;
+        if (hovered == null) {
+            return;
+        }
+        UpgradeNode node = hovered.node();
+        int ax = (int) Math.round(toScreenX(hovered.worldX()));
+        int ay = (int) Math.round(toScreenY(hovered.worldY()));
+        for (String prereqId : node.allPrereqIds()) {
+            NodeView parent = this.layout.get(prereqId);
+            if (parent == null) {
+                continue;
+            }
+            int bx = (int) Math.round(toScreenX(parent.worldX()));
+            int by = (int) Math.round(toScreenY(parent.worldY()));
+            if (ax == bx && ay == by) {
+                continue;
+            }
+            drawDashedLine(guiGraphics, bx, by, ax, ay, VoidPalette.HIGHLIGHT);
+        }
+    }
+
+    /** 是否相邻层（{@code layer 差 == 1}）。跨层的边常态不画。 */
+    private static boolean isAdjacent(NodeView parent, NodeView child) {
+        return child.node().layer() - parent.node().layer() == 1;
+    }
+
+    /** 虚线：每 6px 画 3px，用于「悬停时补出的跨层前置关系」。 */
+    private static void drawDashedLine(GuiGraphics guiGraphics,
+                                       int x1, int y1, int x2, int y2, int color) {
+        int dx = x2 - x1;
+        int dy = y2 - y1;
+        int steps = Math.max(Math.abs(dx), Math.abs(dy));
+        if (steps <= 0) {
+            return;
+        }
+        for (int i = 0; i <= steps; i++) {
+            if (i % 6 >= 3) {
+                continue;   // 留空，形成虚线
+            }
+            int x = x1 + Math.round((float) dx * i / steps);
+            int y = y1 + Math.round((float) dy * i / steps);
+            guiGraphics.fill(x, y, x + 1, y + 1, color);
         }
     }
 
@@ -1138,13 +1262,15 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
         this.centerOnTree();
         // 每帧重置一次时代缓存：等级可能在这一帧之前刚被同步包改掉。
         this.frameEra = -1;
+        // Phase 5：悬停节点每帧只算一次 —— drawHoverEdges（虚线）与 tooltip 共用同一结果。
+        // 之前两处各自调 nodeAt，等于把同一次命中测试做两遍。
+        this.hovered = this.treeVisible() ? nodeAt(mouseX, mouseY) : null;
+
         super.render(guiGraphics, mouseX, mouseY, partialTick);
 
-        if (this.treeVisible()) {
-            NodeView hovered = nodeAt(mouseX, mouseY);
-            if (hovered != null) {
-                guiGraphics.renderComponentTooltip(this.font, nodeTooltip(hovered), mouseX, mouseY);
-            }
+        if (this.treeVisible() && this.hovered != null) {
+            guiGraphics.renderComponentTooltip(
+                    this.font, nodeTooltip(this.hovered), mouseX, mouseY);
         }
     }
 
@@ -1163,28 +1289,34 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
     private List<Component> nodeTooltip(NodeView view) {
         UpgradeNode node = view.node();
         NodeState state = stateOf(node);
-        int level = levelOf(node);
-        int max = Math.max(1, node.maxLevel());
 
         List<Component> lines = new ArrayList<>(6);
         // 用 ChatFormatting.BOLD（AE2 自己也这么写，如 MemoryCardItem:293）而不是
         // withStyle(s -> s.withBold(true))：后者依赖 Style 的具体方法名，跨版本更脆。
         lines.add(Component.translatable(node.nameKey() + ".name")
                 .withStyle(ChatFormatting.BOLD));
-        lines.add(Component.translatable("gui.voidcore.upgrade.lv", level, max));
 
+        // Phase 3 之后节点是「买 / 没买」两态，所以状态行**只有一处**。
+        //
+        // ⚠ 这里踩过一次：曾经无条件加一行 `lv`（"Lv %s/%s"），
+        // 又在 MAXED 分支加一行 `max`。Phase 3 把两个 key 的文案都改成「已购买」之后，
+        // tooltip 上就出现了两条一模一样的「已购买」。教训是
+        // **状态行不能分散在两个分支里各加一次** —— 那在文案相同时看不出错。
         if (state == NodeState.MAXED) {
             lines.add(Component.translatable("gui.voidcore.upgrade.max"));
             return lines;
         }
 
-        // 成本：costs 一条对应一级；越界（数据缺项）时不猜价格，直接不给成本行。
+        // 未购买：给成本 + 下一步提示（下面 switch 负责）。
+        //
+        // Phase 3：一次性购买只有一份价格，所以**永远取 costs.get(0)**，
+        // 不再按 level 索引（旧实现是 costs.get(level)，多级时按等级取价）。
         List<CostEntry> costs = node.costs();
-        if (costs.isEmpty()) {
+        CostEntry single = node.singleCost();
+        if (single == null) {
             lines.add(Component.translatable("gui.voidcore.cost.free"));
-        } else if (level >= 0 && level < costs.size()) {
-            lines.add(Component.translatable("gui.voidcore.tree.cost",
-                    costs.get(level).describe()));
+        } else {
+            lines.add(Component.translatable("gui.voidcore.tree.cost", single.describe()));
         }
 
         // 不可购买时说明原因（不静默失败）。

@@ -183,29 +183,35 @@ public class VoidTerminalPart extends AbstractTerminalPart {
     /**
      * 构造升级树的数据槽（服务端侧实时求值）。
      *
-     * <p>{@link UpgradeTreeMenu#liveData} 要三样东西：终端在线、核心在线、按槽位取等级。
-     * 前两个直接绑到本 Part 的方法引用；等级从<b>核心</b>取 ——
+     * <p>{@link UpgradeTreeMenu#liveData} 要三样东西：终端在线、核心在线、按节点下标取购买状态。
+     * 前两个直接绑到本 Part 的方法引用；状态从<b>核心</b>取 ——
      * {@code ServerUpgradeAccess} 只提供「有哪些节点」（{@code all()}，已按 id 排序），
-     * <b>不提供等级</b>：等级是每个核心自己的存档（{@code PowerCoreBlockEntity#getLevel(String)}），
-     * 同一个网络里两个核心的等级可以不同。</p>
+     * <b>不提供状态</b>：购买状态是每个核心自己的存档
+     * （{@code PowerCoreBlockEntity#getLevel(String)}，Phase 3 起语义收窄为「是否已购买」），
+     * 同一个网络里两个核心的状态可以不同。</p>
      *
      * <p>排序口径必须与客户端一致：{@code ServerUpgradeAccess.all()} 已按 id 排序
      * （{@code ServerUpgradeAccess.java:86}），而 {@code UpgradeTreeMenu} 的
-     * {@code DATA_LEVEL_0 + i} 就是「id 排序后的第 i 个」。这里直接吃它的顺序，不要再排一次。</p>
+     * 「第 i 个节点」就是「id 排序后的第 i 个」。这里直接吃它的顺序，不要再排一次。</p>
+     *
+     * <p><b>Phase 4：回调收的是「节点下标」，不是「槽号」</b>。
+     * 一个 int 槽现在打包 32 个节点（{@code UpgradeTreeMenu.NODES_PER_SLOT}），
+     * 打包/解包都在菜单内部完成，本方法不需要知道位运算细节 ——
+     * 它只是回答「第 i 个节点买过没有」。</p>
      */
     private net.minecraft.world.inventory.ContainerData buildMenuData() {
         return UpgradeTreeMenu.liveData(
                 this::isConnected,
                 this::isCoreOnline,
-                slot -> {
+                nodeIndex -> {
                     var nodes = dev.voidcore.upgrade.server.ServerUpgradeAccess.all();
-                    if (slot < 0 || slot >= nodes.size()) {
+                    if (nodeIndex < 0 || nodeIndex >= nodes.size()) {
                         return 0;
                     }
-                    // 每个 slot 重新取一次核心：核心可能在这一 tick 内被拆掉/换上另一个，
-                    // 缓存会导致把 A 核心的等级显示在 B 核心的界面上。
+                    // 每个节点重新取一次核心：核心可能在这一 tick 内被拆掉/换上另一个，
+                    // 缓存会导致把 A 核心的状态显示在 B 核心的界面上。
                     PowerCoreBlockEntity core = findCore();
-                    return core == null ? 0 : core.getLevel(nodes.get(slot).id());
+                    return core == null ? 0 : core.getLevel(nodes.get(nodeIndex).id());
                 });
     }
 

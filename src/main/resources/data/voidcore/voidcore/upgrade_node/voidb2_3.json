@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 7,
+  "kind": "numeric",
+  "role": "branch",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "虚空回响 3：虚空基数 +74.24",
+  "effects": [
+    {
+      "factor": "voidcore:output.max_void_energy",
+      "op": "add",
+      "value": 74.24
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:ingots/netherite",
+      "count": 12
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "voidb2_2"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

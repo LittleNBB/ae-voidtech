@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 5,
+  "kind": "numeric",
+  "role": "mainline",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "保底强化 2：虚空基数 +69.12",
+  "effects": [
+    {
+      "factor": "voidcore:output.max_void_energy",
+      "op": "add",
+      "value": 69.12
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:ingots/netherite",
+      "count": 9
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "pbasebr_1"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

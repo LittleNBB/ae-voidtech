@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 10,
+  "kind": "numeric",
+  "role": "branch",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "倍率推进 1：效果值 0.4",
+  "effects": [
+    {
+      "factor": "voidcore:output.multiplier_bonus",
+      "op": "add",
+      "value": 0.4
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 48
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "e2h_out"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 2
+}

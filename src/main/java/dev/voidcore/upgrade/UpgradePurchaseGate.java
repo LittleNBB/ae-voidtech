@@ -89,15 +89,20 @@ public final class UpgradePurchaseGate {
         NO_NODE,
         /** 节点存在但 {@code enabled = false}：参与拓扑，不参与购买。 */
         DISABLED,
-        /** 已满级。 */
-        MAXED,
         /**
-         * 幂等闸门：请求携带的等级与核心当前等级不符（重复包 / 连点 / 旧界面）。
+         * 已购买（Phase 3：节点一次可买，买过就不能再买）。
+         *
+         * <p>旧名 {@code MAXED}（「已满级」）。语义变更：等级概念已退役，
+         * 现在只有「买过 / 没买过」两态。</p>
+         */
+        ALREADY_PURCHASED,
+        /**
+         * 幂等闸门：请求携带的状态与核心当前状态不符（重复包 / 连点 / 旧界面）。
          *
          * <p>它与「快照版本不符」（网络层的 generation）是两件事：同一版数据下重复提交
          * 也会触发它，而这种场景对日志诊断最有价值。</p>
          */
-        STALE_LEVEL,
+        STALE_STATE,
         /** 时代未到（含 {@code not} 排除条件已成立 —— 见 {@link #check} 的映射说明）。 */
         ERA_LOCKED,
         /** 前置条件（N of M）未满足。 */
@@ -169,17 +174,18 @@ public final class UpgradePurchaseGate {
         int current = state.levelOf(nodeId);
 
         // ④ 幂等闸门：必须是「精确相等」而不是「≥」—— 用 ≥ 就退化成「客户端说什么都信」。
-        // expectedLevel 落后（重放包）与超前（旧界面看到的等级更大）都拦：两者都属于
-        // 「这条请求基于一个不存在的状态」，放过去就会多升一级、多扣一份料。
+        // expectedLevel 落后（重放包）与超前（旧界面看到的状态不同）都拦：两者都属于
+        // 「这条请求基于一个不存在的状态」，放过去就会多扣一份料。
         if (expectedLevel != LEVEL_UNSPECIFIED && expectedLevel != current) {
-            return new Decision(Reject.STALE_LEVEL, null);
+            return new Decision(Reject.STALE_STATE, null);
         }
 
-        // ⑤ 满级。放在④之后：重复包应先被识别成「过期请求」，那比「已满级」更有诊断价值。
-        if (current >= node.maxLevel()) {
-            return new Decision(Reject.MAXED,
+        // ⑤ 已购买（Phase 3：一次可买）。放在④之后：重复包应先被识别成「过期请求」，
+        // 那比「已购买」更有诊断价值 —— 前者说明客户端状态不同步，后者只是正常拒绝。
+        if (current >= 1) {
+            return new Decision(Reject.ALREADY_PURCHASED,
                     new UpgradeUnlockEvaluator.BlockReason.LevelMaxed(
-                            node.id(), current, node.maxLevel()));
+                            node.id(), current, 1));
         }
 
         // ⑥ 其余（时代门禁 / not 排除 / N of M / 空前置）全部委托 evaluator，绝不复制。

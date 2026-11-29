@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 5,
+  "kind": "numeric",
+  "role": "mainline",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "急速吞噬 1：间隔收紧 ×0.9",
+  "effects": [
+    {
+      "factor": "voidcore:throughput.interval_remaining",
+      "op": "multiply_raw",
+      "value": 0.9
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:dusts/redstone",
+      "count": 12
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "thr_4"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

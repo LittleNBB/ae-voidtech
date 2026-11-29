@@ -3,7 +3,7 @@ package dev.voidcore.registry;
 import appeng.api.AECapabilities;
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
 import dev.voidcore.compat.mekanism.MekanismCompat;
-import dev.voidcore.logic.UpgradeTree;
+import dev.voidcore.logic.NodeIds;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 
@@ -82,7 +82,7 @@ public final class ModCapabilities {
                 Capabilities.FluidHandler.BLOCK,
                 ModBlockEntities.POWER_CORE.get(),
                 (be, side) -> PowerCoreBlockEntity.isInputFace(side)
-                        && be.isUnlocked(UpgradeTree.FLUID_INPUT)
+                        && be.isUnlocked(NodeIds.FLUID_INPUT)
                         ? be.getFluidHandler()
                         : null);
 

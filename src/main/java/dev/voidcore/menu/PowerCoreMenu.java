@@ -2,7 +2,7 @@ package dev.voidcore.menu;
 
 import dev.voidcore.VoidCoreConfig;
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
-import dev.voidcore.logic.UpgradeTree;
+import dev.voidcore.logic.NodeIds;
 import dev.voidcore.upgrade.server.ServerUpgradeAccess;
 import dev.voidcore.registry.ModBlocks;
 import dev.voidcore.registry.ModItems;
@@ -113,18 +113,38 @@ public class PowerCoreMenu extends AbstractContainerMenu {
     public static final int DATA_AE_PER_TICK = 2;
     public static final int DATA_MODE = 3;
     public static final int DATA_LEVEL_0 = 4;
+
     /**
-     * 数据槽总数 = 4 个状态 + 9 个节点等级。
+     * 节点状态占用的槽数。
      *
-     * <p><b>M2-005：19 → 13</b>。面配置被删除（用户裁决「不用配置了，默认从顶部输入，
-     * 四周输出电量，原来的配置界面太突兀了」），所以原来占 13..18 的 6 个面模式槽
-     * 一并消失。排布收缩成 {@code [0..3 状态][4..12 节点等级 ×9]}。</p>
+     * <p><b>Phase 4：从 9 个槽（每槽 1 个节点）改成 2 个槽（位打包，每槽 32 个节点）</b>。
+     * 2 个槽 × 32 位 = <b>64 个节点</b>，对核心面板（只显示主干节点）足够；
+     * 完整升级树走 {@code UpgradeTreeMenu}（2048 个）。</p>
      *
-     * <p><b>为什么等级槽必须连着状态槽</b>：{@link CoreData#get} 用
-     * {@code index - DATA_LEVEL_0} 直接定位节点下标，中间不能留洞。所以删面槽只能从尾部删，
-     * 不能把等级槽往前挪（挪了就要改所有 {@code DATA_LEVEL_0 + i} 的调用点）。</p>
+     * <p>旧注释说得很准：「再加节点时必须把 DATA_COUNT 一起 +1，否则新节点会恒读 0
+     * —— 表现是 GUI 永远显示 Lv 0/x、玩家点了看不到变化」。
+     * 位打包把这个「改数据就静默失效」的陷阱彻底移除了。</p>
      */
-    public static final int DATA_COUNT = 13;
+    public static final int NODE_SLOTS = 2;
+
+    /** 每个槽打包多少位。 */
+    public static final int BITS_PER_NODE = 1;
+
+    /** 每槽容纳节点数 = 32。 */
+    public static final int NODES_PER_SLOT = Integer.SIZE / BITS_PER_NODE;
+
+    /** 位打包后可显示的节点数 = 2 × 32 = 64。 */
+    public static final int MAX_SYNCED_NODES = NODE_SLOTS * NODES_PER_SLOT;
+
+    /**
+     * 数据槽总数 = 4 个状态 + 2 个位打包槽 = <b>6</b>。
+     *
+     * <p><b>M2-005：19 → 13</b>（删面配置）。<b>Phase 4：13 → 6</b>（位打包）。</p>
+     *
+     * <p><b>为什么状态槽必须连着打包槽</b>：{@link CoreData#get} 用
+     * {@code index - DATA_LEVEL_0} 定位打包槽，中间不能留洞。</p>
+     */
+    public static final int DATA_COUNT = DATA_LEVEL_0 + NODE_SLOTS;
 
     /**
      * 面配置按钮的 id 基址 —— <b>M2-005 起已废弃，保留常量只为不破坏旧的按钮包 id 空间</b>。
@@ -487,6 +507,25 @@ public class PowerCoreMenu extends AbstractContainerMenu {
         return result;
     }
 
+    /**
+     * 第 {@code nodeIndex} 个节点（按 {@code ServerUpgradeAccess.all()} 排序）是否已购买。
+     *
+     * <h2>Phase 4：GUI 必须用这个方法，不能直接 {@code getData(DATA_LEVEL_0 + i)}</h2>
+     * <p>打包后一个槽里装了 32 个节点，直接读槽会拿到**整包值**（例如 4 个节点已购买 →
+     * 读到 15），把它当等级用会得出「Lv 15/1」这种荒谬显示。
+     * 位解包收在这里，GUI 不需要知道位运算细节。</p>
+     *
+     * @param nodeIndex 节点在 id 排序表中的下标
+     * @return 1 = 已购买，0 = 未购买（越界也返回 0，不抛）
+     */
+    public int purchasedOf(int nodeIndex) {
+        if (nodeIndex < 0 || nodeIndex >= MAX_SYNCED_NODES) {
+            return 0;
+        }
+        int packed = this.getData(DATA_LEVEL_0 + BitPacking.slotOf(nodeIndex));
+        return BitPacking.unpack(packed, BitPacking.bitOf(nodeIndex));
+    }
+
     /** 服务端数据源：从 BE 读值；{@code set} 是客户端回传方向，服务端忽略（状态只由服务端改）。 */
     private static final class CoreData implements ContainerData {
 
@@ -504,21 +543,27 @@ public class PowerCoreMenu extends AbstractContainerMenu {
                 case DATA_AE_PER_TICK -> (int) Math.round(core.getAePerTick() * 100.0D);
                 case DATA_MODE -> modeOf(core);
                 default -> {
-                    int nodeIndex = index - DATA_LEVEL_0;
-                    // 等级槽占 [DATA_LEVEL_0, DATA_COUNT)，容量 9（当前节点数就是 9，0..8）。
-                    // 再加节点时必须把 DATA_COUNT 一起 +1，否则新节点会恒读 0 —— 表现是
-                    // GUI 永远显示 Lv 0/x、玩家点了看不到变化（其实服务端已经升级成功）。
-                    int levelSlots = DATA_COUNT - DATA_LEVEL_0;
-                    // 越界夹取保留原行为：越界就是「读 0」，不抛（数据槽会被包装成任何 int）。
-                    var serverNodes = ServerUpgradeAccess.all();
-                    if (nodeIndex < 0 || nodeIndex >= serverNodes.size() || nodeIndex >= levelSlots) {
+                    int slotIndex = index - DATA_LEVEL_0;
+                    if (slotIndex < 0 || slotIndex >= NODE_SLOTS) {
                         yield 0;
                     }
-                    // M2-006：等级表由 int[] 迁到 UpgradeLevels（键是节点 id），所以**不能**再按下标
-                    // 取数组元素 —— 下标只用来从节点表里拿到 id，等级一律按 id 查。
-                    // 查不到（表里没有该 id）= 0 级，与旧数组版缺档时取 0 逐字节等价。
-                    String nodeId = serverNodes.get(nodeIndex).id();
-                    yield UpgradeTree.levelOf(core.getLevels(), nodeId);
+                    // Phase 4：把这个槽负责的 32 个节点打包成一个 int。
+                    // 逐个现读（不缓存）—— 核心状态每 tick 都会变。
+                    var serverNodes = ServerUpgradeAccess.all();
+                    int base = slotIndex * NODES_PER_SLOT;
+                    int packed = 0;
+                    for (int bit = 0; bit < NODES_PER_SLOT; bit++) {
+                        int nodeIndex = base + bit;
+                        if (nodeIndex >= MAX_SYNCED_NODES || nodeIndex >= serverNodes.size()) {
+                            break;
+                        }
+                        // M2-006：节点表按下标取 id，状态一律按 id 查（表里没有 = 未购买）。
+                        String nodeId = serverNodes.get(nodeIndex).id();
+                        if (NodeIds.levelOf(core.getLevels(), nodeId) > 0) {
+                            packed |= (1 << bit);
+                        }
+                    }
+                    yield packed;
                 }
             };
         }

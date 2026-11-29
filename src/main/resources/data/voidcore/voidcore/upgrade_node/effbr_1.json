@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 4,
+  "kind": "numeric",
+  "role": "mainline",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "转化精炼 1：转化效率 +0.15",
+  "effects": [
+    {
+      "factor": "voidcore:output.efficiency",
+      "op": "add",
+      "value": 0.15
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 4
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "out_3"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

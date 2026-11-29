@@ -68,7 +68,7 @@ class UpgradeNodeEffectValidationTest {
         void validEffectsPass() {
             UpgradeNode a = node("a", 1, "system", "branch", "numeric_progression",
                     List.of("root"),
-                    List.of(new NodeEffect("voidcore:throughput.per_level", "add", 1.0)),
+                    List.of(new NodeEffect("voidcore:throughput.batch_bonus", "add", 1.0)),
                     "builtin");
             UpgradeTreeValidator.Result r = validate(List.of(root(), a));
 
@@ -176,7 +176,7 @@ class UpgradeNodeEffectValidationTest {
             UpgradeNode a = node("a", 1, "system", "branch", "numeric_progression",
                     List.of("root"),
                     List.of(
-                            new NodeEffect("voidcore:throughput.per_level", "add", 1.0),
+                            new NodeEffect("voidcore:throughput.batch_bonus", "add", 1.0),
                             NodeEffect.of("voidcore:no_such_factor", 2.0)),
                     "datapack:x");
             UpgradeTreeValidator.Result r = validate(List.of(root(), a));

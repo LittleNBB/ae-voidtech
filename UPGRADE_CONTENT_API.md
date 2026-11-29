@@ -1,15 +1,29 @@
 # 升级节点内容 API（作者手册）
 
-- 更新：**2026-11-29（M2-060 定稿）**
+- 更新：**2026-11-29（M2-061 语义修订：一次性购买）**
 - 面向：**整合包作者**、**附属模组开发者**
-- 状态：**已实现，字段名以本文为准**
+- 状态：**已实现，但「一次性购买」语义尚未落地**（见 §0）
 - 前置阅读：`UPGRADE_TREE_GRAPH_DESIGN.md`（拓扑模型）、`FACTOR_SPEC.md`（因子 id 权威表）
 
 > 本文讲**怎么添加自己的升级节点**。目标：不修改任何 Java 代码，只靠数据包增删改升级树内容。
->
-> **本文已与代码逐字段核对。** 上一版（2026-11-28）用的是从未落地的字段名
-> （`nodeType` / `topologyRole` / `levels[]`），照那版写 JSON 会解析失败。
-> 现在每个字段都标注了实现位置，且有一份完整示例在 §7。
+
+## 0. ⚠ 语义变更预告：节点是**一次性购买**（M2-061 裁决，未实现）
+
+**这一条改变了本文后续所有关于「等级」的描述。**
+
+| | 旧（当前代码） | 新（已裁决，待实现） |
+|---|---|---|
+| 节点状态 | `level: 0..max_level` | **`purchased: false / true`** |
+| 能否多次购买 | 能（升到 2 级、3 级） | **不能**，买一次即消失 |
+| 同效果多份 | 靠升级同一节点 | **靠多个不同 `nodeId` 的副本** |
+| `max_level` 字段 | 必填/可填 | **退役**，不再出现在新格式里 |
+| 效果计算 | `value × level` / `value ^ level` | 不再有等级，`value` 原样贡献 |
+
+**所以本文当前描述的 `max_level` 与「等级语义」，在实现落地后会消失。**
+但**现在还没有实现**——照本文写 JSON 仍然能工作（当前代码确实按等级算）。
+
+> 我在每个相关字段旁都标了 `[M2-061 将退役]`。等实现落地后这篇会再改一次。
+> **不要**把「节点能升到 3 级」当成设计意图——那是待清理的历史包袱。
 
 ---
 
@@ -20,6 +34,7 @@
 | 加一个新升级节点 | 在数据包里加一个 `.json` | ❌ |
 | 改某个节点的成本 | 改 `costs` | ❌ |
 | 改节点效果数值 | 改 `effects[].value` | ❌ |
+| 加一个「同类效果的另一份」 | **再加一个 `.json`**，效果相同、`nodeId` 不同 | ❌ |
 | 改节点分类标签 | 改 `category` | ❌ |
 | 新增一个**全新因子** | 要改 `FactorRegistry` | ✅ |
 | 新增一种 `kind` / `role` | 要改 `UpgradeNode` 枚举 | ✅ |
@@ -27,6 +42,9 @@
 **关键边界**：数据包能**引用**已有因子，但**不能定义**新因子。
 这是用户硬要求（不允许 JSON 指定任意 Java 类、脚本或执行入口），
 也是 `FactorRegistry` 存在的意义。未知因子 id 会让该节点在加载期被**隔离**。
+
+**同效果多副本是正常用法**（M2-061 后是唯一用法）：想让「+10 单次吞吐」出现三次，
+就写三个节点文件，各自 `+10`。**`FactorRegistry` 不会因为因子 id 相同而去重。**
 
 ---
 
@@ -43,6 +61,10 @@ data/<namespace>/voidcore/upgrade_node/<路径>.json
 - 前置引用写**裸名**（`"root"`），不要写 `"voidcore:root"`。
 
 > 实现：`UpgradeNodeLoader.idFromPath`。
+>
+> **M2-061 后推荐的文件命名**：同类副本用有意义的路径，例如
+> `throughput/batch_1.json`、`throughput/batch_2.json`。
+> 不要用 `bandwidth_2` 这种「看起来像等级」的名字。
 
 ---
 
@@ -61,7 +83,7 @@ data/<namespace>/voidcore/upgrade_node/<路径>.json
 | `pacing` | ✅ | string | — | **节奏定位**（影响「两个大机制间需不需要数值缓冲」的校验） | `UpgradeNode.Pacing` |
 | `prerequisites` | ❌ | object | 全空 | 前置条件，见 §4 | `UpgradeNodeCodec.Prereqs` |
 | `costs` | ❌ | array | 空 | 升级成本，见 §5 | `logic.CostEntry` |
-| `max_level` | ❌ | int | `1` | 等级上限 | `UpgradeNode.maxLevel` |
+| ~~`max_level`~~ | ❌ | int | `1` | **`[M2-061 将退役]`** 当前是等级上限；新语义下恒为 1 | `UpgradeNode.maxLevel` |
 | `enabled` | ❌ | bool | `true` | 是否启用（`false` = 占位/示例） | `UpgradeNode.enabled` |
 | `era` | ❌ | int | 无 | 所属时代编号（**整数**，不是 `"era_1"`） | `UpgradeNode.era` |
 | `era_entry` | ❌ | string | 无 | 时代入口声明，值必须是**自己的节点 id** | `UpgradeNode.eraEntry` |
@@ -198,6 +220,10 @@ data/<namespace>/voidcore/upgrade_node/<路径>.json
 那**不是**「每级同价」的简写，`Upgrade.nextCost` 会返回 null，玩家升到第 2 级时
 界面显示「已满级」。
 
+> **`[M2-061 将退役]`** 这一整段在「一次性购买」落地后消失：
+> 节点只有一个价格（`costs` 一条，或为空表示免费），
+> `COST_LEVEL_MISMATCH` 这条规则也随之删除。
+
 **同一节点内不允许重复**：重复的 `item` 或重复的 `tag` 会报错（会被扣两次）。
 
 ---
@@ -206,23 +232,31 @@ data/<namespace>/voidcore/upgrade_node/<路径>.json
 
 ```json
 "effects": [
-  { "factor": "voidcore:throughput.per_level", "op": "add", "value": 1.0 },
-  { "factor": "voidcore:output.contact_bonus", "op": "add", "value": 0.5 }
+  { "factor": "voidcore:throughput.batch_bonus", "op": "add", "value": 10.0 },
+  { "factor": "voidcore:output.contact_bonus",   "op": "add", "value": 0.5  }
 ]
 ```
 
 | 键 | 必填 | 说明 |
 |---|---|---|
 | `factor` | ✅ | 必须是 `FACTOR_SPEC.md` §2 里**已注册**的因子 id |
-| `op` | ❌ | `add` / `multiply` / `min` / `max` / `override`。省略 = 用该因子的默认规则 |
-| `value` | ✅ | 数值。多级节点按 **op 不同**的语义展开（见下表） |
+| `op` | ❌ | `add` / `multiply` / `multiply_raw` / `min` / `max` / `override`。省略 = 用该因子的默认规则 |
+| `value` | ✅ | 数值。**一次性购买下，它就是贡献值本身**（不再乘等级） |
 
-### 等级语义（按 op 区分，用户裁决）
+> **`multiply_raw` 是 M2-061 新增的规则，尚未实现。**
+> 它表示 `当前值 × value`（而非 `× (1 + value)`）。用于「剩余比例连乘」类因子，
+> 例如吞噬间隔的 `interval_remaining`：降 10% 就写 `0.9`，两个节点得 `0.81`。
+> 用 `multiply` 写 `0.9` 会得到 `×(1+0.9)`，**方向正好反了**。
 
-| op | 多级展开 | 理由 |
+### ~~等级语义（按 op 区分）~~ `[M2-061 将退役]`
+
+**下面这张表在一次性购买落地后整张消失。** 当前代码仍按它执行，保留仅为说明现状：
+
+| op | 当前（多级展开） | 一次性购买后 |
 |---|---|---|
-| `add` | `value × level` | 增量线性累加 |
-| `multiply` | `value ^ level` | 每级乘一次（复利） |
+| `add` | `value × level` | `value`（level 恒 1） |
+| `multiply` | `value ^ level` | `value`（level 恒 1） |
+| `min` / `max` / `override` | 不乘等级 | `value`（不变） |
 | `min` / `max` / `override` | **不乘等级** | 约束/覆盖不随等级放松 |
 
 **四条错误规则**（任一触发 → **整个节点被隔离**）：
@@ -243,10 +277,12 @@ data/<namespace>/voidcore/upgrade_node/<路径>.json
 
 完整表见 `FACTOR_SPEC.md`。最常用的几个：
 
-| 因子 | 默认 | 允许 op | 用途 |
-|---|---|---|---|
-| `voidcore:throughput.per_level` | 1.0 | add / multiply | 每级吞吐增量 |
-| `voidcore:output.contact_bonus` | 0.0 | **add only** | 联系度产出倍率 `M_C = 1+B_C` |
+| 因子 | 默认 | 允许 op | 用途 | 状态 |
+|---|---|---|---|---|
+| `voidcore:throughput.batch_bonus` | 0.0 | add | 单次吞吐**基数** +N（求和） | `[M2-061 新增]` |
+| `voidcore:throughput.batch_ratio` | 0.0 | add | 单次吞吐**比例** +x%（求和后 `1+Σ`） | `[M2-061 新增]` |
+| `voidcore:throughput.interval_remaining` | 1.0 | multiply_raw | 吞噬间隔**剩余比例**（写 0.9 = 缩短 10%） | `[M2-061 新增]` |
+| `voidcore:output.contact_bonus` | 0.0 | **add only** | 联系度产出倍率 `M_C = 1+B_C` | 已实现 |
 | `voidcore:output.multiplier_bonus` | 0.0 | **add only** | 输出倍率 `M_o = 1+B_o` |
 | `voidcore:output.efficiency` | 1.0 | add / multiply | 转化效率 η |
 | `voidcore:output.contact_curve_k` | 2.0 | multiply / override | 输出曲线形状 |
@@ -255,7 +291,9 @@ data/<namespace>/voidcore/upgrade_node/<路径>.json
 
 ## 7. 完整示例
 
-一份可直接使用的节点，覆盖**全部**已实现字段：
+### 7.1 当前可用（按现有代码，`max_level` 仍在用）
+
+一份可直接使用的节点，覆盖**全部当前已实现字段**：
 
 ```json
 {
@@ -289,7 +327,109 @@ data/<namespace>/voidcore/upgrade_node/<路径>.json
 **这是 `data/voidcore/voidcore/upgrade_node/contact.json` 的真实内容**
 （字段与数值逐字对应；只是把缩进压缩成易读形式）。
 
-### 一个带 N-of-M 前置与时代入口的示例
+### 7.2 目标形态（M2-061 一次性购买，**尚未实现**）
+
+同一个「联系度产出」效果，在一次性购买语义下拆成三个独立副本节点。
+三个文件、效果相同、`nodeId` 不同、成本递增：
+
+**`contact_1.json`**（前置 root）
+```json
+{
+  "schema_version": 1,
+  "category": "contact",
+  "layer": 1,
+  "kind": "numeric",
+  "role": "mainline",
+  "pacing": "numeric_progression",
+  "enabled": true,
+  "era": 1,
+  "note": "联系度产出 +50%（单次购买）",
+  "costs": [ { "item": "minecraft:flint", "count": 8 } ],
+  "prerequisites": { "all": [ "root" ], "any": [], "groups": [], "not": [] },
+  "effects": [
+    { "factor": "voidcore:output.contact_bonus", "op": "add", "value": 0.5 }
+  ]
+}
+```
+
+**`contact_2.json`**（前置 `contact_1`，成本更高）
+```json
+{
+  "schema_version": 1,
+  "category": "contact",
+  "layer": 2,
+  "kind": "numeric",
+  "role": "mainline",
+  "pacing": "numeric_progression",
+  "enabled": true,
+  "era": 1,
+  "note": "联系度产出 +50%（单次购买）",
+  "costs": [ { "tag": "c:gems/quartz", "count": 12 } ],
+  "prerequisites": { "all": [ "contact_1" ], "any": [], "groups": [], "not": [] },
+  "effects": [
+    { "factor": "voidcore:output.contact_bonus", "op": "add", "value": 0.5 }
+  ]
+}
+```
+
+`contact_3.json` 同理（前置 `contact_2`）。
+
+**关键差别**：
+
+| | 7.1 现状 | 7.2 目标 |
+|---|---|---|
+| 节点数 | 1 个 | 3 个 |
+| `max_level` | 3 | **不写**（退役） |
+| 每个节点能买几次 | 3 次 | **1 次** |
+| 成本 | `costs[3]` 三条（每级一条） | 每个节点 `costs[1]` 一条 |
+| 最终 `B_C` | 1.5 | 1.5（0.5×3） |
+
+**效果总量相同，但玩家体验不同**：目标形态下玩家能看到树上三个可见节点、
+各自有独立的成本与前置，而不是一个可以点三次的节点。
+
+### 7.3 吞吐量三因素示例（M2-061，尚未实现）
+
+```json
+{
+  "schema_version": 1,
+  "category": "throughput",
+  "layer": 1,
+  "kind": "numeric",
+  "role": "mainline",
+  "pacing": "numeric_progression",
+  "enabled": true,
+  "era": 1,
+  "note": "单次吞噬量 +10（基数）",
+  "costs": [ { "item": "minecraft:iron_ingot", "count": 8 } ],
+  "prerequisites": { "all": [ "root" ], "any": [], "groups": [], "not": [] },
+  "effects": [
+    { "factor": "voidcore:throughput.batch_bonus", "op": "add", "value": 10.0 }
+  ]
+}
+```
+
+频率节点（间隔缩短 10%，注意写 `0.9` 而不是 `-0.1`）：
+
+```json
+"effects": [
+  { "factor": "voidcore:throughput.interval_remaining", "op": "multiply_raw", "value": 0.9 }
+]
+```
+
+比例节点（单次量 +20%）：
+
+```json
+"effects": [
+  { "factor": "voidcore:throughput.batch_ratio", "op": "add", "value": 0.2 }
+]
+```
+
+> **三种效果叠加方式不同**（这是三维结构的意义）：
+> - 两个 `batch_bonus` 各 +10 → **+20**（求和）
+> - 两个 `batch_ratio` 各 +20% → **×1.4**（求和后加 1）
+> - 两个 `interval_remaining` 各 0.9 → **×0.81**（连乘，即缩短 19% 不是 20%）
+
+### 7.4 一个带 N-of-M 前置与时代入口的示例
 
 ```json
 {
