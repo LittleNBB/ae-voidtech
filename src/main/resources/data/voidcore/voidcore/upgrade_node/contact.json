@@ -5,7 +5,8 @@
   "pacing": "numeric_progression",
   "max_level": 3,
   "enabled": true,
-  "note": "联系增速：每级 ×1.5（成本为占位值，数值平衡留待整合包作者）",
+  "note": "联系度增速：旧模型每级 ×1.5。⚠ 对数模型（2026-11-29）不再用 contactGainPerUnit，本节点的效果暂时空——等确定新模型下『增速』该映射到哪个因子后再填。保留 max_level 与成本，避免存档与购买记录失效",
+  "effects": [],
   "costs": [
     { "item": "minecraft:flint", "count": 8 },
     { "tag": "c:gems/quartz", "count": 12 },

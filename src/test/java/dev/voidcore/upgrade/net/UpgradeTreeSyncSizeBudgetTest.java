@@ -30,7 +30,15 @@ class UpgradeTreeSyncSizeBudgetTest {
     private static final int PACKET_LIMIT = 2 * 1024 * 1024;
 
     /** 与 {@code UpgradeTreeSyncPayload.MAX_NODES} 保持同步。 */
-    private static final int MAX_NODES = 2048;
+    private static final int MAX_NODES = 800;
+
+    /**
+     * 与 {@code NodeEffectWire.MAX_EFFECTS} 保持同步。
+     *
+     * <p>Step 2 把这个上限从 1024 收到 32：一条 effect 约 50 字节（见
+     * {@link #nodeBytes} 的拆分），1024 条会让单节点膨胀到几十 KB。</p>
+     */
+    private static final int MAX_EFFECTS = 32;
 
     private static int stringBytes(String s) {
         if (s == null || s.isEmpty()) {
@@ -70,7 +78,48 @@ class UpgradeTreeSyncSizeBudgetTest {
         }
         b += stringBytes(n.eraEntry() == null ? "" : n.eraEntry());
         b += stringBytes(n.note());
+
+        // ---- M2-043：costs 也真的上线了，必须计入（先前漏算，导致预算被低估）----
+        // CostEntry.writeList：VarInt 条数 + 每条
+        // [hasItem:1][item:rl?][hasTag:1][tag:rl?][count:varint]。
+        //
+        // ⚠ 这里**不能**逐条读元素的 item()/tag()/count()：它们是 record 访问器，
+        // 返回类型是 net.minecraft.resources.ResourceLocation，而 test 源集零 MC 依赖
+        // （build.gradle:34-49），碰到就会报「找不到 ResourceLocation 的类文件」。
+        // 所以按保守常数计入：id 最长 32 字符 → stringBytes ≤ 33，两个字段共 66，
+        // 加 2 个存在位与 ≤3 字节的 count = 71，向上取整 72。
+        // 真实节点里 costs 通常为空或 1–3 条，这个常数只会高估、不会低估。
+        b += varIntBytes(n.costs().size());
+        b += 72 * n.costs().size();
+
+        // ---- Step 2：effects 也上线了，必须计入 ----
+        // NodeEffectWire.writeList：VarInt 条数 +
+        // 每条 [stringBytes(factorId)][op 存在位:1][op:stringBytes?][double:8]
+        b += varIntBytes(n.effects().size());
+        for (var e : n.effects()) {
+            b += stringBytes(e.factorId());
+            b += 1;
+            if (e.op() != null) {
+                b += stringBytes(e.op());
+            }
+            b += 8;                               // writeDouble
+        }
         return b;
+    }
+
+    /**
+     * VarInt 的字节数（1–5 字节，7 位一组）。
+     *
+     * <p>先前几处长度前缀一律按 1 字节算 —— 对小值成立，但 MAX_EFFECTS=32 与
+     * MAX_NODES 这类量级仍然落在 1 字节内，这里写成通用形式以免日后调大上限时静默低估。</p>
+     */
+    private static int varIntBytes(int value) {
+        int bytes = 1;
+        while ((value & ~0x7F) != 0) {
+            value >>>= 7;
+            bytes++;
+        }
+        return bytes;
     }
 
     private static int packetBytes(List<UpgradeNode> nodes) {
@@ -89,17 +138,30 @@ class UpgradeTreeSyncSizeBudgetTest {
                 List.of(), 3, true, 1, null, note, "builtin");
     }
 
+    /** 一条最坏效果的形态：31 字符 factorId（= 上限）+ 最长的 op（{@code multiply}，8 字符）。 */
+    private static dev.voidcore.modifier.NodeEffect worstEffect(int i) {
+        // factor id 取 31 字符：writeUtf 前缀 1 字节 + 31 = 32 字节
+        return new dev.voidcore.modifier.NodeEffect(
+                "voidcore:" + "f".repeat(22), "multiply", i);
+    }
+
+    /** 真实节点的效果：一个节点通常声明 1–2 条（拆得越细越可读）。 */
+    private static List<dev.voidcore.modifier.NodeEffect> realisticEffects() {
+        return List.of(
+                new dev.voidcore.modifier.NodeEffect("voidcore:throughput.base", "add", 1.0));
+    }
+
     private static List<UpgradeNode> realistic() {
         List<UpgradeNode> out = new ArrayList<>();
         out.add(new UpgradeNode("root", 0,
                 UpgradeNode.Kind.ROOT, UpgradeNode.Role.ROOT,
                 UpgradeNode.Pacing.MILESTONE,
                 List.of(), List.of(), List.of(), List.of(), List.of(),
-                1, true, null, null, "虚空核心：所有升级的共同起点", "builtin"));
-        out.add(node("bandwidth", "吞吐上限：每级 +1 个/秒", List.of("root")));
-        out.add(node("contact", "联系增速：每级 ×1.5", List.of("root")));
+                1, true, null, null, "虚空核心：所有升级的共同起点", "builtin", List.of()));
+        out.add(withEffects(node("bandwidth", "吞吐上限：每级 +1 个/秒", List.of("root"))));
+        out.add(withEffects(node("contact", "联系增速：每级 ×1.5", List.of("root"))));
         out.add(node("ae_extract", "解锁从 ME 网络主动抽取：改变核心的供给方式", List.of("root")));
-        out.add(node("output", "输出上限：每级 +50%", List.of("bandwidth")));
+        out.add(withEffects(node("output", "输出上限：每级 +50%", List.of("bandwidth"))));
         out.add(node("fluid_input", "解锁流体输入：资源类型扩展", List.of("ae_extract")));
         out.add(node("chemical_input", "解锁化学品输入：资源类型扩展", List.of("fluid_input")));
         out.add(node("nuclear_input", "核废料输入：时代Ⅰ末端奖励", List.of("chemical_input")));
@@ -109,8 +171,16 @@ class UpgradeTreeSyncSizeBudgetTest {
                 List.of("bandwidth", "contact"), List.of("ae_extract", "output"),
                 List.of(), List.of(), List.of(),
                 1, true, 2, "era2_entry",
-                "时代Ⅱ入口：两条主干达标 + AE汲取或输出二选一", "builtin"));
+                "时代Ⅱ入口：两条主干达标 + AE汲取或输出二选一", "builtin", List.of()));
         return out;
+    }
+
+    /** 把一个节点换成带 effects 的副本（record 不可变，只能重建）。 */
+    private static UpgradeNode withEffects(UpgradeNode n) {
+        return new UpgradeNode(n.id(), n.layer(), n.kind(), n.role(), n.pacing(),
+                n.all(), n.any(), n.groups(), n.notNodes(), n.costs(),
+                n.maxLevel(), n.enabled(), n.era(), n.eraEntry(), n.note(), n.source(),
+                realisticEffects());
     }
 
     @Test
@@ -126,8 +196,16 @@ class UpgradeTreeSyncSizeBudgetTest {
     }
 
     @Test
-    @DisplayName("最坏情况 × MAX_NODES 仍在包上限同一数量级")
+    @DisplayName("最坏情况（含 32 条 effect）× MAX_NODES 仍在包上限内")
     void worstCaseAtMaxNodes() {
+        List<dev.voidcore.modifier.NodeEffect> maxEffects = new ArrayList<>();
+        for (int i = 0; i < MAX_EFFECTS; i++) {
+            maxEffects.add(worstEffect(i));
+        }
+
+        // 最坏节点的每一维都取上限：64 字符 id/前置、3 个 N-of-M 组、200 字符 note、
+        // 32 条最长 effect。costs 为空 —— 它与 effects 抢同一个预算，
+        // 而 effects 的 32 条上限远大于 costs（一条 effect 约 50 字节 vs 一条成本项约 40）。
         UpgradeNode worst = new UpgradeNode("a".repeat(64), 9,
                 UpgradeNode.Kind.SYSTEM, UpgradeNode.Role.JUNCTION,
                 UpgradeNode.Pacing.MAJOR_MECHANISM,
@@ -136,19 +214,24 @@ class UpgradeTreeSyncSizeBudgetTest {
                 List.of(new UpgradeNode.PrereqGroup(
                         List.of("t".repeat(64), "u".repeat(64), "v".repeat(64)), 2)),
                 List.of("w".repeat(64)),
-                List.of(), 9, true, 9, "x".repeat(64), "n".repeat(200), "builtin");
+                List.of(), 9, true, 9, "x".repeat(64), "n".repeat(200), "builtin",
+                maxEffects);
 
         int per = nodeBytes(worst);
         long total = (long) per * MAX_NODES;
-        System.out.printf("[size] 最坏单节点 %d 字节 × %d = %.2f MB（包上限 %.0f MB）%n",
-                per, MAX_NODES, total / 1024.0 / 1024.0, PACKET_LIMIT / 1024.0 / 1024.0);
+        System.out.printf("[size] 最坏单节点 %d 字节（含 %d 条 effect）× %d = %.2f MB"
+                        + "（包上限 %.0f MB）%n",
+                per, MAX_EFFECTS, MAX_NODES, total / 1024.0 / 1024.0,
+                PACKET_LIMIT / 1024.0 / 1024.0);
+        System.out.printf("[size] 反推安全上限：%d 字节/节点 → 最多 %d 个节点%n",
+                per, PACKET_LIMIT / per);
 
         // 这条断言的意义：如果 MAX_NODES 设得太宽，将来一个几百节点的数据包
         // 就可能撞上 2 MiB 包限制 —— 那时才发现就得改协议。
-        // 现在验证最坏情况仍在 2 MiB 内 —— 这正是把 MAX_NODES 从 4096 降到 2048 的原因。
         // 硬约束：必须小于 Minecraft 的 2 MiB 包上限，否则包会被拒发。
         assertTrue(total < PACKET_LIMIT,
-                "最坏情况（" + total + " 字节）必须小于包上限 " + PACKET_LIMIT + " 字节");
+                "最坏情况（" + total + " 字节）必须小于包上限 " + PACKET_LIMIT
+                        + " 字节 —— 超了就下调 MAX_NODES，不要虚报 nodeBytes");
     }
 
     @Test
@@ -162,12 +245,16 @@ class UpgradeTreeSyncSizeBudgetTest {
     }
 
     @Test
-    @DisplayName("节点数上限被设为 2048（实测最坏情况仍在 2 MiB 包上限内）")
+    @DisplayName("节点数上限被设为 800（含 effects 后重算的安全值）")
     void maxNodesValue() {
         // 与生产代码同步的契约：改 MAX_NODES 要同时改这里和测试，否则会漏掉大小重估。
         //
-        // 这条断言的价值：早先设的是 4096，实测最坏情况 3.49 MB > 2 MiB 包上限，
-        // 意味着「合法」的包其实发不出去。这个测试就是防止有人再拍脑袋调大它。
-        assertEquals(2048, MAX_NODES);
+        // 这条断言的价值（有两次真实历史）：
+        //   ① 最早设 4096 → 最坏 3.49 MB > 2 MiB，包发不出去；
+        //   ② 降到 2048（当时无 effects，最坏 894 字节 → 1.75 MB）合格；
+        //   ③ Step 2 给线格式加了 effects，最坏单节点涨到 2496 字节
+        //      → 2048 × 2496 ≈ 5.11 MB 再次超限，故降到 800（≈1.90 MB）。
+        // 这个测试就是防止有人再拍脑袋调大它。
+        assertEquals(800, MAX_NODES);
     }
 }

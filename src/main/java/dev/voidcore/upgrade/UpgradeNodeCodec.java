@@ -103,7 +103,11 @@ public final class UpgradeNodeCodec {
             Codec.BOOL.optionalFieldOf("enabled", true).forGetter(UpgradeNode::enabled),
             Codec.INT.optionalFieldOf("era").forGetter(node -> Optional.ofNullable(node.era())),
             Codec.STRING.optionalFieldOf("era_entry").forGetter(node -> Optional.ofNullable(node.eraEntry())),
-            Codec.STRING.optionalFieldOf("note", "").forGetter(UpgradeNode::note)
+            Codec.STRING.optionalFieldOf("note", "").forGetter(UpgradeNode::note),
+            // 2026-11-29 Step 2：升级效果声明。**optionalFieldOf + 默认空表** ——
+            // 旧 JSON / 第三方数据包没有这个字段时解析成空列表，永远不失败。
+            NodeEffectCodec.LIST_CODEC
+                    .optionalFieldOf("effects", List.of()).forGetter(UpgradeNode::effects)
     ).apply(instance, UpgradeNodeCodec::create));
 
     /**
@@ -144,6 +148,10 @@ public final class UpgradeNodeCodec {
                     buf.writeUtf(node.note());
                     // M2-043：成本随节点下发，两处线格式共用 CostEntry.writeList
                     dev.voidcore.logic.CostEntry.writeList(buf, node.costs());
+                    // Step 2：效果随节点下发。**写在 costs 之后**，与 UpgradeTreeSyncPayload
+                    // 的 NODE_CODEC 保持严格相同的顺序 —— 这两处不一致会直接导致
+                    // 「服务端算对了、客户端显示了别的」，且只在真实联机时才暴露。
+                    dev.voidcore.upgrade.net.NodeEffectWire.writeList(buf, node.effects());
                 }
 
                 @Override
@@ -180,9 +188,13 @@ public final class UpgradeNodeCodec {
                     // M2-043：成本随节点下发，与写入侧顺序严格一致
                     List<dev.voidcore.logic.CostEntry> costs =
                             dev.voidcore.logic.CostEntry.readList(buf);
+                    // Step 2：效果（顺序与 encode 严格一致）
+                    List<dev.voidcore.modifier.NodeEffect> effects =
+                            dev.voidcore.upgrade.net.NodeEffectWire.readList(buf);
                     // source 传 null：紧凑构造器补 "builtin"（加载层之后按来源覆写）。
                     return new UpgradeNode(id, layer, kind, role, pacing, all, any, groups,
-                            notNodes, costs, maxLevel, enabled, era, eraEntry, note, null);
+                            notNodes, costs, maxLevel, enabled, era, eraEntry, note, null,
+                            effects);
                 }
             };
 
@@ -201,10 +213,12 @@ public final class UpgradeNodeCodec {
                                       boolean enabled,
                                       Optional<Integer> era,
                                       Optional<String> eraEntry,
-                                      String note) {
+                                      String note,
+                                      List<dev.voidcore.modifier.NodeEffect> effects) {
         return new UpgradeNode(id, layer, kind, role, pacing,
                 prereqs.all(), prereqs.any(), prereqs.groups(), prereqs.not(),
-                costs, maxLevel, enabled, era.orElse(null), eraEntry.orElse(null), note, null);
+                costs, maxLevel, enabled, era.orElse(null), eraEntry.orElse(null), note, null,
+                effects);
     }
 
     /**
@@ -233,12 +247,24 @@ public final class UpgradeNodeCodec {
         return CODEC.xmap(node -> withId(node, id), node -> node);
     }
 
-    /** 复制一个节点并替换它的 id（record 不可变，只能重建）。 */
+    /**
+     * 复制一个节点并替换它的 id（record 不可变，只能重建）。
+     *
+     * <p><b>重建必须逐字段转发，一个都不能漏</b>：{@link UpgradeNode} 是 record，
+     * 没有 setter，改一个字段只能新建一个实例。而「漏转发某个字段」在这里的后果
+     * 是<b>静默丢数据</b> —— 编译期看不出（17 参构造器就是合法代码，缺字段时
+     * 编译器会选中 16 参的兼容重载并静默补 {@code List.of()}），单测也看不出
+     * （{@code build.gradle:34-49} 记录了 test 源集零 MC 依赖，没有任何测试真的
+     * 解析过节点 JSON），只有玩法上表现为「升级买了但没效果」。</p>
+     *
+     * <p>这条正是 Step 2 遗留缺陷所在：本方法曾用 16 参构造器重建，
+     * 于是 JSON 里写的 {@code effects} 永远到不了校验器。</p>
+     */
     private static UpgradeNode withId(UpgradeNode n, String id) {
         return new UpgradeNode(id, n.layer(), n.kind(), n.role(), n.pacing(),
                 n.all(), n.any(), n.groups(), n.notNodes(), n.costs(),
                 n.maxLevel(), n.enabled(), n.era(), n.eraEntry(),
-                n.note(), n.source());
+                n.note(), n.source(), n.effects());
     }
 
     /** 单个包内集合长度的上限：防止恶意包用一个巨大 VAR_INT 触发巨量分配。 */

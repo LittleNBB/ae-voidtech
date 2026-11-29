@@ -180,11 +180,113 @@ public final class UpgradeTreeValidator {
         // 成本表规则：Java 侧新增（Python 基准 dag_rules.py 尚无对应实现），
         // 放在最后是为了不打乱已有错误码的输出顺序（两侧交叉验证按码顺序比对）。
         ruleCosts(errors, warnings, byId);
+        // 2026-11-29 Step 2：升级效果（effects）规则。同样放最后，理由同上。
+        ruleEffects(errors, warnings, byId);
 
         Map<String, String> quarantine = computeQuarantine(byId);
         Set<String> reachable = computeReachability(errors, warnings, byId, quarantine);
 
         return new Result(errors, warnings, quarantine, reachable);
+    }
+
+    // -----------------------------------------------------------------------
+    // 升级效果（effects）—— 2026-11-29 Step 2
+    // -----------------------------------------------------------------------
+
+    /**
+     * 校验节点声明的升级效果。
+     *
+     * <h2>四条规则（用户裁决）</h2>
+     * <ol>
+     *   <li><b>未知因子 ID</b> → {@code UNKNOWN_FACTOR}，<b>隔离该节点</b>；</li>
+     *   <li><b>不允许的 operation</b>（含无法解析的 op）→ {@code FACTOR_OP_NOT_ALLOWED} /
+     *       {@code INVALID_FACTOR_OP}，<b>隔离该节点</b>；</li>
+     *   <li><b>非有限值</b>（NaN / Infinity）→ {@code FACTOR_NON_FINITE}，<b>隔离该节点</b>；</li>
+     *   <li><b>超出范围</b> → {@code FACTOR_OUT_OF_RANGE}，<b>警告并夹取</b>，不隔离。</li>
+     * </ol>
+     *
+     * <h2>为什么一个效果非法就隔离整个节点</h2>
+     * <p>用户明确要求：「如果一个节点有多个效果，其中一个效果非法，必须明确采用整节点隔离，
+     * <b>不能只丢掉非法效果后继续让节点生效</b>。」</p>
+     *
+     * <p>理由：节点的多个效果通常是一个整体（「+1 吞吐 且 +50% 输出」）。
+     * 丢掉一半会让玩家买到半个东西，而他付的是全额成本 —— 这比买不到更糟，
+     * 因为玩家<b>看不出</b>自己少了什么。</p>
+     *
+     * <h2>与既有 quarantine 的关系</h2>
+     * <p>既有机制里 {@code builtin} 节点出错走「整体拒载」，第三方才逐个隔离。
+     * 但<b>效果错误对两者一视同仁</b>：内置节点的效果写错同样只隔离该节点，
+     * 因为一个内置节点的效果坏掉不足以让整棵树失去意义 —— 隔离它，
+     * 其余节点照常可用，玩家只是少一个升级项。这比「整棵树不可用」温和得多。</p>
+     *
+     * <p>「隔离」的落地方式：把节点写进 {@link #EFFECT_QUARANTINE}。
+     * 该集合由 {@code computeQuarantine} 合并进正式的 quarantine 表。</p>
+     */
+    private static void ruleEffects(List<Issue> errors, List<Issue> warnings,
+                                    Map<String, UpgradeNode> byId) {
+        EFFECT_QUARANTINE.clear();
+
+        for (UpgradeNode node : byId.values()) {
+            List<dev.voidcore.modifier.NodeEffect> effects = node.effects();
+            if (effects == null || effects.isEmpty()) {
+                continue;   // 旧 JSON / 纯拓扑节点：合法，什么都不报
+            }
+
+            String firstFatal = null;
+            for (dev.voidcore.modifier.NodeEffect effect : effects) {
+                if (effect == null) {
+                    continue;
+                }
+                dev.voidcore.modifier.NodeEffect.Validation v = effect.validate();
+                if (v.ok()) {
+                    continue;
+                }
+                if (v.fatal()) {
+                    String code = switch (v.issue()) {
+                        case UNKNOWN_FACTOR -> "UNKNOWN_FACTOR";
+                        case INVALID_OP -> "INVALID_FACTOR_OP";
+                        case OP_NOT_ALLOWED -> "FACTOR_OP_NOT_ALLOWED";
+                        case NON_FINITE_VALUE -> "FACTOR_NON_FINITE";
+                        case OUT_OF_RANGE -> "FACTOR_OUT_OF_RANGE";  // 不会走到（非 fatal）
+                    };
+                    err(errors, code,
+                            "节点 " + node.id() + " 的效果 " + effect.describe()
+                                    + " 非法：" + v.message() + " —— 该节点已被隔离"
+                                    + "（同一节点的其它效果一并失效，不会只生效一部分）",
+                            node.id());
+                    if (firstFatal == null) {
+                        firstFatal = v.message();
+                    }
+                } else {
+                    // 越界：警告 + 夹取（FactorContribution 展开时会 clamp）
+                    warn(warnings, "FACTOR_OUT_OF_RANGE",
+                            "节点 " + node.id() + " 的效果 " + effect.describe()
+                                    + "：" + v.message(),
+                            node.id());
+                }
+            }
+
+            if (firstFatal != null) {
+                EFFECT_QUARANTINE.put(node.id(), "升级效果非法：" + firstFatal);
+            }
+        }
+    }
+
+    /**
+     * 效果非法而应被隔离的节点（{@link #ruleEffects} 填充，{@code computeQuarantine} 读取）。
+     *
+     * <p>用静态字段而不是返回值，是因为 {@code computeQuarantine} 的签名已被
+     * Python 交叉验证的测试固定住（它只吃 {@code byId}）。改动它的签名会波及
+     * {@code dag_rules.py} 的对照逻辑，代价大于收益。</p>
+     *
+     * <p><b>线程</b>：校验只在加载线程（{@code AddReloadListenerEvent}）执行，
+     * 且每次 {@link #validate} 开头先 {@code clear()}，不会有跨调用残留。</p>
+     */
+    private static final Map<String, String> EFFECT_QUARANTINE = new LinkedHashMap<>();
+
+    /** 只读访问：本次校验中因效果非法而被隔离的节点（测试用）。 */
+    public static Map<String, String> effectQuarantine() {
+        return Collections.unmodifiableMap(EFFECT_QUARANTINE);
     }
 
     /**
@@ -998,6 +1100,15 @@ public final class UpgradeTreeValidator {
         Collections.sort(sorted);
         for (String nodeId : sorted) {
             quarantined.put(nodeId, "依赖链含错误节点，已隔离");
+        }
+
+        // 2026-11-29 Step 2：效果非法的节点<b>无差别</b>隔离（含 builtin）。
+        // 与上面「依赖链传播」分开合并，是因为两者的判定口径不同：
+        // 传播只针对第三方（内置节点出错应由调用方整体拒载），
+        // 而效果错误隔离的是<em>节点自己</em>——内置节点也一样，
+        // 一个节点的效果坏掉不足以让整棵树失去意义。
+        for (Map.Entry<String, String> e : EFFECT_QUARANTINE.entrySet()) {
+            quarantined.putIfAbsent(e.getKey(), e.getValue());
         }
         return quarantined;
     }

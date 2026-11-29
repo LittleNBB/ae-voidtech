@@ -87,6 +87,10 @@ import java.util.Set;
  * @param eraEntry 本节点是哪个时代的入口（值是入口节点自己的 id）；非入口为 {@code null}
  * @param note     备注（禁用节点应说明原因）
  * @param source   运行时元数据：{@code builtin} / {@code datapack:<packId>}
+ * @param effects  本节点声明升级效果（2026-11-29 Step 2 新增）。
+ *                 <b>空列表是合法的</b>（纯拓扑节点，如 root），旧 JSON 缺这个字段
+ *                 同样解析成空列表 —— 见 {@code UpgradeNodeCodec} 的
+ *                 {@code optionalFieldOf("effects", List.of())}。
  */
 public record UpgradeNode(
         String id,
@@ -104,7 +108,8 @@ public record UpgradeNode(
         Integer era,
         String eraEntry,
         String note,
-        String source) {
+        String source,
+        List<dev.voidcore.modifier.NodeEffect> effects) {
 
     /**
      * 规范化：列表永不为 {@code null} 且不可变，保证 record 的「不可变」承诺成立；
@@ -123,6 +128,25 @@ public record UpgradeNode(
         costs = copy(costs);
         note = note == null ? "" : note;
         source = source == null ? "builtin" : source;
+        // effects 同理：null / 空都规范化成不可变空列表。
+        // 旧 JSON 没有这个字段时 Codec 给 List.of()，第三方数据包也走这条路径，
+        // 所以「缺 effects」永远不会变成解析失败。
+        effects = copy(effects);
+    }
+
+    /**
+     * 兼容旧 16 参构造（Step 2 之前的所有调用点，含测试）。
+     *
+     * <p>没有 effects 的节点等价于 {@code effects = List.of()}，
+     * 与「旧 JSON 没有 effects 字段」的语义完全一致。</p>
+     */
+    public UpgradeNode(String id, int layer, Kind kind, Role role, Pacing pacing,
+                       List<String> all, List<String> any, List<PrereqGroup> groups,
+                       List<String> notNodes, List<dev.voidcore.logic.CostEntry> costs,
+                       int maxLevel, boolean enabled, Integer era, String eraEntry,
+                       String note, String source) {
+        this(id, layer, kind, role, pacing, all, any, groups, notNodes, costs,
+                maxLevel, enabled, era, eraEntry, note, source, List.of());
     }
 
     private static <T> List<T> copy(List<T> src) {

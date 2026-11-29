@@ -5,7 +5,10 @@
   "pacing": "numeric_progression",
   "max_level": 3,
   "enabled": true,
-  "note": "输出上限：每级 +50%（成本为占位值，数值平衡留待整合包作者）",
+  "note": "输出上限倍率：每级 +50%（线性累加，不是复利）。升级效果由 effects 声明，本字段只是说明",
+  "effects": [
+    { "factor": "voidcore:output.multiplier_bonus", "op": "add", "value": 0.5 }
+  ],
   "costs": [
     { "tag": "c:ingots/iron", "count": 12 },
     { "tag": "c:gems/diamond", "count": 2 },

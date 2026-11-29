@@ -93,9 +93,12 @@ import net.neoforged.neoforge.server.ServerLifecycleHooks;
  */
 public final class UpgradeTreeSyncSender {
 
-    /** 载荷注册版本号（NeoForge 要求 registrar 带一个版本字符串）。 */
-    private static final String PAYLOAD_VERSION = "1";
-
+    // 载荷版本号**不再**在本类定义（原先这里是 private static final PAYLOAD_VERSION = "1"）。
+    // 项目曾出现两份版本真相：本常量的 "1" 真的传给了 registrar，而
+    // UpgradeTreeSyncPayload.PROTOCOL_VERSION 的 "1" 全项目零引用，是死代码 ——
+    // 于是「改协议版本」时改错了那一份完全不会有任何效果。
+    // 现在统一以 UpgradeTreeSyncPayload.PROTOCOL_VERSION 为准（与
+    // UpgradeBuyRequestHandler 的写法一致），升号只有一个地方要改。
     private UpgradeTreeSyncSender() {
     }
 
@@ -114,13 +117,17 @@ public final class UpgradeTreeSyncSender {
      * 留在它自己的类里；本类只管发。</p>
      */
     public static void registerPayloads(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar(PAYLOAD_VERSION);
+        // 版本号来自 UpgradeTreeSyncPayload（唯一真相）。NeoForge 的
+        // NetworkComponentNegotiator 会在握手期比较两端这个字符串，不等即
+        // version.mismatch → 断开并下发 ModdedNetworkSetupFailedPayload。
+        // 所以「旧客户端读到错位数据」不会发生，本类不需要写版本兼容分支。
+        PayloadRegistrar registrar = event.registrar(UpgradeTreeSyncPayload.PROTOCOL_VERSION);
         registrar.playToClient(
                 UpgradeTreeSyncPayload.TYPE,
                 UpgradeTreeSyncPayload.STREAM_CODEC,
                 UpgradeTreeSyncHandler::handle);
         VoidCore.LOGGER.debug("[voidcore] 已注册升级树同步载荷（playToClient, version={}）",
-                PAYLOAD_VERSION);
+                UpgradeTreeSyncPayload.PROTOCOL_VERSION);
     }
 
     // -----------------------------------------------------------------------

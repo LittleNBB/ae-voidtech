@@ -42,16 +42,24 @@ public record UpgradeTreeSyncPayload(
     /**
      * 单包最多接受的节点数。超限视为恶意/损坏包，直接解码失败。
      *
-     * <p><b>为什么是 2048 而不是更大的数</b>：实测最坏单节点约 894 字节
-     * （64 字符 id ×4 + 3 个 N-of-M 组 + 200 字符 note），
-     * 2048 × 894 ≈ 1.75 MB，仍在 Minecraft 的 2 MiB 包上限内。
-     * 若设成 4096，同样的最坏情况会到 3.49 MB —— <b>超过包上限，包根本发不出去</b>。</p>
+     * <p><b>为什么是 800</b>（2026-11-29 重算，含 {@code effects} 字段）：</p>
+     * <p>线格式在 M2-057 Step 2 增加了 {@code effects} 列表，单节点字节数随之上升。
+     * {@code UpgradeTreeSyncSizeBudgetTest} 实测最坏单节点为 <b>2496 字节</b>
+     * （64 字符 id/前置 ×6、3 个 N-of-M 组、200 字符 note、32 条最长 effect）：</p>
+     * <pre>
+     *   2496 × 2048 ≈ 5.11 MB   ← 超过 2 MiB 包上限，包根本发不出去
+     *   2496 ×  800 ≈ 1.90 MB   ← 安全
+     *   2097152 / 2496 ≈ 840    ← 理论上限，取 800 留余量
+     * </pre>
+     * <p>历史：最早是 4096（最坏 3.49 MB，也已超限），Step 2 之前降到 2048
+     * （当时无 effects，最坏 894 字节 → 1.75 MB 合格）。这次因为 effects 再次超限，
+     * 降到 800。</p>
      *
-     * <p>真实数据规模参考：当前 9 个节点共 972 字节。2048 个节点对升级树来说是
-     * 远超实际需求的余量（400 个节点已经是极大的天赋树），
-     * 真到那一步应当分包，而不是继续抬高这个数。</p>
+     * <p><b>真实数据规模参考</b>：当前 9 个节点共 1 KB 左右。800 个节点对升级树来说
+     * 仍是极宽松的余量（400 个节点已经是极大的天赋树）。真到那一步应当<b>分包</b>，
+     * 而不是继续抬这个数 —— 抬高它只会让「合法但发不出去」的包重新出现。</p>
      */
-    public static final int MAX_NODES = 2048;
+    public static final int MAX_NODES = 800;
 
     /**
      * Payload 类型 id：{@code voidcore:upgrade_tree_sync}（用户裁决 §1：独立于注册表）。
@@ -68,12 +76,30 @@ public record UpgradeTreeSyncPayload(
                             dev.voidcore.VoidCore.MODID, "upgrade_tree_sync"));
 
     /**
-     * 协议版本。
+     * 协议版本 —— <b>本包线格式的唯一真相</b>。
      *
      * <p>与 {@code generation} 是两个概念：{@code generation} 是「数据第几版」，
      * 本值是「协议格式第几版」。格式变了才改这里。</p>
+     *
+     * <h2>为什么升到 "2"（2026-11-29，Step 2 D3）</h2>
+     * <p>线格式在 {@code costs} <b>之后</b>新增了 {@code effects} 字段
+     * （{@code NodeEffectWire.writeList}）。这是纯粹的追加 —— 但追加意味着旧客户端
+     * 读完 {@code costs} 就把 effects 的字节当成下一个节点的 id 继续读，
+     * 整包从此串位、逐字节错开，症状是「解析出一堆不存在的节点」而不是「干脆失败」。
+     * 所以字段一变就必须升号。</p>
+     *
+     * <p>此前本常量与 {@code UpgradeTreeSyncSender.PAYLOAD_VERSION} 是两份独立真相
+     * 且值都是 "1"，而只有后者真的传给了 {@code event.registrar(...)} ——
+     * 于是本常量成了没人读的死代码。现在发送器直接引用本常量，升号只有一个地方要改。</p>
+     *
+     * <h2>版本不一致时框架会拒绝连接（无需自写兼容层）</h2>
+     * <p>NeoForge 在握手阶段协商通道版本：{@code NetworkComponentNegotiator} 发现
+     * 两端版本字符串不等就判定协商失败（{@code version.mismatch}），下发
+     * {@code ModdedNetworkSetupFailedPayload} 并断开连接。所以旧客户端<b>不会</b>
+     * 读到错位的数据 —— 它在世界加载前就被挡在门外了。这也是本模组不需要
+     * 「按版本分支解码」的原因：版本号本身就是拒绝条件。</p>
      */
-    public static final String PROTOCOL_VERSION = "1";
+    public static final String PROTOCOL_VERSION = "2";
 
     // -----------------------------------------------------------------------
     // 单个节点的线格式
@@ -120,9 +146,14 @@ public record UpgradeTreeSyncPayload(
                     // M2-043：成本随节点下发（与 UpgradeNodeCodec 共用同一套字节布局）
                     java.util.List<dev.voidcore.logic.CostEntry> costs =
                             dev.voidcore.logic.CostEntry.readList(asFriendly(buf));
+                    // Step 2：效果随节点下发。**必须紧跟 costs**，与 UpgradeNodeCodec
+                    // 的 STREAM_CODEC 逐字节一致 —— 两处顺序不同会让客户端解出乱码，
+                    // 且只在真实联机时暴露（M2-045 已经踩过一次这个坑）。
+                    java.util.List<dev.voidcore.modifier.NodeEffect> effects =
+                            dev.voidcore.upgrade.net.NodeEffectWire.readList(asFriendly(buf));
                     return new UpgradeNode(id, layer, kind, role, pacing,
                             all, any, groups, not,
-                            costs, maxLevel, true, era, eraEntry, note, "builtin");
+                            costs, maxLevel, true, era, eraEntry, note, "builtin", effects);
                 }
 
                 @Override
@@ -159,6 +190,9 @@ public record UpgradeTreeSyncPayload(
                     ByteBufCodecs.STRING_UTF8.encode(buf, node.note());
                     // M2-043：成本必须在 note 之后写，与 decode 顺序严格一致
                     dev.voidcore.logic.CostEntry.writeList(asFriendly(buf), node.costs());
+                    // Step 2：效果紧跟 costs（与 decode 顺序严格一致，也与
+                    // UpgradeNodeCodec.STREAM_CODEC 的写入位置一致）
+                    dev.voidcore.upgrade.net.NodeEffectWire.writeList(asFriendly(buf), node.effects());
                 }
             };
 

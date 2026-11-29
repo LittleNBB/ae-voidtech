@@ -227,10 +227,15 @@ public final class UpgradeNodeLoader
         // 内置 = 模组 jar 内的资源（pack id 为 "mod_resources" 之类）；其余视为数据包
         boolean builtin = packId == null || packId.equals("mod_resources") || packId.startsWith("vanilla");
         String source = builtin ? "builtin" : "datapack:" + packId;
+        // ⚠ record 不可变 → 只能逐字段重建；**每加一个字段都必须在这里补一行**。
+        // 漏一个的后果是静默丢数据：编译器会静默选中 16 参的兼容重载并补 List.of()，
+        // 单测也测不到（project 的 test 源集零 MC 依赖，见 build.gradle:34-49，
+        // 没有任何测试真的解析过节点 JSON）。症状只会是「升级买了但没效果」。
+        // Step 2 遗留缺陷就在这里：本方法曾漏掉 effects。
         return new UpgradeNode(node.id(), node.layer(), node.kind(), node.role(), node.pacing(),
                 node.all(), node.any(), node.groups(), node.notNodes(), node.costs(),
                 node.maxLevel(), node.enabled(), node.era(), node.eraEntry(),
-                node.note(), source);
+                node.note(), source, node.effects());
     }
 
 
