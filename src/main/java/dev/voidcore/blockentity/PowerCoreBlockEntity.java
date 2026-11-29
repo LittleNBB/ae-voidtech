@@ -426,7 +426,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         if (!(ae > 0.0D)) {
             return; // 含 NaN 防护：!(ae > 0) 同时挡掉 NaN 与负值
         }
-        double fePerAe = VoidCoreConfig.FE_PER_AE.get();
+        double fePerAe = VoidCoreConfig.fePerAe();
         if (!(fePerAe > 0.0D)) {
             return; // 配置被改成 0 或非法：本 tick 不产出 FE，也不记账（不当作浪费）
         }
@@ -435,7 +435,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             return;
         }
 
-        double capacity = Math.max(0.0D, (double) VoidCoreConfig.FE_BUFFER_CAPACITY.get());
+        double capacity = Math.max(0.0D, (double) VoidCoreConfig.feBufferCapacity());
         double free = Math.max(0.0D, capacity - this.feStored);
         double accepted = Math.min(feGain, free);
         if (accepted > 0.0D) {
@@ -1112,7 +1112,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         if (Double.isNaN(value) || value <= 0.0D) {
             this.feStored = 0.0D;
         } else {
-            double capacity = Math.max(0.0D, (double) VoidCoreConfig.FE_BUFFER_CAPACITY.get());
+            double capacity = Math.max(0.0D, (double) VoidCoreConfig.feBufferCapacity());
             this.feStored = Math.min(value, capacity);
         }
         setChanged();

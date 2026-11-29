@@ -43,14 +43,40 @@ class CoreMathTest {
                 1.0D, 1.0D, 0.0025D, 0.0D, 100);
     }
 
+    /**
+     * 按需覆写若干参数，其余取默认值。
+     *
+     * <p><b>为什么用 derive 而不是位置参数</b>：{@code Params} 原先有 15 个位置参数，
+     * 每加一个参数所有测试都要跟着改，而且极易错位。现在只需写要改的名字。
+     * 加新参数时本方法不用动。</p>
+     *
+     * <p><b>必须从一个「纯默认快照」起步</b>（{@code DEFAULT_PARAMS}），
+     * 不能走 {@code Params.fromConfig()} —— test 源集没有 MC classpath。</p>
+     */
+    private static VoidCoreConfig.Params tuned(java.util.function.Consumer<VoidCoreConfig.Params.Mutable> m) {
+        return VoidCoreConfig.Params.derive(DEFAULT_PARAMS, m);
+    }
+
+    /** 纯默认参数（不触达配置系统）。 */
+    private static final VoidCoreConfig.Params DEFAULT_PARAMS = new VoidCoreConfig.Params();
+
+    /** 旧式 9 参构造的等价物（只为让既有用例少改）。 */
     private static VoidCoreConfig.Params params(double baseAePerTick, double maxAePerTick,
                                                 double contactCurveExp, double outputBonusPerLevel,
                                                 double bandwidthBase, double bandwidthPerLevel,
                                                 double contactGainPerUnit, double contactDecayPerTick,
                                                 int emaWindowTicks) {
-        return new VoidCoreConfig.Params(baseAePerTick, maxAePerTick, contactCurveExp,
-                outputBonusPerLevel, bandwidthBase, bandwidthPerLevel, contactGainPerUnit,
-                contactDecayPerTick, emaWindowTicks);
+        return tuned(p -> {
+            p.baseAePerTick = baseAePerTick;
+            p.maxAePerTick = maxAePerTick;
+            p.contactCurveExp = contactCurveExp;
+            p.outputBonusPerLevel = outputBonusPerLevel;
+            p.bandwidthBase = bandwidthBase;
+            p.bandwidthPerLevel = bandwidthPerLevel;
+            p.contactGainPerUnit = contactGainPerUnit;
+            p.contactDecayPerTick = contactDecayPerTick;
+            p.emaWindowTicks = emaWindowTicks;
+        });
     }
 
     // ---- 1. bandwidth() -------------------------------------------------------------
@@ -148,9 +174,11 @@ class CoreMathTest {
          */
         private VoidCoreConfig.Params logParams(double bandwidthBase, double bandwidthPerLevel,
                                                int emaWindow) {
-            return new VoidCoreConfig.Params(1.0D, 256.0D, 2.0D, 0.5D,
-                    bandwidthBase, bandwidthPerLevel, 0.0025D, 0.0002D, emaWindow,
-                    64.0D, 10.0D, 1.0D, 0.005D, 200, 20000);
+            return tuned(p -> {
+                p.bandwidthBase = bandwidthBase;
+                p.bandwidthPerLevel = bandwidthPerLevel;
+                p.emaWindowTicks = emaWindow;
+            });
         }
 
         @Test
@@ -317,9 +345,11 @@ class CoreMathTest {
         void hugeInputClampsToOne() {
             // 新模型：target 被 C_max 夹住，contact 追随时也被夹住。
             // bandwidthBase 给大值，否则 effectiveQ 会被带宽压到 1，测不出饱和。
-            VoidCoreConfig.Params p = new VoidCoreConfig.Params(1.0D, 256.0D, 2.0D, 0.5D,
-                    1.0E9D, 0.0D, 0.0025D, 0.0002D, 1,
-                    64.0D, 10.0D, 1.0D, 0.005D, 200, 20000);
+            VoidCoreConfig.Params p = tuned(m -> {
+                m.bandwidthBase = 1.0E9D;
+                m.bandwidthPerLevel = 0.0D;
+                m.emaWindowTicks = 1;
+            });
             CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 0.0D, 0, 0), 1_000_000, p, 1L);
             assertEquals(1.0D, r.targetContact(), D, "天文级输入的目标也只能到 C_max");
             assertTrue(r.contact() <= 1.0D, "contact 不得越过上界，实际=" + r.contact());
@@ -350,9 +380,7 @@ class CoreMathTest {
         @DisplayName("持续断料能把联系度衰减到 0 并停在那里")
         void prolongedIdleDrivesContactToZero() {
             // 新模型：从 0.5 断料，按 decayTicks=20000 线性下降 → 20001 tick 后精确到 0。
-            VoidCoreConfig.Params p = new VoidCoreConfig.Params(1.0D, 256.0D, 2.0D, 0.5D,
-                    1.0D, 1.0D, 0.0025D, 0.0002D, 100,
-                    64.0D, 10.0D, 1.0D, 0.005D, 200, 20000);
+            VoidCoreConfig.Params p = tuned(m -> { });
             CoreMath.State state = new CoreMath.State(0.5D, 0.0D, 0, 0);
             long t = 0L;
             for (int i = 0; i < 21_000; i++) {
@@ -565,9 +593,7 @@ class CoreMathTest {
         @DisplayName("陷阱复现：Math.max(0.0, NaN) 是 NaN，且若进 tick 会永久锁死 contact")
         void nanEmaRatePoisonsTickPermanently() {
             // 用 qReference=1 让「喂 1/tick」就能打满目标，这样对照组的差异最明显。
-            VoidCoreConfig.Params p = new VoidCoreConfig.Params(1.0D, 256.0D, 2.0D, 0.5D,
-                    1.0D, 1.0D, 0.0025D, 0.0002D, 100,
-                    1.0D, 10.0D, 1.0D, 0.005D, 200, 20000);
+            VoidCoreConfig.Params p = tuned(m -> m.contactQReference = 1.0D);
 
             // ① 复现旧清洗的失效：Math.max(0.0, NaN) == NaN，而不是 0。
             double naive = Math.max(0.0D, Double.NaN);

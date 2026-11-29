@@ -422,7 +422,7 @@ public class PowerCoreMenu extends AbstractContainerMenu {
             // 跨维度：开窗时 VoidCoreConfig.LINK_CROSS_DIMENSION 已在开窗路径上校验过，这里不再用距离判定。
             return true;
         }
-        double maxDistance = VoidCoreConfig.LINK_MAX_DISTANCE.get();
+        double maxDistance = VoidCoreConfig.linkMaxDistance();
         if (maxDistance <= 0.0D) {
             return true;
         }

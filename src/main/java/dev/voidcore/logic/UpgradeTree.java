@@ -354,24 +354,25 @@ public final class UpgradeTree {
      *
      * @param levels BE 的等级表（缺项即 0 级，可传 {@code null}）
      * @param base   原始 config 快照
-     * @return 折算后的新 Params（record 不可变）
+     * @return 折算后的新 Params（不可变）
      */
     public static VoidCoreConfig.Params applyEffects(UpgradeLevels levels, VoidCoreConfig.Params base) {
         if (levels == null || base == null) {
             return base;
         }
         int contactLevel = levelOf(levels, CONTACT);
-        double contactGain = base.contactGainPerUnit() * Math.pow(1.5D, contactLevel);
-        return new VoidCoreConfig.Params(
-                base.baseAePerTick(),
-                base.maxAePerTick(),
-                base.contactCurveExp(),
-                base.outputBonusPerLevel(),
-                base.bandwidthBase(),
-                base.bandwidthPerLevel(),
-                contactGain,
-                base.contactDecayPerTick(),
-                base.emaWindowTicks());
+        if (contactLevel == 0) {
+            // 没有 contact 等级：原样返回，连对象都不用新建。
+            return base;
+        }
+        // ⚠ 这里曾经是「用 9 参兼容构造器逐字段重建 Params」，于是 2026-11-29 新增的
+        // 6 个联系度参数（qReference / logBend / contactMax / riseMin / riseTicks / decayTicks）
+        // 在买了 contact 升级之后【静默退回默认值】——编译器不报警，因为那个重载看起来完全合法。
+        //
+        // 现在用 derive：只写要改的那一个字段，其余自动带过去。
+        // 「漏传」在结构上不可能再发生，以后加任何新参数也不用动本方法。
+        final double gain = base.contactGainPerUnit * Math.pow(1.5D, contactLevel);
+        return VoidCoreConfig.Params.derive(base, p -> p.contactGainPerUnit = gain);
     }
 
     /**

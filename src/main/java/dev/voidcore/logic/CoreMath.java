@@ -145,7 +145,7 @@ public final class CoreMath {
         //   先 EMA 后夹：ema = 5×0.8 + 3×0.2      = 4.6   ← 对：ema 描述的是**实际喂料速度**
         // ema 的职责是「平滑观测到的供料速度」，供料速度与带宽上限是两件事；
         // 带宽只在后面把「有效输入」封顶。
-        int window = Math.max(1, params.emaWindowTicks());
+        int window = Math.max(1, params.emaWindowTicks);
         double k = 1.0D / (double) window;
         double emaRate = Math.max(0.0D, in.emaRate()) * (1.0D - k) + consumed * k;
 
@@ -176,7 +176,7 @@ public final class CoreMath {
                 decayFrom = in.contact();
             }
             long elapsed = currentTick - decayStart;
-            int decayTicks = Math.max(1, params.contactDecayTicks());
+            int decayTicks = Math.max(1, params.contactDecayTicks);
             if (elapsed >= decayTicks) {
                 // 精确到达：不允许浮点误差留下永远消不掉的残留。
                 contact = targetContact;
@@ -238,20 +238,20 @@ public final class CoreMath {
         if (!(qPerTick > 0.0D)) {
             return 0.0D;    // NaN 与 ≤0 都归 0
         }
-        double k = Math.max(params.contactLogBend(), EPS);
-        double qRef = Math.max(params.contactQReference(), EPS);
+        double k = Math.max(params.contactLogBend, EPS);
+        double qRef = Math.max(params.contactQReference, EPS);
         double numerator = Math.log(1.0D + k * qPerTick);
         double denominator = Math.log(1.0D + k * qRef);
         if (!(denominator > 0.0D)) {
             // qRef 或 k 被配成 0/负数：映射无意义，退回「有输入就满联系」。
-            return params.contactMax();
+            return params.contactMax;
         }
         double ratio = numerator / denominator;
         if (Double.isNaN(ratio)) {
             return 0.0D;
         }
         // 夹到 [0, C_max]：对数比值在 Q > Q_ref 时会 > 1。
-        return Math.min(params.contactMax(), Math.max(0.0D, params.contactMax() * ratio));
+        return Math.min(params.contactMax, Math.max(0.0D, params.contactMax * ratio));
     }
 
     // -------------------------------------------------------------------------------------
@@ -276,8 +276,8 @@ public final class CoreMath {
         if (!(gap > 0.0D)) {
             return 0.0D;
         }
-        double floor = Math.max(params.contactRiseMinPerTick(), 0.0D);
-        int riseTicks = Math.max(1, params.contactRiseTicksMax());
+        double floor = Math.max(params.contactRiseMinPerTick, 0.0D);
+        int riseTicks = Math.max(1, params.contactRiseTicksMax);
         return Math.max(floor, gap / (double) riseTicks);
     }
 
@@ -293,11 +293,11 @@ public final class CoreMath {
      * {@code ae/t = 1.00} 的来源：它证明公式正确，而不是输出坏了。</p>
      */
     public static double aePerTick(double contact, int outputLevel, VoidCoreConfig.Params params) {
-        double maxAe = params.maxAePerTick() * (1.0D + params.outputBonusPerLevel()
+        double maxAe = params.maxAePerTick * (1.0D + params.outputBonusPerLevel
                 * Math.max(0, outputLevel));
         double c = clamp01(contact);
-        return params.baseAePerTick()
-                + (maxAe - params.baseAePerTick()) * Math.pow(c, params.contactCurveExp());
+        return params.baseAePerTick
+                + (maxAe - params.baseAePerTick) * Math.pow(c, params.contactCurveExp);
     }
 
     /**
@@ -311,7 +311,7 @@ public final class CoreMath {
      */
     public static double bandwidth(VoidCoreConfig.Params params, int bandwidthLevel) {
         double level = Math.max(0, bandwidthLevel);
-        return Math.max(0.0D, params.bandwidthBase() + params.bandwidthPerLevel() * level);
+        return Math.max(0.0D, params.bandwidthBase + params.bandwidthPerLevel * level);
     }
 
     /** 把值夹到 [0,1]；{@code NaN} 视为 0（防止损坏存档把 NaN 带进公式）。 */

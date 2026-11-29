@@ -81,7 +81,7 @@ public final class FeEnergyHandler implements IEnergyStorage {
     /** 缓冲上限（{@code economy.feBufferCapacity}，默认 100000）。 */
     @Override
     public int getMaxEnergyStored() {
-        return Math.max(0, VoidCoreConfig.FE_BUFFER_CAPACITY.get());
+        return Math.max(0, VoidCoreConfig.feBufferCapacity());
     }
 
     /**
@@ -142,7 +142,7 @@ public final class FeEnergyHandler implements IEnergyStorage {
      * 才真正削掉零头。必须保留，因为配置可改（{@code economy.fePerAe} ∈ [0.01, 100]）。</p>
      */
     private static int roundTripClamp(int fe) {
-        double fePerAe = VoidCoreConfig.FE_PER_AE.get();
+        double fePerAe = VoidCoreConfig.fePerAe();
         if (fePerAe <= 0.0D) {
             return 0;
         }
