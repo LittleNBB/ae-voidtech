@@ -80,10 +80,15 @@ class QueuePlannerTest {
     class GlobalPause {
 
         @Test
-        @DisplayName("任一暂停原因 → 每项 PAUSED_GLOBAL、动作 Paused(该原因)、toRemove 为空")
+        @DisplayName("任一暂停原因 → 非活动项 PAUSED_GLOBAL、动作 Paused(该原因)、toRemove 为空")
         void anyPauseCausePausesEverything() {
             // PauseCause 一共有 4 个常量：NONE + 3 个真正的暂停原因。
             // 「因 NONE 而暂停」是逻辑错误，所以这里只遍历那 3 个真正的暂停。
+            //
+            // 【2026-12-02 契约变更】本用例原先断言「每一项都是 PAUSED_GLOBAL」。
+            // 现在只对**非活动项**成立：活动槽里那一项保留它自己的 CRAFTING /
+            // CANCEL_REQUESTED（见下面两个专门的用例）。本用例保持「没有活动任务」
+            // 这个前提，因此每一项仍然都该是 PAUSED_GLOBAL。
             for (PauseCause cause : PauseCause.values()) {
                 if (cause == PauseCause.NONE) {
                     continue;
@@ -98,7 +103,7 @@ class QueuePlannerTest {
                 assertEquals(2, p.outcomes().size(), "暂停时 outcomes 仍与 entries 同长（" + cause + "）");
                 for (QueuePlanner.EntryOutcome outcome : p.outcomes()) {
                     assertEquals(QueueStatus.PAUSED_GLOBAL, outcome.status(),
-                            "暂停时每一项都是 PAUSED_GLOBAL（" + cause + "）");
+                            "无活动任务时，每一项都是 PAUSED_GLOBAL（" + cause + "）");
                     QueueBlockReason.GlobalPause reason = assertInstanceOf(
                             QueueBlockReason.GlobalPause.class, outcome.reason(),
                             "暂停原因必须是结构化的 GlobalPause（" + cause + "）");
@@ -111,9 +116,82 @@ class QueuePlannerTest {
                         "整队暂停的动作是 Paused（" + cause + "）");
                 assertSame(cause, paused.cause(), "Paused 必须携带真实原因，而不是随便一个（" + cause + "）");
 
-                // 命中即停：除了 globalPause 之外不该再问任何方法。
-                assertEquals(List.of("globalPause"), c.callLog,
+                // 命中即停：除了 globalPause 与 activeCraft 之外不该再问任何方法。
+                // （activeCraft 是 2026-12-02 修正引入的：暂停分支需要它来保住活动项标签。）
+                assertEquals(List.of("globalPause", "activeCraft"), c.callLog,
                         "暂停一旦命中就整轮返回，不再查询任何其它条件（" + cause + "）");
+            }
+        }
+
+        @Test
+        @DisplayName("暂停期间活动任务仍显示 CRAFTING（不被 PAUSED_GLOBAL 覆盖）")
+        void pausedKeepsActiveCraftStatus() {
+            // 【2026-12-02 新增】全局暂停的语义是「只禁止新的执行与提交，不冻结已提交任务
+            // 的管理」。活动槽里那一项是外部事实（AE2 那边真的在跑），必须如实显示。
+            //
+            // 覆盖全部三个真正的暂停原因，而不只 STRUCTURE_NOT_FORMED：
+            // 无论暂停原因是什么，活动任务的可见性都不该变。
+            for (PauseCause cause : PauseCause.values()) {
+                if (cause == PauseCause.NONE) {
+                    continue;
+                }
+                FakeQueueContext c = new FakeQueueContext().pause(cause);
+                c.active(new ActiveCraft("A", "minecraft:iron_ingot", 16L, false))
+                        // A 同时「材料不足」+「前置未满足」：这些都不该影响它的 CRAFTING 标签。
+                        .gap("A", req("minecraft:iron_ingot", 16L))
+                        .unmet("A", "root")
+                        .purchase("B");
+                List<QueueEntry> entries = queue(entry("A", 0), entry("B", 1));
+
+                QueuePlanner.Plan p = plan(entries, c);
+
+                assertEquals(QueueStatus.CRAFTING, p.outcomes().get(0).status(),
+                        "暂停期间活动项必须仍是 CRAFTING（" + cause + "）");
+                assertNull(p.outcomes().get(0).reason(),
+                        "活动项的原因不是暂停：填 GlobalPause 会让 UI 同时显示「暂停」与「合成中」（" + cause + "）");
+                assertEquals(QueueStatus.PAUSED_GLOBAL, p.outcomes().get(1).status(),
+                        "非活动项仍然是 PAUSED_GLOBAL（" + cause + "）");
+
+                // 动作不变：仍是不做任何事的 Paused。
+                QueueAction.Paused paused = assertInstanceOf(QueueAction.Paused.class, p.action(),
+                        "标签变了，动作不能变（" + cause + "）");
+                assertSame(cause, paused.cause(), "动作仍携带真实暂停原因（" + cause + "）");
+                assertTrue(p.toRemove().isEmpty(),
+                        "暂停期间不清理，即使 B 已购买（" + cause + "）");
+            }
+        }
+
+        @Test
+        @DisplayName("暂停期间取消中任务仍显示 CANCEL_REQUESTED（不释放活动槽、不真删）")
+        void pausedKeepsCancelRequestedStatus() {
+            // 【2026-12-02 新增】这是本修正最重要的一条：
+            // 玩家在暂停期间发起的取消，其「等待权威回调」这一状态必须可见。
+            // 若被涂成 PAUSED_GLOBAL，玩家无法判断自己的取消是否还在进行，
+            // 而实际上 AE2 可能在退款、材料可能还在网络与 CPU 之间移动。
+            for (PauseCause cause : PauseCause.values()) {
+                if (cause == PauseCause.NONE) {
+                    continue;
+                }
+                FakeQueueContext c = new FakeQueueContext().pause(cause);
+                c.active(new ActiveCraft("A", "minecraft:iron_ingot", 16L, true))
+                        .afford("B");
+                List<QueueEntry> entries = queue(entry("A", 0), entry("B", 1));
+
+                QueuePlanner.Plan p = plan(entries, c);
+
+                assertEquals(QueueStatus.CANCEL_REQUESTED, p.outcomes().get(0).status(),
+                        "暂停期间取消中项必须仍是 CANCEL_REQUESTED（" + cause + "）");
+                assertNull(p.outcomes().get(0).reason(),
+                        "取消中项的原因是「正在等回调」，不是暂停（" + cause + "）");
+                assertEquals(QueueStatus.PAUSED_GLOBAL, p.outcomes().get(1).status(),
+                        "B 材料够也仍是 PAUSED_GLOBAL —— 暂停期间绝不执行（" + cause + "）");
+
+                // 三条铁律：不执行、不下单、不清理。
+                QueueAction.Paused paused = assertInstanceOf(QueueAction.Paused.class, p.action(),
+                        "取消中 + 暂停：动作只能是 Paused，绝不是 Execute(B) 或 Craft（" + cause + "）");
+                assertSame(cause, paused.cause());
+                assertTrue(p.toRemove().isEmpty(),
+                        "活动槽不释放、项不真删：toRemove 必须为空（" + cause + "）");
             }
         }
 

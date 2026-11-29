@@ -220,10 +220,40 @@ public final class QueuePlanner {
             cause = PauseCause.NONE;
         }
         if (cause != PauseCause.NONE) {
+            // ---- 暂停期间「已提交任务的生命周期」不受影响（2026-12-02 修正）----
+            //
+            // 全局暂停的语义被收紧为：**只禁止新的执行与提交，不冻结已提交任务的管理**。
+            // 所以活动槽里那一项必须保留它真实的状态标签（CRAFTING / CANCEL_REQUESTED），
+            // 而不是被一律涂成 PAUSED_GLOBAL。
+            //
+            // 为什么这不是「显示细节」而是正确性：
+            //   · 核心结构失效（STRUCTURE_NOT_FORMED）时，AE2 那边可能仍有一单在跑、
+            //     材料已被扣住、甚至取消请求还在等权威回调。把它显示成「暂停」会让玩家
+            //     以为「什么都没发生」，进而重复操作或误判材料去向。
+            //   · 玩家在暂停期间发起的取消**不会**被暂停挡住（取消走 UpgradeQueue 容器
+            //     与阶段 2 的回调，不经过本方法）。若状态标签被暂停覆盖，玩家就看不到
+            //     自己那次取消是否还在等待，这直接违反「取消中必须可见」的两段式语义。
+            //
+            // 这一步**不改变任何动作**：动作仍是 Paused(cause)，仍然不 Execute / 不 Craft /
+            // 不 Remove，toRemove 仍为空，活动槽也**不**被释放。改的只是每项的状态标签，
+            // 让「外部事实」在暂停期间依然如实呈现 —— 这与 ② 里「活动任务优先于普通推导」
+            // 是同一条原则在暂停分支上的延续。
+            ActiveCraft pausedActive = ctx.activeCraft();
             List<EntryOutcome> pausedOutcomes = new ArrayList<>(size);
             QueueBlockReason.GlobalPause pauseReason = new QueueBlockReason.GlobalPause(cause);
             for (QueueEntry entry : ordered) {
-                pausedOutcomes.add(new EntryOutcome(entry.nodeId(), QueueStatus.PAUSED_GLOBAL, pauseReason));
+                // 只有「确实是活动槽里那一项」才保留活动标签。其余一律 PAUSED_GLOBAL。
+                boolean isActive = pausedActive != null && pausedActive.nodeId().equals(entry.nodeId());
+                if (isActive) {
+                    QueueStatus activeStatus = pausedActive.cancelRequested()
+                            ? QueueStatus.CANCEL_REQUESTED
+                            : QueueStatus.CRAFTING;
+                    // reason 留 null：这一项的「阻塞原因」不是暂停，它正被外部事实占据。
+                    // 填一个 GlobalPause 会让 UI 同时显示「暂停」与「合成中」两条互相矛盾的信息。
+                    pausedOutcomes.add(new EntryOutcome(entry.nodeId(), activeStatus, null));
+                } else {
+                    pausedOutcomes.add(new EntryOutcome(entry.nodeId(), QueueStatus.PAUSED_GLOBAL, pauseReason));
+                }
             }
             return new Plan(pausedOutcomes, List.of(), new QueueAction.Paused(cause));
         }
