@@ -1,9 +1,11 @@
 {
+  "schema_version": 1,
   "layer": 4,
   "kind": "system",
   "role": "leaf_reward",
   "pacing": "minor_unlock",
   "max_level": 1,
+  "category": "convenience",
   "enabled": true,
   "note": "核废料输入：时代Ⅰ末端奖励，不接时代入口（成本为占位值）",
   "costs": [
@@ -19,3 +21,4 @@
   },
   "era": 1
 }
+

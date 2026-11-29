@@ -1,417 +1,398 @@
 # 升级节点内容 API（作者手册）
 
-- 更新：2026-11-28
+- 更新：**2026-11-29（M2-060 定稿）**
 - 面向：**整合包作者**、**附属模组开发者**
-- 前置阅读：`UPGRADE_TREE_GRAPH_DESIGN.md`（拓扑模型）
-- 状态：**接口设计冻结，未实现**
+- 状态：**已实现，字段名以本文为准**
+- 前置阅读：`UPGRADE_TREE_GRAPH_DESIGN.md`（拓扑模型）、`FACTOR_SPEC.md`（因子 id 权威表）
 
-> ## ⚠⚠ 本文档的字段名与当前代码**不一致**，照本文写 JSON 会解析失败
+> 本文讲**怎么添加自己的升级节点**。目标：不修改任何 Java 代码，只靠数据包增删改升级树内容。
 >
-> 2026-11-29 核对（M2-059 后）：本文 §3 / §12 展示的节点字段是
-> `schema_version` / `category` / `nodeType` / `topologyRole` / `era: "era_1"` / `levels[]`，
-> 而实际 `UpgradeNodeCodec` 只认：
->
-> ```
-> id(由路径推导) / layer / kind / role / pacing / prerequisites{all,any,groups,not}
-> / costs / max_level / enabled / era / era_entry / note / effects[{factor,op,value}]
-> ```
->
-> 也就是说：**`nodeType` → 实际叫 `kind`；`topologyRole` → 实际叫 `role`；
-> `schema_version` 与 `category` 代码不认；`levels[]` 不存在（成本是 `costs[]`，
-> 等级上限是 `max_level`）；`era` 是整数不是 `"era_1"` 字符串。**
->
-> 而且本文说「未实现」，实际**加载器 / Codec / 校验器 / 数据驱动升级树都已实现**
-> （`ROADMAP §5.2` ① 标 ✅）。所以本文的「未实现」与「字段名」两处都过时。
->
-> **以哪个为准**：以 `data/voidcore/voidcore/upgrade_node/*.json` 的真实文件
-> 与 `UpgradeNodeCodec` 为准；`FACTOR_SPEC.md` §2 是因子 id 的权威表。
-> 本文的实验性字段命名（`nodeType`/`topologyRole`）从未落地。
->
-> 待有人重写本文时，应删掉本节警告并同步为真实字段。
-
-> 本文讲**怎么添加自己的升级节点**，不讲模组内部怎么实现。
-> 目标：不修改任何 Java 代码，只靠数据包就能增删改升级树内容。
+> **本文已与代码逐字段核对。** 上一版（2026-11-28）用的是从未落地的字段名
+> （`nodeType` / `topologyRole` / `levels[]`），照那版写 JSON 会解析失败。
+> 现在每个字段都标注了实现位置，且有一份完整示例在 §7。
 
 ---
 
 ## 1. 你能做什么
 
-| 想做的事 | 怎么做 |
+| 想做的事 | 怎么做 | 要不要写代码 |
+|---|---|---|
+| 加一个新升级节点 | 在数据包里加一个 `.json` | ❌ |
+| 改某个节点的成本 | 改 `costs` | ❌ |
+| 改节点效果数值 | 改 `effects[].value` | ❌ |
+| 改节点分类标签 | 改 `category` | ❌ |
+| 新增一个**全新因子** | 要改 `FactorRegistry` | ✅ |
+| 新增一种 `kind` / `role` | 要改 `UpgradeNode` 枚举 | ✅ |
+
+**关键边界**：数据包能**引用**已有因子，但**不能定义**新因子。
+这是用户硬要求（不允许 JSON 指定任意 Java 类、脚本或执行入口），
+也是 `FactorRegistry` 存在的意义。未知因子 id 会让该节点在加载期被**隔离**。
+
+---
+
+## 2. 文件放哪里
+
+```
+data/<namespace>/voidcore/upgrade_node/<路径>.json
+```
+
+- **节点 id 由文件路径推导**，JSON 里<b>不写 id</b>。
+- 本模组自己的节点用**裸名**：`bandwidth.json` → 节点 id `bandwidth`。
+- 其它命名空间的数据包必须带前缀才能消歧义：`othermod:foo`。
+- 子目录保留为路径：`.../throughput/batch_1.json` → `voidcore:throughput/batch_1`。
+- 前置引用写**裸名**（`"root"`），不要写 `"voidcore:root"`。
+
+> 实现：`UpgradeNodeLoader.idFromPath`。
+
+---
+
+## 3. 字段总表
+
+> **表的结构即代码的结构**：每一行都能在 `UpgradeNode`（record）与
+> `UpgradeNodeCodec`（Codec）里找到对应项。
+
+| 字段 | 必填 | 类型 | 默认 | 说明 | 实现位置 |
+|---|---|---|---|---|---|
+| `schema_version` | ❌ | int | `1` | **文件格式版本**。不是节点属性，不进模型、不同步 | `SchemaVersionCheck` |
+| `category` | ❌ | string | 无 | **设计侧分类**：`throughput` / `contact` / `convenience` | `UpgradeNode.Codec` + `Validator.ruleCategory` |
+| `layer` | ✅ | int | — | 层级，决定拓扑高度（小的在下） | `UpgradeNode.layer` |
+| `kind` | ✅ | string | — | 节点**机制类型** | `UpgradeNode.Kind` |
+| `role` | ✅ | string | — | **拓扑角色** | `UpgradeNode.Role` |
+| `pacing` | ✅ | string | — | **节奏定位**（影响「两个大机制间需不需要数值缓冲」的校验） | `UpgradeNode.Pacing` |
+| `prerequisites` | ❌ | object | 全空 | 前置条件，见 §4 | `UpgradeNodeCodec.Prereqs` |
+| `costs` | ❌ | array | 空 | 升级成本，见 §5 | `logic.CostEntry` |
+| `max_level` | ❌ | int | `1` | 等级上限 | `UpgradeNode.maxLevel` |
+| `enabled` | ❌ | bool | `true` | 是否启用（`false` = 占位/示例） | `UpgradeNode.enabled` |
+| `era` | ❌ | int | 无 | 所属时代编号（**整数**，不是 `"era_1"`） | `UpgradeNode.era` |
+| `era_entry` | ❌ | string | 无 | 时代入口声明，值必须是**自己的节点 id** | `UpgradeNode.eraEntry` |
+| `note` | ❌ | string | `""` | 作者备注，会下发给客户端（显示用） | `UpgradeNode.note` |
+| `effects` | ❌ | array | 空 | **升级效果**，见 §6 | `modifier.NodeEffect` |
+
+### 明确**不支持**的字段
+
+下列字段在旧手册里出现过，但**代码从不解析**。写了不会报错，会被静默忽略
+（Minecraft 的 Codec 默认忽略未知字段）——**但不要写，它们没有作用**：
+
+| 字段 | 为什么不存在 |
 |---|---|
-| 改官方节点的名称/描述/图标 | 用**相同 ID** 覆盖整个 JSON 文件 |
-| 改官方节点的成本/效果/等级 | 同上 |
-| 加自己的节点 | 用**自己的命名空间**新建 JSON |
-| 把节点挪个位置 | 只改 `layout` |
-| 改节点的解锁条件 | 只改 `prerequisites` |
-| 禁用官方节点 | `"enabled": false` |
-| 让节点依赖别人的节点 | 在 `prerequisites` 里引用其 ID（跨命名空间可以） |
+| `id` | 由文件路径推导（见 §2） |
+| `nodeType` | 实际叫 **`kind`** |
+| `topologyRole` | 实际叫 **`role`** |
+| `levels[]` | 实际是 **`costs[]` + `max_level`**。每级一条成本项 |
+| `category` 作为拓扑依据 | `category` 只是元数据，不决定拓扑（见 §3.2） |
 
 ---
 
-## 2. 文件放哪
+## 3.1 `schema_version` —— 文件格式版本
 
-```
-data/<你的命名空间>/voidcore/upgrade_node/<任意子路径>/<节点名>.json
-```
-
-**示例**：
-
-```
-data/mypack/voidcore/upgrade_node/throughput/my_bonus.json
-   → 节点 ID 是  mypack:throughput/my_bonus
+```json
+{ "schema_version": 1, ... }
 ```
 
-> ⚠️ 注意路径里有两个 `voidcore`：
-> 第一个是**注册表所属模组**（固定写 `voidcore`），
-> 第二个才是**你的节点路径**。这是 NeoForge 自定义注册表的目录规则。
+| 情况 | 行为 |
+|---|---|
+| 不写 | 按 **1** 解析（兼容所有旧数据包） |
+| `1` | 通过 |
+| `0` / `2` / `99` / 负数 | **该文件被隔离**，日志报明确错误，其余节点照常加载 |
+| 非整数（`"1"`、`1.5`、`true`） | 同上，隔离 |
 
-**官方节点**在 `data/voidcore/voidcore/upgrade_node/` 下，ID 前缀是 `voidcore:`。
+**为什么要有它**：将来加必填字段时，作者能声明「这个文件是按 v2 写的」。
+当前**只支持 v1**，也**不实现版本迁移**（用户裁决）。
+
+**它不进网络同步、不进 `UpgradeNode`** —— 因为它是「文件怎么写的」这件事，
+不是「节点是什么」。实机日志里看不到它。
+
+> 实现：`SchemaVersionCheck.checkText`（纯 JDK 类，可单测）；
+> 调用点在 `UpgradeNodeLoader.prepare`，隔离即「跳过该文件」。
 
 ---
 
-## 3. 一个节点的完整字段
+## 3.2 `category` —— 设计侧分类
+
+```json
+{ "category": "throughput" }
+```
+
+三个合法值：
+
+| 值 | 含义 | 典型节点 |
+|---|---|---|
+| `throughput` | 提高核心**处理能力** | `bandwidth`、`output` |
+| `contact` | 提高**联系度本身的价值**（不是提高联系度数值） | `contact` |
+| `convenience` | 自动化、队列、信息展示等**不直接提升产能**的 | `ae_extract`、`fluid_input`、`era2_entry` |
+
+### 它**不**做什么（四条，逐条独立）
+
+| 不做什么 | 依据 |
+|---|---|
+| **不决定拓扑** | 连接由 `prerequisites` + `layer` 决定 |
+| **不决定机制** | 那是 `kind` 的职责 |
+| **不参与数值计算** | 效果只由 `effects` 里的因子贡献决定 |
+| **不在玩家 GUI 显示** | `ROADMAP` D15：玩家不可见 |
+
+### 诊断规则
+
+| 情况 | 严重性 | 后果 |
+|---|---|---|
+| 不写 | `CATEGORY_MISSING` **警告** | 节点**照常可用**（兼容旧数据包） |
+| 写了合法值 | 无诊断 | — |
+| 写了非法值（拼错） | `CATEGORY_INVALID` **错误** | **该节点被隔离**，诊断列出合法值 |
+
+**为什么拼错要隔离而不是当成没写**：作者以为那个分类有效，静默当没写会让他
+永远不知道自己错了。而「没写」是合法状态（老数据包），所以只警告。
+
+> 实现：`UpgradeNode` 同时保留原始串 `categoryRaw` 与解析结果 `category()`，
+> 校验器靠「原始串非空但解析为 null」识别拼错。这与 `NodeEffect` 存 `op` 字符串
+> 是同一个理由（见其类注释）。
+
+---
+
+## 4. `prerequisites` —— 前置条件
+
+```json
+"prerequisites": {
+  "all":  [ "root" ],
+  "any":  [ "ae_extract", "output" ],
+  "groups": [ { "nodes": ["a","b","c"], "min_required": 2 } ],
+  "not":  [ "nuclear_input" ]
+}
+```
+
+| 键 | 语义 |
+|---|---|
+| `all` | **全部**满足 |
+| `any` | **任一**满足（等价于 `groups` 里 `min_required: 1`） |
+| `groups` | N-of-M：`nodes` 里至少 `min_required` 个 |
+| `not` | **排除**：这些节点一个都不能买过 |
+
+**四条硬规则**（违反会报错）：
+
+1. **所有连接只能向上**：前置的 `layer` 必须**严格小于**自己（同层也禁止）。
+2. **不能有环**。
+3. **`not` 不是出边**：不参与向上规则、不参与可达性、不参与时代边界判定。
+4. **`min_required` 必须在 `[1, nodes.size()]`**，且 `nodes` 不能为空。
+
+---
+
+## 5. `costs` —— 升级成本
+
+```json
+"costs": [
+  { "item": "minecraft:iron_ingot", "count": 8 },
+  { "tag":  "c:ingots/copper",      "count": 16 }
+]
+```
+
+| 键 | 语义 |
+|---|---|
+| `item` | 具体物品 id（与 `tag` **恰好其一**） |
+| `tag` | 物品标签 id（与 `item` **恰好其一**） |
+| `count` | 正整数，上限 `CostEntry.MAX_COUNT` |
+
+**与 `max_level` 的关系**：合法形态只有两种——
+
+- `costs` 为空（免费）；
+- `costs` 长度 **等于** `max_level`（每级一条成本）。
+
+其它长度会给一条 `COST_LEVEL_MISMATCH` 警告。特别是「只写一条但 `max_level: 3`」——
+那**不是**「每级同价」的简写，`Upgrade.nextCost` 会返回 null，玩家升到第 2 级时
+界面显示「已满级」。
+
+**同一节点内不允许重复**：重复的 `item` 或重复的 `tag` 会报错（会被扣两次）。
+
+---
+
+## 6. `effects` —— 升级效果
+
+```json
+"effects": [
+  { "factor": "voidcore:throughput.per_level", "op": "add", "value": 1.0 },
+  { "factor": "voidcore:output.contact_bonus", "op": "add", "value": 0.5 }
+]
+```
+
+| 键 | 必填 | 说明 |
+|---|---|---|
+| `factor` | ✅ | 必须是 `FACTOR_SPEC.md` §2 里**已注册**的因子 id |
+| `op` | ❌ | `add` / `multiply` / `min` / `max` / `override`。省略 = 用该因子的默认规则 |
+| `value` | ✅ | 数值。多级节点按 **op 不同**的语义展开（见下表） |
+
+### 等级语义（按 op 区分，用户裁决）
+
+| op | 多级展开 | 理由 |
+|---|---|---|
+| `add` | `value × level` | 增量线性累加 |
+| `multiply` | `value ^ level` | 每级乘一次（复利） |
+| `min` / `max` / `override` | **不乘等级** | 约束/覆盖不随等级放松 |
+
+**四条错误规则**（任一触发 → **整个节点被隔离**）：
+
+| 情况 | 错误码 |
+|---|---|
+| 因子 id 未注册 | `UNKNOWN_FACTOR` |
+| `op` 无法识别 | `INVALID_FACTOR_OP` |
+| 该因子不允许这个 `op` | `FACTOR_OP_NOT_ALLOWED` |
+| `value` 是 NaN / Infinity | `FACTOR_NON_FINITE` |
+| `value` 超出该因子范围 | `FACTOR_OUT_OF_RANGE`（**警告**，夹取后继续） |
+
+**为什么一个效果非法就隔离整个节点**：节点的多个效果通常是一个整体
+（「+1 吞吐 且 +50% 输出」）。丢掉一半会让玩家付全额成本只买到半个东西，
+而他**看不出**自己少了什么 —— 这比买不到更糟。
+
+### 常用因子速查
+
+完整表见 `FACTOR_SPEC.md`。最常用的几个：
+
+| 因子 | 默认 | 允许 op | 用途 |
+|---|---|---|---|
+| `voidcore:throughput.per_level` | 1.0 | add / multiply | 每级吞吐增量 |
+| `voidcore:output.contact_bonus` | 0.0 | **add only** | 联系度产出倍率 `M_C = 1+B_C` |
+| `voidcore:output.multiplier_bonus` | 0.0 | **add only** | 输出倍率 `M_o = 1+B_o` |
+| `voidcore:output.efficiency` | 1.0 | add / multiply | 转化效率 η |
+| `voidcore:output.contact_curve_k` | 2.0 | multiply / override | 输出曲线形状 |
+
+---
+
+## 7. 完整示例
+
+一份可直接使用的节点，覆盖**全部**已实现字段：
 
 ```json
 {
   "schema_version": 1,
-
-  "category": "voidcore:throughput",
-  "nodeType": "numeric",
-  "topologyRole": "mainline",
-  "era": "voidcore:era_1",
-
-  "display": {
-    "title": "mypack.upgrade.my_bonus.title",
-    "description": "mypack.upgrade.my_bonus.desc",
-    "icon": "minecraft:iron_ingot"
-  },
-
-  "layout": {
-    "layer": 3,
-    "lane": 0,
-    "order": 10
-  },
-
-  "prerequisites": {
-    "all": [
-      { "type": "node_level", "node": "voidcore:throughput/root", "min_level": 1 }
-    ]
-  },
-
-  "levels": [
-    {
-      "costs":   [ { "item": "minecraft:iron_ingot", "count": 8 } ],
-      "effects": [ { "type": "voidcore:throughput.batch", "amount": 1 } ],
-      "unlocks": [],
-      "rewards": []
-    }
+  "category": "contact",
+  "layer": 1,
+  "kind": "numeric",
+  "role": "mainline",
+  "pacing": "numeric_progression",
+  "max_level": 3,
+  "enabled": true,
+  "era": 1,
+  "note": "联系度产出倍率：每级 +50%（线性累加），提升相同联系度下的虚空能获取量（M_C = 1 + B_C）。满联系度时仍然有效。",
+  "costs": [
+    { "item": "minecraft:flint", "count": 8 },
+    { "tag":  "c:gems/quartz",   "count": 12 },
+    { "tag":  "c:ingots/gold",   "count": 6 }
   ],
-
-  "enabled": true
+  "prerequisites": {
+    "all": [ "root" ],
+    "any": [],
+    "groups": [],
+    "not": []
+  },
+  "effects": [
+    { "factor": "voidcore:output.contact_bonus", "op": "add", "value": 0.5 }
+  ]
 }
 ```
 
-### 3.1 字段表
+**这是 `data/voidcore/voidcore/upgrade_node/contact.json` 的真实内容**
+（字段与数值逐字对应；只是把缩进压缩成易读形式）。
 
-| 字段 | 必填 | 取值 | 说明 |
-|---|---|---|---|
-| `schema_version` | ✅ | `1` | 版本号，未来格式升级用 |
-| `category` | ✅ | `throughput` / `contact` / `convenience` | **设计侧分类，玩家不可见** |
-| `nodeType` | ✅ | `numeric` / `system` / `content` / `rule` | 决定**形状** |
-| `topologyRole` | ✅ | `root` / `mainline` / `branch` / `sub_branch` / `junction` / `leaf_reward` | 决定**拓扑作用** |
-| `era` | ✅ | `era_1` / `era_2` / `era_3` | 所属时代 |
-| `display.title` | ✅ | 语言键 | 节点名 |
-| `display.description` | ✅ | 语言键 | 节点描述 |
-| `display.icon` | ❌ | 物品 ID | 图标，不填则按 `nodeType` 画形状 |
-| `layout` | ✅ | 见 §4 | 显示位置 |
-| `prerequisites` | ✅ | 见 §5 | 购买条件 |
-| `levels` | ✅ | 数组，见 §6 | 每级的成本/效果 |
-| `enabled` | ❌ | `true`（默认）/ `false` | 是否启用 |
-
----
-
-## 4. `layout`：只管画在哪
-
-| 字段 | 含义 | 范围 |
-|---|---|---|
-| `layer` | 垂直层级，**从下往上**，0 是最底部 | 0 … 任意 |
-| `lane` | 横向位置，**负数在左，正数在右** | 任意整数 |
-| `order` | 同层排序（同层同 `lane` 时决定先后） | 任意 |
-
-**重要**：`layout` **不影响能不能买**。把节点从第 2 层挪到第 5 层，前置条件一点不变。
-
-**同理**：改 `prerequisites` **不会**自动挪动位置。这看似麻烦，实际是保护 —— 调整依赖关系不会打乱全图布局。
-
----
-
-## 5. `prerequisites`：决定能不能买
-
-### 5.1 三个逻辑组
+### 一个带 N-of-M 前置与时代入口的示例
 
 ```json
-"prerequisites": {
-  "all": [ ... ],    // 全部满足
-  "any": [ ... ],    // 至少一个满足（为空 = 不要求）
-  "not": [ ... ]     // 任一成立 → 永久不可达成
+{
+  "schema_version": 1,
+  "category": "convenience",
+  "layer": 5,
+  "kind": "system",
+  "role": "junction",
+  "pacing": "milestone",
+  "max_level": 1,
+  "enabled": true,
+  "era": 2,
+  "era_entry": "era2_entry",
+  "note": "时代Ⅱ入口：两条主干达标 + AE汲取或输出二选一（成本为占位值）",
+  "costs": [ { "tag": "c:gems/diamond", "count": 8 } ],
+  "prerequisites": {
+    "all": [ "bandwidth", "contact" ],
+    "any": [ "ae_extract", "output" ],
+    "groups": [],
+    "not": []
+  },
+  "effects": []
 }
 ```
 
-**三个可以同时使用**，求值顺序：`all` → `any` → `not`。
+这也是 `era2_entry.json` 的真实内容。**注意 `era_entry` 的值必须是自己的节点 id**
+（`"era2_entry"`），不是时代编号。时代入口**豁免时代门禁**（D16）——
+否则入口会被自己要打开的门挡住。
 
-### 5.2 条件类型
+---
 
-| `type` | 必填参数 | 语义 |
+## 8. 向后兼容说明
+
+| 场景 | 行为 |
+|---|---|
+| 老数据包**没有** `schema_version` | 按 v1 解析，**完全正常** |
+| 老数据包**没有** `category` | 一条 `CATEGORY_MISSING` **警告**，节点**照常可用** |
+| 老数据包**没有** `effects` | 解析成空列表，节点可用但**无效果**（纯拓扑节点） |
+| 老数据包有**未知字段** | 静默忽略（MC Codec 默认行为），不报错 |
+| `schema_version` 是 2+ | **该文件被隔离**，其余节点照常 |
+
+**结论：升级到本版本不需要改动任何既有数据包。** 只会多出 `CATEGORY_MISSING` 警告，
+提醒你补上分类（不影响运行）。
+
+---
+
+## 9. 加载与隔离机制
+
+理解这一点能省很多排查时间。
+
+```
+逐文件加载
+  ├─ schema_version 不支持  → 跳过该文件，problems 里记一条
+  ├─ JSON 解析失败          → 跳过该文件，problems 里记一条
+  └─ 解析成功 → 进入候选集
+         │
+         ▼
+    整树校验（UpgradeTreeValidator）
+      ├─ 拓扑/前置/时代错误 → errors（内置节点出错 → 整树拒载）
+      ├─ effects 非法       → 该节点**单独隔离**
+      ├─ category 非法      → 该节点**单独隔离**
+      └─ 隔离会向下游传播（第三方节点）
+         │
+         ▼
+    原子发布（成功才替换旧快照，失败保留旧的）
+```
+
+**关键性质**：
+
+- 一个坏文件**不会拖垮整棵树**（逐文件 try/catch）；
+- 一个坏节点**不会拖垮整棵树**（隔离机制）；
+- **`/reload` 失败时保留旧快照**，不会先清空再尝试；
+- 被隔离的节点**不会下发给客户端**（否则玩家会看到永远点不亮的按钮）。
+
+> 实现：`UpgradeNodeLoader`（prepare/apply 双缓冲）+ `UpgradeTreeHolder.publish`。
+
+---
+
+## 10. 调试
+
+| 想确认 | 怎么做 |
+|---|---|
+| 节点是否被加载 | 看日志 `[voidcore] 当前升级树：gen=N 节点=M 抽样=...` |
+| 哪些节点被隔离 | 看日志 `[voidcore] 隔离 xxx：原因` |
+| 某个效果为什么不生效 | 检查该节点是否被隔离（`effects` 有错就整节点隔离） |
+| 改了 JSON 有没有生效 | `/reload` 后看日志里的 `gen` 是否递增 |
+
+⚠ **`/reload` 只在服务器运行时有效**，改完客户端也要重新打开界面。
+
+---
+
+## 11. 仍未实现的文档概念
+
+以下是设计文档里出现过、但**代码不支持**的东西。写进 JSON 不会报错，但**没有作用**：
+
+| 概念 | 出处 | 现状 |
 |---|---|---|
-| `node_level` | `node`, `min_level` | 指定节点达到某等级 |
-| `contact` | `min`（0.0–1.0） | 联系度达到某值 |
-| `era` | `era` | 已到达指定时代 |
-| `module_installed` | `module` | 指定模块已安装 |
-| `feature_unlocked` | `feature` | 指定能力已解锁 |
-| `mod_loaded` | `modid` | 指定模组存在 |
-| `structure_formed` | `structure` | **动态**：多方块结构当前成型 |
-
-### 5.3 组合示例
-
-**例 1：必须同时满足两个前置**
-
-```json
-"all": [
-  { "type": "node_level", "node": "voidcore:throughput/batch_2", "min_level": 3 },
-  { "type": "contact", "min": 0.25 }
-]
-```
-
-**例 2：两条路任选其一**
-
-```json
-"any": [
-  { "type": "node_level", "node": "voidcore:contact/growth_2", "min_level": 2 },
-  { "type": "node_level", "node": "voidcore:contact/milestone_1", "min_level": 1 }
-]
-```
-
-**例 3：时代入口（主干必须 + 支路任选）**
-
-```json
-"all": [
-  { "type": "node_level", "node": "voidcore:main/n5", "min_level": 1 }
-],
-"any": [
-  { "type": "node_level", "node": "voidcore:convenience/m5", "min_level": 1 },
-  { "type": "node_level", "node": "voidcore:convenience/m6", "min_level": 1 }
-]
-```
-
-**例 4：动态结构条件**
-
-```json
-"all": [
-  { "type": "node_level", "node": "voidcore:era2/structure_entry", "min_level": 1 },
-  { "type": "structure_formed", "structure": "voidcore:void_resonator" }
-]
-```
-
-### 5.4 硬性要求
-
-> ⚠️ **多前置时必须显式写 `all` 或 `any`。**
-> 不允许写成 `"prerequisites": [A, B]` 让程序猜是「都要」还是「任一」。
-> 含糊的写法会在加载期被拒绝。
-
----
-
-## 6. `levels`：每一级单独配置
-
-**不是** `maxLevel` + 一个公式，而是**逐级显式列表**。
-
-```json
-"levels": [
-  {
-    "costs":   [ { "item": "minecraft:iron_ingot", "count": 8 } ],
-    "effects": [ { "type": "voidcore:throughput.batch", "amount": 1 } ]
-  },
-  {
-    "costs":   [ { "item": "minecraft:iron_ingot", "count": 16 } ],
-    "effects": [ { "type": "voidcore:throughput.batch", "amount": 1 } ]
-  },
-  {
-    "costs":   [ { "item": "minecraft:gold_ingot", "count": 8 } ],
-    "effects": [ { "type": "voidcore:throughput.batch", "amount": 2 } ]
-  }
-]
-```
-
-等级数 = `levels` 数组长度。上例是 3 级。
-
-### 6.1 为什么逐级配置
-
-| 逐级配置 | 公式 |
-|---|---|
-| 作者能精确控制曲线 | 作者要去理解代码里的倍率 |
-| 好排查（哪级不对看那级） | 出错难定位 |
-| 代价：节点多时要写很多 | 代价：不灵活 |
-
-第一版选逐级，简单可靠。将来可加**可选**的曲线简写，但显式数据优先。
-
-### 6.2 三类结果分开
-
-| 字段 | 用途 | 示例 |
-|---|---|---|
-| `effects` | **持续生效**的数值 | 吞吐 +1、联系增速 +15% |
-| `unlocks` | **永久解锁**能力 | `voidcore:auto_upgrade` |
-| `rewards` | 购买时**一次性**给的东西 | 直接给几个物品 |
-
-**不能混用**。「解锁新能力」不是数值效果，「送物品」不是解锁。
-
----
-
-## 7. 效果词汇（白名单）
-
-**只能使用下表中的效果**，写别的会在加载期被拒。
-
-| `type` | 参数 | 说明 |
-|---|---|---|
-| `voidcore:throughput.batch` | `amount` | 单次吞噬量 +N |
-| `voidcore:throughput.frequency` | `amount` | 吞噬频率 +N |
-| `voidcore:throughput.parallel` | `amount` | 并行通道 +N |
-| `voidcore:contact.growth` | `multiplier` | 联系增速 ×N |
-| `voidcore:contact.cap` | `amount` | 联系上限 +N |
-| `voidcore:contact.milestone` | `id` | 记录一个里程碑 |
-| `voidcore:output.multiplier` | `multiplier` | 输出倍率 ×N |
-| `voidcore:convenience.range` | `amount` | 作用范围 +N |
-| `voidcore:convenience.filter` | `amount` | 过滤槽 +N |
-
-**`unlocks` 的合法值**：
-
-| 值 | 解锁什么 |
-|---|---|
-| `voidcore:auto_extract` | 从 ME 网络主动抽取 |
-| `voidcore:fluid_input` | 流体输入 |
-| `voidcore:chemical_input` | 化学品输入 |
-| `voidcore:auto_upgrade` | 自动升级队列 |
-| `voidcore:module_slot` | 模块槽位 |
-
----
-
-## 8. 覆盖官方节点
-
-### 8.1 整份覆盖
-
-用**相同的 ID** 写一个文件，内容整份替换官方定义：
-
-```
-data/voidcore/voidcore/upgrade_node/throughput/root.json
-```
-
-> ⚠️ **整份覆盖，不是字段合并。** 你写的 JSON 缺了哪个字段，那个字段就用**默认值或直接报错**，
-> 不会自动继承官方定义。所以覆盖时建议**照抄官方 JSON 再改**。
-
-### 8.2 为什么要整份覆盖
-
-字段级的合并语义难以预测（数组合并还是替换？删元素怎么表达？）。
-整份覆盖虽然啰嗦，但行为**确定**。
-
-### 8.3 禁用
-
-```json
-{ "$官方文件路径": "...", "enabled": false }
-```
-
-禁用后该节点不出现，**但引用它的节点会校验失败** —— 你需要在同一数据包里把这些引用也改掉。
-
----
-
-## 9. 加载期校验
-
-服务器启动 / `/reload` 时会检查，**失败会明确报出是哪个文件哪一行**。
-
-### 9.1 拒绝加载（❌ 硬错误）
-
-| 检查 | 报错示例 |
-|---|---|
-| JSON 格式错 | `mypack:throughput/x.json — 第 12 行语法错误` |
-| 缺必填字段 | `mypack:throughput/x — 缺 nodeType` |
-| 枚举值非法 | `mypack:throughput/x — category "foo" 不在 [throughput, contact, convenience]` |
-| **循环依赖** | `mypack:a → mypack:b → mypack:a` |
-| **前置指向不存在的节点** | `mypack:x 的前置 mypack:ghost 不存在` |
-| `root` 却有前置 | `mypack:x — topologyRole=root 不应有 prerequisites` |
-| 非 `root` 却无前置 | `mypack:x — topologyRole=mainline 必须有 prerequisites` |
-| 效果类型不在白名单 | `mypack:x — 未知效果 "mypack:my_effect"` |
-| 多前置未写 `all`/`any` | `mypack:x — prerequisites 必须是对象（all/any/not），不能是数组` |
-| `levels` 为空 | `mypack:x — levels 不能为空` |
-
-### 9.2 警告（⚠️ 能加载，但可能有问题）
-
-| 检查 | 警告 |
-|---|---|
-| mainline/junction 的 `system`/`rule` 节点缺数值缓冲 | `mypack:x — 主要机制前无数值节点，节奏可能过快` |
-| 孤立节点 | `mypack:x — 无前置也无后继，玩家可能永远看不到` |
-| `layout` 位置重叠 | `mypack:a 与 mypack:b 在同一 layer/lane/order` |
-| `leaf_reward` 有后继 | `mypack:x — leaf_reward 却有人依赖它` |
-
----
-
-## 10. 常见错误
-
-### 10.1 数组写前置
-
-```json
-❌ "prerequisites": [ { "type": "node_level", ... } ]
-✅ "prerequisites": { "all": [ { "type": "node_level", ... } ] }
-```
-
-### 10.2 把解锁当效果
-
-```json
-❌ "effects": [ { "type": "voidcore:auto_upgrade" } ]
-✅ "unlocks": [ "voidcore:auto_upgrade" ]
-```
-
-### 10.3 用 layout 表达依赖
-
-```json
-❌ 把 B 放在 A 正上方，以为这样就是「A 是 B 的前置」
-✅ B 的 prerequisites 里显式引用 A
-```
-
-**连线只反映 `prerequisites`，不反映位置。**
-
-### 10.4 覆盖时只写想改的字段
-
-```json
-❌ 覆盖官方 root.json 时只写 { "enabled": false }  ← 其他字段全丢
-✅ 照抄官方完整 JSON，只改想改的字段
-```
-
----
-
-## 11. 给附属模组开发者
-
-数据包只能**组合已有效果**。如果你想发明**全新的机制**（比如一种新的物质转化体系）：
-
-| 谁 | 能做什么 |
-|---|---|
-| 数据包作者 | 配置内容（用已有效果） |
-| 附属模组开发者 | 通过 Java 扩展 API **注册新效果类型** |
-| void-core 核心 | 执行已注册的效果 |
-
-**不开放**在 JSON 里写 Java 类名、脚本或任意表达式。
-
-> 扩展 API 的具体形态（接口签名、注册方式）**尚未设计**，等数据驱动框架落地后再定。
-
----
-
-## 12. 尚未实现
-
-本文是**接口设计**，当前代码里：
-
-| 项 | 状态 |
-|---|---|
-| `voidcore:upgrade_node` 注册表 | ❌ 未实现 |
-| JSON Codec | ❌ 未实现 |
-| 校验器 | ❌ 未实现 |
-| 效果执行 | ❌ 未实现 |
-| 存档迁移（`int[]` → `Map<ResourceLocation,Integer>`） | ❌ 未实现，**这是硬前置** |
-
-现有的 `UpgradeTree` 是硬编码 `List.of(new Upgrade(...))`，**不支持本文描述的任何特性**。
-
-依赖链见 `ROADMAP.md` §5.1。
+| `levels[]` 数组 | 旧版本本文 | **从未实现**。用 `costs[]` + `max_level` |
+| `effects[].curve`（非线性成长） | `MODIFIER_ARCHITECTURE.md` §2.4.1 | **预留字段，未实现**。Codec 里没有这个字段 |
+| `lane` / `order`（自定义树布局） | `UPGRADE_TREE_GRAPH_DESIGN.md` §5.0 | **未进数据包**。当前同层节点按 id 字典序自动排布 |
+| `neoforge:conditions`（条件加载） | `UPGRADE_COST_DESIGN.md` §4 | **明确延期**。整合包条件化内容暂不支持 |
+| `category` 驱动 GUI 上色/筛选 | 设计讨论 | **未实现**。当前 category 纯粹是元数据 |
+| 模块（`module`）节点效果 | `DAG_SAMPLE_9NODES.md` | 节点存在但 `enabled: false`；模块系统本身未实现 |
+| 原理文本 `principleKey` | `RISKS.md` R5 | **零调用**。玩家看不到升级理由 |
+
+**这些不是 bug，是「设计画了饼但还没做」。** 如果你需要其中某一项，得先让模组作者实现它。

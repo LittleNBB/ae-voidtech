@@ -1,9 +1,11 @@
 {
+  "schema_version": 1,
   "layer": 2,
   "kind": "numeric",
   "role": "mainline",
   "pacing": "numeric_progression",
   "max_level": 3,
+  "category": "throughput",
   "enabled": true,
   "note": "输出上限倍率：每级 +50%（线性累加，不是复利）。升级效果由 effects 声明，本字段只是说明",
   "effects": [
@@ -24,3 +26,4 @@
   },
   "era": 1
 }
+

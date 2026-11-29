@@ -109,7 +109,19 @@ public record UpgradeNode(
         String eraEntry,
         String note,
         String source,
-        List<dev.voidcore.modifier.NodeEffect> effects) {
+        List<dev.voidcore.modifier.NodeEffect> effects,
+        /**
+         * 设计侧分类的<b>原始字符串</b>（{@code null} = JSON 里没写）。
+         *
+         * <p><b>为什么存 String 而不是 {@link Category} 枚举</b>：加载期必须能区分
+         * 「没写」与「写错了」——前者是合法的旧数据包（警告），后者是作者错误
+         * （错误 + 隔离该节点）。若直接反序列化成枚举，未知值会变成 {@code null}，
+         * 两种情况就混在一起，作者永远不知道自己拼错了。</p>
+         *
+         * <p>这与 {@code NodeEffect} 存 {@code op} 字符串的理由完全一致
+         * （见 {@code NodeEffect} 的类注释）。解码成枚举用 {@link #category()}。</p>
+         */
+        String categoryRaw) {
 
     /**
      * 规范化：列表永不为 {@code null} 且不可变，保证 record 的「不可变」承诺成立；
@@ -132,6 +144,51 @@ public record UpgradeNode(
         // 旧 JSON 没有这个字段时 Codec 给 List.of()，第三方数据包也走这条路径，
         // 所以「缺 effects」永远不会变成解析失败。
         effects = copy(effects);
+        // categoryRaw：null / 空白一律规范化成 null（= 没写）。
+        // 空串来自「作者写了 ""」，它与「没写」在实践中同义，没必要区分。
+        categoryRaw = (categoryRaw == null || categoryRaw.isBlank()) ? null : categoryRaw.trim();
+    }
+
+    /**
+     * 解析后的设计侧分类；{@code null} = 没写<b>或</b>写错了。
+     *
+     * <p>要区分这两种情况请用 {@link #categoryRaw()}：非 null 而本方法返回 null，
+     * 就是「写错了」。校验器正是这样判断的。</p>
+     */
+    public Category category() {
+        return Category.fromId(this.categoryRaw);
+    }
+
+    /**
+     * 兼容旧 17 参构造（M2-060 之前的所有调用点，含测试）。
+     *
+     * <p>没有 category 的节点等价于 {@code categoryRaw = null}，
+     * 与「旧 JSON 没有 category 字段」的语义完全一致。</p>
+     */
+    public UpgradeNode(String id, int layer, Kind kind, Role role, Pacing pacing,
+                       List<String> all, List<String> any, List<PrereqGroup> groups,
+                       List<String> notNodes, List<dev.voidcore.logic.CostEntry> costs,
+                       int maxLevel, boolean enabled, Integer era, String eraEntry,
+                       String note, String source,
+                       List<dev.voidcore.modifier.NodeEffect> effects) {
+        this(id, layer, kind, role, pacing, all, any, groups, notNodes, costs,
+                maxLevel, enabled, era, eraEntry, note, source, effects,
+                (String) null);
+    }
+
+    /**
+     * 便捷构造：直接给枚举（测试与内部构造用）。
+     */
+    public UpgradeNode(String id, int layer, Kind kind, Role role, Pacing pacing,
+                       List<String> all, List<String> any, List<PrereqGroup> groups,
+                       List<String> notNodes, List<dev.voidcore.logic.CostEntry> costs,
+                       int maxLevel, boolean enabled, Integer era, String eraEntry,
+                       String note, String source,
+                       List<dev.voidcore.modifier.NodeEffect> effects,
+                       Category category) {
+        this(id, layer, kind, role, pacing, all, any, groups, notNodes, costs,
+                maxLevel, enabled, era, eraEntry, note, source, effects,
+                category == null ? null : category.id());
     }
 
     /**
@@ -301,6 +358,69 @@ public record UpgradeNode(
                 case "sub_branch" -> SUB_BRANCH;
                 case "junction" -> JUNCTION;
                 case "leaf_reward" -> LEAF_REWARD;
+                default -> null;
+            };
+        }
+    }
+
+    /**
+     * 设计侧分类（2026-11-29 用户裁决：保留）。
+     *
+     * <h2>它是什么</h2>
+     * <p>给<b>设计者与数据包作者</b>看的「这条升级属于哪个设计方向」标签。
+     * 三个取值对应三条设计主线：吞吐、联系度、便利。</p>
+     *
+     * <h2>它不是什么（四条独立，逐条裁决）</h2>
+     * <ul>
+     *   <li><b>不决定拓扑</b>——连接关系由 {@code prerequisites} + {@code layer} 决定，
+     *       与 {@link Role} 无关，也与本字段无关；</li>
+     *   <li><b>不决定游戏机制</b>——那是 {@link Kind} 的职责；</li>
+     *   <li><b>不参与数值计算</b>——效果只由 {@code effects} 里的因子贡献决定；</li>
+     *   <li><b>不在玩家 GUI 显示</b>——{@code ROADMAP}` D15 明确「玩家不可见」。</li>
+     * </ul>
+     *
+     * <p><b>因此本字段缺失不影响任何行为</b>：{@code null} 是合法的，
+     * 只为兼容 M2-060 之前的数据包；校验器给它一条 {@code CATEGORY_MISSING} 警告
+     * （提醒作者补上），而不是错误。</p>
+     *
+     * <p><b>为什么不做成必填</b>：必填会让所有既有数据包（含第三方附属）在升级后
+     * 直接解析失败。用户裁决明确要求「缺失时兼容旧数据，并给出适当警告」。</p>
+     */
+    public enum Category {
+        /** 吞吐方向：提高核心的处理能力。 */
+        THROUGHPUT("throughput"),
+        /** 联系度方向：提高联系度本身的价值（不是提高联系度数值）。 */
+        CONTACT("contact"),
+        /** 便利方向：自动化、队列、信息展示等不直接提升产能的。 */
+        CONVENIENCE("convenience");
+
+        private final String id;
+
+        Category(String id) {
+            this.id = id;
+        }
+
+        /** JSON 里的稳定写法。 */
+        public String id() {
+            return id;
+        }
+
+        /**
+         * 由 JSON 字符串取枚举；未知取值返回 {@code null}。
+         *
+         * <p>与 {@link Kind#fromId} 一致：解析层不兜底，由调用方决定报错还是忽略。
+         * 这里<b>必须</b>报错（用户裁决：非法分类值应明确报错并隔离该节点）——
+         * 静默当作{@code null}会让「写错一个字母」变成「节点没有分类」，
+         * 而作者以为自己写了。</p>
+         */
+        public static Category fromId(String id) {
+            if (id == null) {
+                return null;
+            }
+            return switch (id) {
+                case "throughput" -> THROUGHPUT;
+                case "contact" -> CONTACT;
+                case "convenience" -> CONVENIENCE;
                 default -> null;
             };
         }

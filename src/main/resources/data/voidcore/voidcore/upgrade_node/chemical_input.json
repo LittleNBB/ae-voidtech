@@ -1,9 +1,11 @@
 {
+  "schema_version": 1,
   "layer": 3,
   "kind": "system",
   "role": "mainline",
   "pacing": "minor_unlock",
   "max_level": 1,
+  "category": "convenience",
   "enabled": true,
   "note": "解锁化学品输入：资源类型扩展（成本为占位值）",
   "costs": [
@@ -19,3 +21,4 @@
   },
   "era": 1
 }
+

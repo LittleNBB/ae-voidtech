@@ -107,7 +107,14 @@ public final class UpgradeNodeCodec {
             // 2026-11-29 Step 2：升级效果声明。**optionalFieldOf + 默认空表** ——
             // 旧 JSON / 第三方数据包没有这个字段时解析成空列表，永远不失败。
             NodeEffectCodec.LIST_CODEC
-                    .optionalFieldOf("effects", List.of()).forGetter(UpgradeNode::effects)
+                    .optionalFieldOf("effects", List.of()).forGetter(UpgradeNode::effects),
+            // M2-060：设计侧分类。**故意用 STRING 而不是枚举 Codec** ——
+            // 用枚举 Codec 时未知值会让整个节点解析失败，错误信息只说「invalid category」，
+            // 不告诉作者合法值有哪些。用 STRING 保留原文，交由 Validator 给出
+            // 「你写的是 x，允许的是 throughput/contact/convenience」这种可定位诊断，
+            // 并**隔离该节点**（用户裁决）。缺省 = null（兼容旧数据包）。
+            Codec.STRING.optionalFieldOf("category")
+                    .forGetter(node -> Optional.ofNullable(node.categoryRaw()))
     ).apply(instance, UpgradeNodeCodec::create));
 
     /**
@@ -152,6 +159,11 @@ public final class UpgradeNodeCodec {
                     // 的 NODE_CODEC 保持严格相同的顺序 —— 这两处不一致会直接导致
                     // 「服务端算对了、客户端显示了别的」，且只在真实联机时才暴露。
                     dev.voidcore.upgrade.net.NodeEffectWire.writeList(buf, node.effects());
+                    // M2-060：category 随节点下发（客户端不需要显示，但**必须同步**——
+                    // 否则客户端解出的节点 category 恒为 null，与「作者没写」无法区分，
+                    // 将来若做按分类筛选/着色就会在联机时静默失效）。
+                    // 位置固定在 effects 之后，与 UpgradeTreeSyncPayload.NODE_CODEC 逐字节同序。
+                    writeNullableUtf(buf, node.categoryRaw());
                 }
 
                 @Override
@@ -191,10 +203,12 @@ public final class UpgradeNodeCodec {
                     // Step 2：效果（顺序与 encode 严格一致）
                     List<dev.voidcore.modifier.NodeEffect> effects =
                             dev.voidcore.upgrade.net.NodeEffectWire.readList(buf);
+                    // M2-060：category（顺序与 encode 严格一致）
+                    String categoryRaw = readNullableUtf(buf);
                     // source 传 null：紧凑构造器补 "builtin"（加载层之后按来源覆写）。
                     return new UpgradeNode(id, layer, kind, role, pacing, all, any, groups,
                             notNodes, costs, maxLevel, enabled, era, eraEntry, note, null,
-                            effects);
+                            effects, categoryRaw);
                 }
             };
 
@@ -214,11 +228,15 @@ public final class UpgradeNodeCodec {
                                       Optional<Integer> era,
                                       Optional<String> eraEntry,
                                       String note,
-                                      List<dev.voidcore.modifier.NodeEffect> effects) {
+                                      List<dev.voidcore.modifier.NodeEffect> effects,
+                                      Optional<String> categoryRaw) {
+        // M2-060：category 原始串**原样保留**（不在这里解析成枚举）。
+        // 理由见 UpgradeNode.categoryRaw 的注释：加载期要能区分「没写」与「写错」。
+        // 解析成枚举用 node.category()，校验器用它判断合法性。
         return new UpgradeNode(id, layer, kind, role, pacing,
                 prereqs.all(), prereqs.any(), prereqs.groups(), prereqs.not(),
                 costs, maxLevel, enabled, era.orElse(null), eraEntry.orElse(null), note, null,
-                effects);
+                effects, categoryRaw.orElse(null));
     }
 
     /**
@@ -261,10 +279,13 @@ public final class UpgradeNodeCodec {
      * 于是 JSON 里写的 {@code effects} 永远到不了校验器。</p>
      */
     private static UpgradeNode withId(UpgradeNode n, String id) {
+        // ⚠ record 不可变，重建必须**逐字段转发**。M2-057 曾在这里漏掉 effects，
+        // 导致 JSON 里写的效果永远到不了校验器，而 279 个测试全绿（test 源集
+        // 零 DFU，没有任何测试真的解析过 JSON）。加字段时务必同步这里。
         return new UpgradeNode(id, n.layer(), n.kind(), n.role(), n.pacing(),
                 n.all(), n.any(), n.groups(), n.notNodes(), n.costs(),
                 n.maxLevel(), n.enabled(), n.era(), n.eraEntry(),
-                n.note(), n.source(), n.effects());
+                n.note(), n.source(), n.effects(), n.categoryRaw());
     }
 
     /** 单个包内集合长度的上限：防止恶意包用一个巨大 VAR_INT 触发巨量分配。 */
@@ -387,3 +408,5 @@ public final class UpgradeNodeCodec {
         return buf.readBoolean() ? buf.readUtf() : null;
     }
 }
+
+

@@ -89,6 +89,16 @@ public final class UpgradeNodeLoader
             // ★ 逐文件独立 try/catch：一个坏文件不能拖垮其余节点
             try (var reader = entry.getValue().openAsReader()) {
                 JsonElement json = JsonParser.parseReader(reader);
+
+                // M2-060：schema_version 是**文件格式元数据**，在进入 model 之前处理。
+                // 用户裁决：不进入 UpgradeNode、不参与网络同步、当前不做迁移系统。
+                // 缺省按 1 解析（兼容所有既有数据包）；不支持的版本隔离该文件并报告。
+                String versionProblem = SchemaVersionCheck.checkText(json.toString());
+                if (versionProblem != null) {
+                    problems.add(file + "：" + versionProblem);
+                    continue;   // 隔离该文件：不进入 nodes，其余节点照常加载
+                }
+
                 var result = UpgradeNodeCodec.codecWithId(nodeId).parse(JsonOps.INSTANCE, json);
 
                 if (result.error().isPresent()) {
@@ -235,7 +245,7 @@ public final class UpgradeNodeLoader
         return new UpgradeNode(node.id(), node.layer(), node.kind(), node.role(), node.pacing(),
                 node.all(), node.any(), node.groups(), node.notNodes(), node.costs(),
                 node.maxLevel(), node.enabled(), node.era(), node.eraEntry(),
-                node.note(), source, node.effects());
+                node.note(), source, node.effects(), node.category());
     }
 
 
@@ -263,3 +273,5 @@ public final class UpgradeNodeLoader
         return map;
     }
 }
+
+

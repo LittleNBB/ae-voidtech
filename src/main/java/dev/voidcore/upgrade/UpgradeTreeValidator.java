@@ -182,6 +182,8 @@ public final class UpgradeTreeValidator {
         ruleCosts(errors, warnings, byId);
         // 2026-11-29 Step 2：升级效果（effects）规则。同样放最后，理由同上。
         ruleEffects(errors, warnings, byId);
+        // M2-060：设计侧分类（category）。同样放最后。
+        ruleCategory(errors, warnings, byId);
 
         Map<String, String> quarantine = computeQuarantine(byId);
         Set<String> reachable = computeReachability(errors, warnings, byId, quarantine);
@@ -270,6 +272,79 @@ public final class UpgradeTreeValidator {
                 EFFECT_QUARANTINE.put(node.id(), "升级效果非法：" + firstFatal);
             }
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // 设计侧分类（category）—— 2026-11-29 M2-060 用户裁决
+    // -----------------------------------------------------------------------
+
+    /**
+     * 校验节点的 {@code category}（设计侧分类）。
+     *
+     * <h2>两条规则的严重性不同（用户裁决）</h2>
+     * <ul>
+     *   <li><b>缺失</b>（{@code categoryRaw == null}）→ {@code CATEGORY_MISSING} <b>警告</b>。
+     *       老数据包没有这个字段是正常的，不能因此让节点不可用 ——
+     *       用户明确要求「缺失时兼容旧数据，并给出适当警告」。</li>
+     *   <li><b>非法值</b>（写了但解析不出）→ {@code CATEGORY_INVALID} <b>错误并隔离该节点</b>。
+     *       作者写了一个不存在的分类，说明他以为那个分类有效；
+     *       静默当作「没写」会让他永远不知道自己拼错了。</li>
+     * </ul>
+     *
+     * <h2>为什么能区分两者</h2>
+     * <p>{@link UpgradeNode} 同时保留了原始串 {@code categoryRaw()} 与解析结果
+     * {@code category()}。判断式是：</p>
+     * <pre>
+     *   raw == null        → 没写（警告）
+     *   raw != null, cat == null → 写错（错误 + 隔离）
+     *   cat != null        → 合法
+     * </pre>
+     * <p>如果只存枚举（未知值变成 null），这两种情况就混在一起了 ——
+     * 这正是 {@code NodeEffect} 存 {@code op} 字符串的同一个理由。</p>
+     */
+    private static void ruleCategory(List<Issue> errors, List<Issue> warnings,
+                                     Map<String, UpgradeNode> byId) {
+        CATEGORY_QUARANTINE.clear();
+
+        // 合法值列表放进诊断信息：作者看到「允许的是 …」能直接改对。
+        String allowed = java.util.Arrays.stream(UpgradeNode.Category.values())
+                .map(UpgradeNode.Category::id).sorted()
+                .collect(java.util.stream.Collectors.joining(" / "));
+
+        for (UpgradeNode node : byId.values()) {
+            String raw = node.categoryRaw();
+
+            if (raw == null) {
+                // 没写：警告，不隔离。措辞要让作者知道「这不是错误，但建议补」。
+                warn(warnings, "CATEGORY_MISSING",
+                        "节点 " + node.id() + " 没有声明 category（设计侧分类）。"
+                                + "这不影响运行，但新编写的数据包建议填写；"
+                                + "合法值：" + allowed,
+                        node.id());
+                continue;
+            }
+
+            if (node.category() == null) {
+                // 写了但解析不出：错误 + 隔离。
+                err(errors, "CATEGORY_INVALID",
+                        "节点 " + node.id() + " 的 category=\"" + raw + "\" 不是合法分类"
+                                + "（允许：" + allowed + "）—— 该节点已被隔离",
+                        node.id());
+                CATEGORY_QUARANTINE.put(node.id(),
+                        "category 非法：" + raw);
+            }
+        }
+    }
+
+    /**
+     * category 非法而应被隔离的节点（{@link #ruleCategory} 填充，
+     * {@code computeQuarantine} 读取）。用静态字段的理由与 {@link #EFFECT_QUARANTINE} 相同。
+     */
+    private static final Map<String, String> CATEGORY_QUARANTINE = new java.util.LinkedHashMap<>();
+
+    /** 只读访问：本次校验中因 category 非法而被隔离的节点（测试用）。 */
+    public static Map<String, String> categoryQuarantine() {
+        return java.util.Collections.unmodifiableMap(CATEGORY_QUARANTINE);
     }
 
     /**
@@ -1108,6 +1183,12 @@ public final class UpgradeTreeValidator {
         // 而效果错误隔离的是<em>节点自己</em>——内置节点也一样，
         // 一个节点的效果坏掉不足以让整棵树失去意义。
         for (Map.Entry<String, String> e : EFFECT_QUARANTINE.entrySet()) {
+            quarantined.putIfAbsent(e.getKey(), e.getValue());
+        }
+
+        // M2-060：category 非法的节点同样无差别隔离（含 builtin）。
+        // 口径与 effects 一致：一个节点的分类写错不足以让整棵树失去意义。
+        for (Map.Entry<String, String> e : CATEGORY_QUARANTINE.entrySet()) {
             quarantined.putIfAbsent(e.getKey(), e.getValue());
         }
         return quarantined;

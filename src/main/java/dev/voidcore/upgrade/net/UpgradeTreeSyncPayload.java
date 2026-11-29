@@ -151,9 +151,13 @@ public record UpgradeTreeSyncPayload(
                     // 且只在真实联机时暴露（M2-045 已经踩过一次这个坑）。
                     java.util.List<dev.voidcore.modifier.NodeEffect> effects =
                             dev.voidcore.upgrade.net.NodeEffectWire.readList(asFriendly(buf));
+                    // M2-060：category 紧跟 effects（与 UpgradeNodeCodec.STREAM_CODEC
+                    // 逐字节同序；两处不一致只在真实联机时暴露，M2-045 已踩过）
+                    String categoryRaw = asFriendly(buf).readBoolean()
+                            ? asFriendly(buf).readUtf() : null;
                     return new UpgradeNode(id, layer, kind, role, pacing,
                             all, any, groups, not,
-                            costs, maxLevel, true, era, eraEntry, note, "builtin", effects);
+                            costs, maxLevel, true, era, eraEntry, note, "builtin", effects, categoryRaw);
                 }
 
                 @Override
@@ -193,6 +197,12 @@ public record UpgradeTreeSyncPayload(
                     // Step 2：效果紧跟 costs（与 decode 顺序严格一致，也与
                     // UpgradeNodeCodec.STREAM_CODEC 的写入位置一致）
                     dev.voidcore.upgrade.net.NodeEffectWire.writeList(asFriendly(buf), node.effects());
+                    // M2-060：category 紧跟 effects（顺序与 decode 严格一致，
+                    // 也与 UpgradeNodeCodec.STREAM_CODEC 的写入位置一致）
+                    asFriendly(buf).writeBoolean(node.categoryRaw() != null);
+                    if (node.categoryRaw() != null) {
+                        asFriendly(buf).writeUtf(node.categoryRaw());
+                    }
                 }
             };
 
@@ -292,3 +302,4 @@ public record UpgradeTreeSyncPayload(
         return TYPE.id();
     }
 }
+

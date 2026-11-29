@@ -113,8 +113,21 @@ class CrosscheckParityTest {
         UpgradeTreeValidator.Result r = UpgradeTreeValidator.validate(goodSample());
         assertEquals(List.of(), r.errors().stream().map(i -> i.code()).toList(),
                 "good 样例不该有错误");
-        assertEquals(List.of(), r.warnings().stream().map(i -> i.code()).toList(),
-                "good 样例不该有警告");
+        // M2-060：category 是 **Java 侧独有的规则**（Python 基准 dag_rules.py 没有），
+        // 所以这里只过滤掉 CATEGORY_MISSING 再断言其余为零 —— 而不是给样例补 category。
+        //
+        // 为什么不过滤「排掉所有警告」：那会让这条测试对**任何**新增警告都失去
+        // 检测力。指定码过滤保留了「其它警告仍然为零」这个原有的守卫。
+        //
+        // 为什么不在样例里补 category：这个文件的样例必须与
+        // tools/crosscheck_validators.py 的 build_sample() **逐条对应**，
+        // 只加 Java 侧字段会让两侧数据不再同构。category 的行为由
+        // CategoryAndSchemaVersionTest 专门覆盖。
+        assertEquals(List.of(),
+                r.warnings().stream().map(i -> i.code())
+                        .filter(code -> !"CATEGORY_MISSING".equals(code))
+                        .toList(),
+                "good 样例不该有除 CATEGORY_MISSING 之外的警告");
         assertEquals(16, r.reachable().size(), "可达数应为 16（含禁用样例）");
         assertTrue(r.quarantine().isEmpty(), "good 样例不该有隔离");
     }
