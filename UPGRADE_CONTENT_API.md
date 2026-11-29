@@ -5,6 +5,30 @@
 - 前置阅读：`UPGRADE_TREE_GRAPH_DESIGN.md`（拓扑模型）
 - 状态：**接口设计冻结，未实现**
 
+> ## ⚠⚠ 本文档的字段名与当前代码**不一致**，照本文写 JSON 会解析失败
+>
+> 2026-11-29 核对（M2-059 后）：本文 §3 / §12 展示的节点字段是
+> `schema_version` / `category` / `nodeType` / `topologyRole` / `era: "era_1"` / `levels[]`，
+> 而实际 `UpgradeNodeCodec` 只认：
+>
+> ```
+> id(由路径推导) / layer / kind / role / pacing / prerequisites{all,any,groups,not}
+> / costs / max_level / enabled / era / era_entry / note / effects[{factor,op,value}]
+> ```
+>
+> 也就是说：**`nodeType` → 实际叫 `kind`；`topologyRole` → 实际叫 `role`；
+> `schema_version` 与 `category` 代码不认；`levels[]` 不存在（成本是 `costs[]`，
+> 等级上限是 `max_level`）；`era` 是整数不是 `"era_1"` 字符串。**
+>
+> 而且本文说「未实现」，实际**加载器 / Codec / 校验器 / 数据驱动升级树都已实现**
+> （`ROADMAP §5.2` ① 标 ✅）。所以本文的「未实现」与「字段名」两处都过时。
+>
+> **以哪个为准**：以 `data/voidcore/voidcore/upgrade_node/*.json` 的真实文件
+> 与 `UpgradeNodeCodec` 为准；`FACTOR_SPEC.md` §2 是因子 id 的权威表。
+> 本文的实验性字段命名（`nodeType`/`topologyRole`）从未落地。
+>
+> 待有人重写本文时，应删掉本节警告并同步为真实字段。
+
 > 本文讲**怎么添加自己的升级节点**，不讲模组内部怎么实现。
 > 目标：不修改任何 Java 代码，只靠数据包就能增删改升级树内容。
 

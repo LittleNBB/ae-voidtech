@@ -336,16 +336,20 @@
 > **「升级买了有反应」必须验到数值，不能只验「扣料 + 等级+1」。**
 > 后者证明的是购买链路，前者才证明升级效果链路。
 
-### 6.5 `run/config/voidcore-common.toml` 缺 `[contact]` 段（B 档，未修）
+### 6.5 ~~`run/config` 缺 `[contact]` 段~~ —— **已证伪，此条作废（2026-11-29）**
 
-现有 `run/config/voidcore-common.toml` 只有 5 个段（`generation` / `feeding` /
-`economy` / `link` / `debug`），**没有 `[contact]`**。
+> **这条曾经被写进本文档，是错的。保留在此作为「教训」而不是待办。**
 
-后果：`contactMax` / `qReference` / `logBend` / `riseMin` / `riseTicks` / `decayTicks`
-这 6 个键在配置文件里不存在，运行期取代码默认值。
-**改 toml 调手感不会生效**，需要先删掉旧 toml 让它重新生成。
+我曾通过 `Select-String -Pattern "^\["` 查看 `run/config/voidcore-common.toml` 的段头，
+只看到 5 个段就下了结论「缺 `[contact]`」。实际文件**第 82 行就是 `[contact]`**，
+6 个键（`qReference` / `logBend` / `contactMax` / `riseMin` / `riseTicks` / `decayTicks`）齐全。
 
-不阻塞任何 A 档工作，但调平衡时会撞上。
+**错在哪**：那次 grep 用了 `Select-Object -First N` 截断输出，把靠后的 `[contact]` 截掉了，
+我却把「没看到」当成「不存在」。**改 toml 调联系度参数是生效的。**
+
+**教训**：`Select-Object -First` / `-Last` 会制造「不存在的假象」。
+用它看结构（段头、import、类声明）时要意识到截断，或改用不截断的方式核对。
+现在再看这个文件，`[contact]` 就在那里。
 
 ### 6.6 联系度参数是「测试值」，正常游玩到不了满联系度（B 档，已知）
 

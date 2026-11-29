@@ -269,23 +269,28 @@ C_max = min(cap_base + cap_bonus, cap_limit)
 
 ## 四、与现有代码的现状对照
 
-对照口径：**逐条去源码核对**，不引用二手描述。`path:line` 均为本次实读。
+> **本节已于 2026-11-29 M2-059 Step 3a 后回写。**
+> 下表是**当前代码的真实状态**；它曾经有三行标「待 Step 3b」，那些工作在 3a 里
+> 一起做完了（用户把 3a/3b 合并）。
 
 | 链条环节 | 文档要求 | 代码现状 | 结论 |
 |---|---|---|---|
-| `Q_actual = min(Q_supply, Q_throughput)` | ① 式 | `CoreMath.java:155` `double effectiveQ = Math.min(emaRate, bandwidthPerTick);`，且 `:141-147` 明确「先 EMA 后夹带宽」的顺序理由 | ✅ **一致** |
-| `C_target` 对数映射 | ② 式 | `CoreMath.java:237-255`，`k = params.contactLogBend`（`:241`）、`qRef = params.contactQReference`（`:242`）、分母 `ln(1+k·qRef)`（`:244`）、外层夹到 `C_max`（`:254`） | ✅ **一致** |
-| `C_max = min(cap_base+cap_bonus, cap_limit)` | §1.1 附式 | `CalculationContext.java:86-88` | ✅ **一致** |
-| 平滑追随（上升快/下降慢） | ③ | 上升：`CoreMath.java:165-171` + `riseStep`（`:275-282`，`max(floor, gap/riseTicks)`）；下降：`:172-188` 按进度线性，`:180-184` 到达时精确贴合 | ✅ **一致** |
-| `Q_actual` 不重复乘 | 不变式 3 / ADR-F2 | `CoreMath.java:203` `speedRatio` 只进 `Result` 给 GUI；`:201-202` 注明不参与联系度计算 | ✅ **一致** |
-| `V = V_max·F(C,k)·M_C·η·M_o`（含 `P_base`） | ⑤ 式 | `CoreMath.java:299-300` 实为 `base + (max−base)·pow(c, contactCurveExp)`——**无 `M_C`**、**无 `η`**、`F` 用的是 `C^exp` 而非归一化指数；`M_o` 由 `maxAe = max·(1+outputBonusPerLevel·level)`（`:296-297`）以旧路径提供 | ❌ **不符**，待 **Step 3a** |
-| 旧因子语义（`output.base` / `contact_exp`） | §2 表（改名 / 删除） | ✅ 两者均已从 `FactorRegistry` 移除：`output.base` 改名为 `output.max_void_energy`（默 256，MULTIPLY/OVERRIDE），`output.contact_exp` 已删除 | ✅ **一致**（Step A 已完成） |
-| 模块向多因子贡献 | 因子表可被任意来源填充 | `ModifierCollector` **不存在**：全仓只有 `MODIFIER_ARCHITECTURE.md:75`、`:396` 两处文档提到它，`FactorContribution.java:14` 也只是注释里的引用 | ⚠️ **未实现**，待 **Step 3b** |
-| 升级等级 → 因子贡献 | `applyEffects` 改为贡献 | `UpgradeTree.java:374` 仍是 `gain = base.contactGainPerUnit * Math.pow(1.5, contactLevel)`，只折 `contact` 一个字段（`:359-376`） | ⚠️ **未实现**，待 **Step 3b** |
-| 旧等级字段是否可删 | 不再需要 | `CoreMath.State` 仍带 `bandwidthLevel` / `outputLevel`（`CoreMath.java:87`、`:96`），`:199` 用 `outputLevel` 算输出、`:135` 用 `bandwidthLevel` 算带宽 | ⚠️ **未实现**，待 **Step 3b** |
-| 因子注册表可承载新表 | 16 行注册 | ✅ 现 **16 个全部已注册**（`output.contact_curve_k` 已按 2026-11-29 裁决值注册，范围 `[0.01, 20.0]`；`output.contact_exp` 已删除） | ✅ **一致**（Step A 已完成注册侧） |
+| `Q_actual = min(Q_supply, Q_throughput)` | ① 式 | `CoreMath.tick` 里 `effectiveQ = Math.min(emaRate, bandwidthPerTick)`，且注释明确「先 EMA 后夹带宽」的顺序理由 | ✅ **一致** |
+| `C_target` 对数映射 | ② 式 | `CoreMath.contactTarget(qPerTick, CalculationContext)`，取 `ctx.contactLogBend()` / `ctx.contactQReference()` / 外层夹到 `ctx.contactMax()` | ✅ **一致** |
+| `C_max = min(cap_base+cap_bonus, cap_limit)` | §1.1 附式 | `CalculationContext.contactMax()` | ✅ **一致** |
+| 平滑追随（上升快/下降慢） | ③ | `CoreMath.riseStep(gap, ctx)` = `max(floor, gap/riseTicks)`；下降按 `decayStartTick` / `decayTicks` 线性插值 | ✅ **一致** |
+| `Q_actual` 不重复乘 | 不变式 3 / ADR-F2 | `speedRatio` 只进 `Result` 给 GUI，不参与输出计算 | ✅ **一致** |
+| `P_AE = P_base + V_max·F(C,k)·M_C·η·M_o` | ⑤ 式 | `CalculationContext.aePerTick(contact)`；`contactCurve()` 用 `Math.expm1(k*C)/Math.expm1(k)`；`voidEnergyOutput()` 是去掉 `P_base` 的乘式 | ✅ **一致**（Step 3a） |
+| 旧因子语义（`output.base` / `contact_exp`） | §2 表（改名 / 删除） | `output.base` → `output.max_void_energy`；`output.contact_exp` 已删除 | ✅ **一致** |
+| 模块向多因子贡献 | 因子表可被任意来源填充 | `ModifierCollector` **已存在**，`FactorContribution.sourceId` 用 `upgrade:<id>` / 约定 `module:<id>`。**模块系统本身未实现**（只有接口约定） | ✅ 约定就绪 / ⏳ 模块未做 |
+| 升级等级 → 因子贡献 | 收集层折算 | `ModifierCollector.collect(levels, snapshot, params, ...)` 走完「等级 → `NodeEffect.toContribution` → `FactorMerger` → Context」。隔离节点不贡献 | ✅ **一致**（Step 3a） |
+| 旧等级字段是否可删 | 不再需要 | `CoreMath.State` 只剩 `contact` / `emaRate` / `decayStartTick` / `decayFromContact` 四个字段；`legacyBandwidthLevel` / `legacyOutputLevel` 已从 Context 删除 | ✅ **已删**（Step 3a） |
+| 因子注册表可承载新表 | 16 个注册 | ✅ 16 个全部已注册，无 `OPEN` 项 | ✅ **一致** |
+| `applyEffects` 硬编码 | 应删除 | 已删除（其唯一职责是折已废弃的 `contactGainPerUnit`） | ✅ **已删** |
 
-**一句话总结**：**链条的前三段（① 吞吐封顶、② 对数映射、③ 追随）已经是文档要求的样子；链条的第四、五段（④ `M_C`、⑤ `V_max·η·M_o`）仍是旧公式，且「谁能往因子里写值」这条通路的中间件（`ModifierCollector`）根本没建。**
+**一句话总结**：**整条链条（①–⑤）现在都是文档要求的样子，且 `CoreMath` 已不认识等级。
+剩下的只是「模块系统」与「`/voidcore factors` 调试命令」两件外围工作。**
+
 
 ---
 
