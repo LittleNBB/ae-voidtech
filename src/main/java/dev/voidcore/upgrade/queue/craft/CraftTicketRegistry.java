@@ -1,0 +1,326 @@
+package dev.voidcore.upgrade.queue.craft;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * 活动合成单的登记表：全局至多一张，且它是 AE2 那边「到底有没有一单在跑」的唯一真相来源。
+ *
+ * <h2>为什么需要它（而不是让 QueuePlanner 直接问 AE2）</h2>
+ * <p>三条硬约束逼出了这个中间层，每一条都有源码证据：</p>
+ * <ol>
+ *   <li><b>{@code jobStateChange} 可能送达两次</b>。取消路径上
+ *       {@code CraftingLinkNexus#cancel} 把 {@code canceled} 置真并回调，
+ *       而 {@code req} 字段<b>没有被清空</b>；当 {@code CraftingCpuLogic} 在
+ *       下一个 tick 的 {@code tickCraftingLogic} 里再次看到
+ *       {@code job.link.isCanceled()} 而调用 {@code finishJob(false)} 时，
+ *       {@code link.cancel()} → {@code tie.cancel()} 会<b>第二次</b>进入同一个回调。
+ *       所以本类对「已完成 / 已取消」的单只处理一次，重复通知必须幂等。</li>
+ *   <li><b>{@code jobStateChange} 可能完全不送达</b>。区块卸载或网格拆除时，
+ *       {@code CraftingService#removeNode} 对 requester 的 nexus 只做
+ *       {@code setRequest(null)} / {@code setNexus(null)}，<b>不回调</b>。
+ *       所以「等回调」不能是唯一出路 —— 重载后必须能从落盘数据重建活动槽，
+ *       否则这颗核心会永久卡在「我以为有一单在跑」。</li>
+ *   <li><b>同 craftId 的两个 link 会互相顶替</b>。
+ *       {@code CraftingLinkNexus#add} 用 {@code setRequest} 直接覆盖、无去重，
+ *       于是「重载后新恢复的 link」与「旧的残留对象」并存时，
+ *       产物会全部注进后挂上的那个。本类因此<b>只保留一份</b>，
+ *       并以 {@code craftId} 为键做替换而不是追加。</li>
+ * </ol>
+ *
+ * <h2>为什么这份登记表不是可有可无的缓存</h2>
+ * <p>它是「{@code executing}（是否已在 AE2 提交）」这条不变式的载体。
+ * 一旦丢失，调度器就会以为没有活动任务，然后在下一轮再提交一张 ——
+ * 而 AE2 那边同时跑着两单，两条账改同一份 ME 库存。
+ * 这与阶段 1 在 {@code QueuePlanner} 里修过的
+ * 「取消中不得 Execute」是同一类错误的两个入口，所以两边都必须守住。</p>
+ *
+ * <h2>{@link #submitGateOpen()} —— 阶段 2A 的硬门禁</h2>
+ * <p>阶段 2A <b>不开放真实合成提交</b>：还没有持久化产物缓冲区，
+ * 而 AE2 的 {@code CraftingCpuLogic#pushItems} 会忽略 {@code insertCraftedItems}
+ * 返回的未插入量并照样 {@code finishJob(true)}（源码注释自认可能丢物）。
+ * 所以本类提供一个<b>永久的、不可由玩家或配置文件打开的</b>门禁：
+ * {@link #SUBMIT_GATE_OPEN} 是 {@code static final boolean} 写死 {@code false}。
+ * 它<b>不是</b>配置项，也不读 {@code VoidCoreConfig} —— 只有阶段 2B 的
+ * 持久化产物接收方案通过验收后，才会由人改这一行常量并补充测试。</p>
+ *
+ * <h2>线程模型</h2>
+ * <p>非线程安全，只在服务端主线程使用（与 BE 的 tick、AE2 的网格回调同线程）。
+ * 所有对外返回的集合都是不可变副本，防止调用方在 tick 中途改动内部 map。</p>
+ */
+public final class CraftTicketRegistry {
+
+    /**
+     * 阶段 2A 的硬门禁：{@code false} = 永不向 AE2 提交真实合成单。
+     *
+     * <p><b>这是编译期常量，故意不读配置、不可由玩家或整合包打开。</b>
+     * 打开它需要先满足阶段 2B 的前置条件（持久化产物缓冲区 + 容量校验 +
+     * 部分插入 / 网络离线 / 区块卸载 / 服务器重启四类测试通过）。
+     * 把它做成常量而不是开关，是为了让「谁在什么时候放开了真实提交」
+     * 在版本历史里留下一条明确的 diff，而不是悄悄被某个配置文件翻转。</p>
+     *
+     * <p>即使有人把它改成 {@code true}，{@link #canAcceptSubmission()} 仍然会
+     * 在「已有活动单」时返回 {@code false} —— 两道闸门是独立的两条规则。</p>
+     */
+    private static final boolean SUBMIT_GATE_OPEN = false;
+
+    /** craftId → 单。按插入顺序迭代（诊断输出要稳定，避免同一状态打印出两种顺序）。 */
+    private final Map<UUID, CraftTicket> tickets = new LinkedHashMap<>();
+
+    /** 是否已有活动单的快速判据，避免每次线性扫描；与 {@link #tickets} 保持一致。 */
+    private boolean hasActive;
+
+    /**
+     * 当前是否已有活动单占用着槽位。
+     *
+     * <p>「活动」的口径是 {@link CraftTicket#occupiesSlot()}：状态为
+     * {@code SUBMITTED} / {@code CANCEL_REQUESTED}，<b>或者</b>玩家已点过取消。
+     * 后者单独列出来是因为状态可能在恢复时被置为 {@code UNKNOWN}，
+     * 但「玩家点了取消还没等到结果」这件事不能让调度器以为槽空了。</p>
+     */
+    public boolean hasActiveTicket() {
+        return hasActive;
+    }
+
+    /**
+     * 当前的唯一活动单；没有则 {@code null}。
+     *
+     * <p>全局至多一张（{@code AUTO_UPGRADE_QUEUE_DESIGN.md} §5.4 的串行策略）。
+     * 若内部因异常数据出现了多张，返回插入顺序最早的那张 —— 保守（更早的更可能是真的）。</p>
+     */
+    @Nullable
+    public CraftTicket activeTicket() {
+        if (!hasActive) {
+            return null;
+        }
+        for (CraftTicket t : tickets.values()) {
+            if (t.occupiesSlot()) {
+                return t;
+            }
+        }
+        // hasActive 与 tickets 不一致说明有人漏了重算。降级成「没有活动单」是危险的
+        // （会导致重复提交），所以这里反而要如实报告「不一致」——返回 null 但不动 hasActive，
+        // 让调用方下一次 contains 仍然为 true 从而不提交。重算由 recomputeActive 修正。
+        return null;
+    }
+
+    /**
+     * 是否允许向 AE2 提交**新的**合成单。
+     *
+     * <p>两道独立闸门，任一关闭即拒绝：</p>
+     * <ol>
+     *   <li>{@link #SUBMIT_GATE_OPEN}（阶段 2A 恒 {@code false}）；</li>
+     *   <li>没有活动单（串行策略）。</li>
+     * </ol>
+     *
+     * <p><b>调用方必须检查本方法，并且不得自己复制这两条判断</b> ——
+     * 复制出去就会有两个真相，而「以为可以提交」的代价是同时跑两单、两条账改同一份库存。</p>
+     */
+    public boolean canAcceptSubmission() {
+        return SUBMIT_GATE_OPEN && !hasActive;
+    }
+
+    /**
+     * 登记一张新提交的单。**只应在 {@link #canAcceptSubmission()} 为真时调用。**
+     *
+     * @return 同一 craftId 已存在时返回 {@code false} 且不覆盖（幂等：重放的回调不能改写身份）
+     * @throws IllegalStateException 在门禁关闭时被调用 —— 这是编程错误，不是可恢复情况。
+     *                               静默接受会让「阶段 2A 绝不产生真实合成」这条承诺失效，
+     *                               所以宁可炸在开发期。
+     */
+    public boolean register(CraftTicket ticket) {
+        Objects.requireNonNull(ticket, "ticket 不能为空");
+        if (!SUBMIT_GATE_OPEN) {
+            throw new IllegalStateException(
+                    "阶段 2A 的合成提交门禁是关闭的（SUBMIT_GATE_OPEN=false）。"
+                            + "真实提交需要先完成阶段 2B 的持久化产物接收方案。");
+        }
+        if (tickets.containsKey(ticket.craftId())) {
+            return false;
+        }
+        tickets.put(ticket.craftId(), ticket);
+        recomputeActive();
+        return true;
+    }
+
+    /**
+     * 从落盘数据恢复一张单。
+     *
+     * <p>与 {@link #register} 的区别：<b>不受门禁限制</b>。理由是它不发起任何 AE2
+     * 操作，只是把「上次已经提交过的那一单」重新登记进内存 ——
+     * 而这恰恰是防止重复提交的关键（恢复后 {@code hasActive} 为真，调度器就不会再提交）。</p>
+     *
+     * <p>恢复时状态一律先置 {@link CraftTicketState#UNKNOWN}：盘上的
+     * {@code done}/{@code canceled} 是保存瞬间的快照，不可信（见 {@link CraftTicket} 注释）。
+     * 真正的结论由 {@code CoreCraftingRequester} 在网格重连后通过 nexus 确认。</p>
+     *
+     * @return 同 craftId 已存在时返回 {@code false}（重复恢复是幂等的）
+     */
+    public boolean restore(CraftTicket persisted) {
+        Objects.requireNonNull(persisted, "persisted 不能为空");
+        if (tickets.containsKey(persisted.craftId())) {
+            return false;
+        }
+        tickets.put(persisted.craftId(), persisted.withState(CraftTicketState.UNKNOWN));
+        recomputeActive();
+        return true;
+    }
+
+    /**
+     * AE2 权威回调：任务状态变了。
+     *
+     * <p><b>必须幂等</b>：取消路径上 AE2 可能把同一条通知送达两次（见类注释第 1 条）。
+     * 重复到达时返回 {@code false}，且不改变任何状态。</p>
+     *
+     * <p>未知 craftId 也返回 {@code false}：那说明这是一条与本核心无关的通知
+     * （例如玩家手动合成的单，或另一个核心的队列），静默忽略是正确的 ——
+     * 绝不能因为收到一条陌生通知就凭空造出一张单。</p>
+     *
+     * @param craftId AE2 的 {@code getCraftingID()}
+     * @param newState 由 AE2 的 {@code isDone()} / {@code isCanceled()} 翻译而来
+     * @return 状态是否真的发生了推进
+     */
+    public boolean onStateChanged(UUID craftId, CraftTicketState newState) {
+        Objects.requireNonNull(craftId, "craftId 不能为空");
+        Objects.requireNonNull(newState, "newState 不能为空");
+
+        CraftTicket current = tickets.get(craftId);
+        if (current == null) {
+            return false;   // 不是我们的单
+        }
+        // 幂等：终局状态不回头，重复通知不改任何东西。
+        // 特别是「已 DONE 又收到 CANCELED」这种乱序（理论上不该有，但回调可能重复），
+        // 不能让已经完成的一单被改写成取消 —— 否则它的材料账会被又算一遍。
+        if (current.state().isTerminal()) {
+            return false;
+        }
+        if (current.state() == newState) {
+            return false;
+        }
+        tickets.put(craftId, current.withState(newState));
+        recomputeActive();
+        return true;
+    }
+
+    /**
+     * 标记「玩家已请求取消」。
+     *
+     * <p>状态推进到 {@link CraftTicketState#CANCEL_REQUESTED}，但<b>不</b>移除这张单 ——
+     * 它仍然占用活动槽，直到 AE2 权威回调给出终局结论
+     * （{@code AUTO_UPGRADE_QUEUE_DESIGN.md} §6.2 的铁律）。
+     * 真正调用 {@code link.cancel()} 的是 AE2 适配层，不是本类。</p>
+     *
+     * @return 是否真的改变了状态（没有活动单 / 已请求过 / 已终局 时为 {@code false}）
+     */
+    public boolean requestCancel(@Nullable UUID craftId) {
+        if (craftId == null) {
+            // 没指定就取消当前活动单：这是 `queue remove` 的语义。
+            CraftTicket active = activeTicket();
+            if (active == null) {
+                return false;
+            }
+            craftId = active.craftId();
+        }
+        CraftTicket current = tickets.get(craftId);
+        if (current == null || current.state().isTerminal() || current.cancelRequested()) {
+            return false;
+        }
+        tickets.put(craftId, current.requestCancel());
+        recomputeActive();
+        return true;
+    }
+
+    /**
+     * AE2 侧已确认终局后，把这张单从登记表里移除。
+     *
+     * <p>只在 {@link CraftTicketState#isTerminal()} 时允许移除：否则会出现
+     * 「AE2 那边还跑着，我这边已经把活动槽清空了」——
+     * 下一轮调度就会再提交一张，两单并行。
+     *
+     * @return 是否移除成功
+     */
+    public boolean retire(UUID craftId) {
+        if (craftId == null) {
+            return false;
+        }
+        CraftTicket current = tickets.get(craftId);
+        if (current == null) {
+            return false;
+        }
+        if (!current.state().isTerminal()) {
+            return false;   // 还活着 / 状态未知：不许移除
+        }
+        tickets.remove(craftId);
+        recomputeActive();
+        return true;
+    }
+
+    /** 全部单（不可变副本，按登记顺序）。诊断与落盘用。 */
+    public List<CraftTicket> allTickets() {
+        return List.copyOf(tickets.values());
+    }
+
+    /** 清空（服务器停止 / 世界卸载时用；正常路径靠 {@link #retire}）。 */
+    public void clear() {
+        tickets.clear();
+        hasActive = false;
+    }
+
+    /** 供日志：一行描述当前活动单，或「无」。 */
+    public String describe() {
+        CraftTicket active = activeTicket();
+        if (active == null) {
+            return tickets.isEmpty() ? "无合成单" : "无活动单（残留 " + tickets.size() + " 张终局单）";
+        }
+        return active.describe();
+    }
+
+    /**
+     * 重算 {@link #hasActive}。
+     *
+     * <p>抽成独立方法而不是在每个变更点内联，是为了让「新增一个改变 tickets 的方法时
+     * 忘记重算」变成一次显式的遗漏（只可能漏一次，不会就此长期错下去）。</p>
+     */
+    private void recomputeActive() {
+        hasActive = false;
+        for (CraftTicket t : tickets.values()) {
+            if (t.occupiesSlot()) {
+                hasActive = true;
+                return;
+            }
+        }
+    }
+
+    /**
+     * 诊断：内部一致性自检。
+     *
+     * <p>返回不一致的描述列表（空 = 一致）。只给测试与调试命令用 ——
+     * 生产路径不该依赖它，因为一个自检失败的注册表已经不可信了，
+     * 正确做法是按 {@link #describe()} 打日志并保守地不提交。</p>
+     */
+    public List<String> selfCheck() {
+        List<String> problems = new ArrayList<>();
+        int expectedActive = 0;
+        Map<String, Integer> byNode = new LinkedHashMap<>();
+        for (CraftTicket t : tickets.values()) {
+            if (t.occupiesSlot()) {
+                expectedActive++;
+                byNode.merge(t.nodeId(), 1, Integer::sum);
+            }
+        }
+        if (expectedActive > 1) {
+            problems.add("同时存在 " + expectedActive + " 张活动单，" + byNode
+                    + "：违反「一台核心最多一单」的串行策略");
+        }
+        if (hasActive != (expectedActive > 0)) {
+            problems.add("hasActive=" + hasActive + " 但实际活动单数=" + expectedActive);
+        }
+        return List.copyOf(problems);
+    }
+}

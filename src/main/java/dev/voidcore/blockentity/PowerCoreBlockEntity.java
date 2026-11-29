@@ -199,6 +199,40 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     private UpgradeLevels levels = UpgradeLevels.empty();
 
     /**
+     * 自动升级队列的调度容器（阶段 1 交付的纯 JDK 内核）。
+     *
+     * <p>它是<b>玩家的待办清单</b>，不含任何 AE2 / MC 类型。
+     * 队列存在核心而非终端（{@code AUTO_UPGRADE_QUEUE_DESIGN.md} §8.1）：
+     * 终端可能丢失、可能有多把、可能跨维度，而队列属于核心。</p>
+     */
+    private final dev.voidcore.upgrade.queue.UpgradeQueue upgradeQueue =
+            new dev.voidcore.upgrade.queue.UpgradeQueue();
+
+    /**
+     * 活动合成单的登记表（阶段 2A 交付）。
+     *
+     * <p>它是「AE2 那边到底有没有一单在跑」的唯一真相来源，也是
+     * 「取消要两段式」的载体。纯 JDK，可测。</p>
+     */
+    private final dev.voidcore.upgrade.queue.craft.CraftTicketRegistry craftTickets =
+            new dev.voidcore.upgrade.queue.craft.CraftTicketRegistry();
+
+    /**
+     * AE2 合成请求方（阶段 2A 交付）。
+     *
+     * <p><b>必须在构造器里创建并 {@code addService} 注册</b>：已核验
+     * {@code ManagedGridNode#addService} 在 {@code create()} 之后调用会直接抛
+     * {@code IllegalStateException("The node has already been initialized")}
+     * （{@code ManagedGridNode.java:316-332}），而 {@code create()} 发生在
+     * {@code AENetworkedBlockEntity#onReady()} 里。生产范例
+     * {@code ExportBusPart:84-88} / {@code InterfaceLogic:115} 也都在构造器注册。</p>
+     *
+     * <p>两个 {@code Supplier} 都指向本对象的实例方法，所以必须在构造器末尾
+     * （所有字段初始化完之后）才创建它 —— 否则回调可能读到未初始化的字段。</p>
+     */
+    private final dev.voidcore.upgrade.queue.craft.CoreCraftingRequester craftingRequester;
+
+    /**
      * 读档时发现旧格式等级（{@code "upg"} 的 {@code int[]}）就原样记下，写档时再搬回去
      * （M2-006，契约 §2.4「迁移后保留旧键不删」）。
      *
@@ -316,6 +350,23 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // PLAN §6.1A 第 1 条：不自耗电；清空 flag → 不要求频道（发电设备像能量接受器）。
         // 若 D 环编译失败于空参 setFlags()，删除该调用即可（默认即无 flag），行为不变。
         getMainNode().setIdlePowerUsage(0.0D).setFlags();
+
+        // ---- 阶段 2A：注册 AE2 合成请求方 ----
+        //
+        // 【时机是硬约束，不能挪到 onReady()】
+        // ManagedGridNode#addService 在 create() 之后调用会抛 IllegalStateException
+        // （ManagedGridNode.java:316-332 的 getInitData() 检查），而 create() 发生在
+        // 基类 AENetworkedBlockEntity#onReady() 里。所以只能在这里 —— 构造器末尾。
+        //
+        // 三个 Supplier 都指向本对象的实例方法，此时 levels / craftTickets 等字段
+        // 已初始化完毕，可以安全读取。
+        this.craftingRequester = new dev.voidcore.upgrade.queue.craft.CoreCraftingRequester(
+                this.craftTickets,
+                () -> getMainNode().getGrid(),
+                () -> appeng.api.networking.security.IActionSource.ofMachine(this),
+                this::getActionableNode);
+        getMainNode().addService(
+                appeng.api.networking.crafting.ICraftingRequester.class, this.craftingRequester);
     }
 
     // ---- tick（§5.3 第 1–9 步 + §5.6 第 10 步）--------------------------------------------
@@ -958,6 +1009,13 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // M2-005：面配置已删除（固定「顶面进、四周出」）。这里**什么都不写**，
         // 旧存档里遗留的 "sides" 键在 loadTag 里被显式忽略（不再读取），
         // 不报错也不迁移 —— 它已经没有任何语义了。
+
+        // ---- 阶段 2A：合成单的 link 与 sidecar ----
+        //
+        // 只有 link 会被 AE2 用来重建 nexus 关联；sidecar（nodeId/itemId/amount）
+        // 是 AE2 完全不认识的「这单是给哪个队列项的」，必须我们记。
+        // 没有这张单时不写键（新档 / 从没合成过），保持零字节产生。
+        this.craftingRequester.saveToTag(tag);
     }
 
     @Override
@@ -1017,6 +1075,18 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // M2-005：旧存档里的 "sides" 键已被忽略 —— 面语义改成固定的「顶面进、四周出」，
         // 玩家不再配置，所以这个键读进来也没有去处。刻意**不删**旧键、也不报错：
         // 万一玩家降级回旧版本，旧代码仍能读到它（虽然值已无意义），不会崩。
+
+        // ---- 阶段 2A：恢复合成单（必须先于任何新提交）----
+        //
+        // 【顺序是硬约束】AUTO_UPGRADE_QUEUE_DESIGN.md 的串行策略要求
+        // 「先恢复旧 link，再允许队列提交新任务」。若反了，区块重载后的头几 tick 里
+        // 旧任务还没重挂进 AE2 的 nexus，调度器却以为活动槽是空的，
+        // 于是提交第二单 —— 两单并行、两笔账改同一份 ME 库存。
+        //
+        // 恢复出来的单状态一律置 UNKNOWN（盘上的 done/canceled 是保存瞬间的快照，
+        // 且 nexus 关联不持久化），但它仍占用活动槽，所以调度器不会重复提交。
+        // 真正的结论由 AE2 在网格重连后通过 jobStateChange 给出。
+        this.craftingRequester.restoreFromTag(tag);
     }
 
     /**
