@@ -72,7 +72,7 @@ public record FactorContribution(
         return new FactorContribution(factor, rule, effective, sourceId);
     }
 
-    /** 便于日志：{@code voidcore:output.base +0.5 (upgrade:...)}。 */
+    /** 便于日志：{@code voidcore:output.max_void_energy +0.5 (upgrade:...)}。 */
     public String describe() {
         return this.factor + " " + this.rule.id() + " " + this.value + " (" + this.sourceId + ")";
     }

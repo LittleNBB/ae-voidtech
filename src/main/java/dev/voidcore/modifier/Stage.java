@@ -27,7 +27,7 @@ public enum Stage {
     /** ③ 当前联系度追随（{@code contact.rise_min} / {@code rise_ticks} / {@code decay_ticks}）。 */
     CONTACT_FOLLOW("contact_follow", "联系度追随"),
 
-    /** ④ AE / FE 输出（{@code output.base} / {@code multiplier_bonus} / {@code contact_exp}）。 */
+    /** ④ AE / FE 输出（{@code output.max_void_energy} / {@code contact_curve_k} / {@code contact_bonus} / {@code efficiency} / {@code multiplier_bonus} / {@code base_ae}）。 */
     OUTPUT("output", "能量输出"),
 
     /**

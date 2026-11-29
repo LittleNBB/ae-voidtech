@@ -88,12 +88,13 @@ class FactorMergerTest {
         @Test
         @DisplayName("MULTIPLY：多来源连乘（每项按 1+v 放大）")
         void multiplyCompounds() {
-            // output.base 默认 256，允许 MULTIPLY
+            // output.max_void_energy 默认 256，允许 MULTIPLY
+            // （2026-11-29 旧名 output.base 已改名，本测试用常量所以自动跟随）
             FactorMerger.Result r = FactorMerger.merge(List.of(
-                    c(FactorRegistry.OUTPUT_BASE, MergeRule.MULTIPLY, 0.5, "a"),
-                    c(FactorRegistry.OUTPUT_BASE, MergeRule.MULTIPLY, 0.5, "b")));
+                    c(FactorRegistry.OUTPUT_MAX_VOID_ENERGY, MergeRule.MULTIPLY, 0.5, "a"),
+                    c(FactorRegistry.OUTPUT_MAX_VOID_ENERGY, MergeRule.MULTIPLY, 0.5, "b")));
             // 256 × 1.5 × 1.5 = 576
-            assertEquals(576.0D, r.get(FactorRegistry.OUTPUT_BASE), 1.0E-9D);
+            assertEquals(576.0D, r.get(FactorRegistry.OUTPUT_MAX_VOID_ENERGY), 1.0E-9D);
         }
 
         @Test
@@ -234,7 +235,7 @@ class FactorMergerTest {
         @Test
         @DisplayName("MULTIPLY：value ^ level（复利）")
         void multiplyScalesExponentially() {
-            var c3 = FactorContribution.forLevel(FactorRegistry.OUTPUT_BASE,
+            var c3 = FactorContribution.forLevel(FactorRegistry.OUTPUT_MAX_VOID_ENERGY,
                     MergeRule.MULTIPLY, 1.5, 3, "node");
             assertNotNull(c3);
             // 1.5^3 = 3.375
@@ -271,9 +272,9 @@ class FactorMergerTest {
         @Test
         @DisplayName("level <= 0 → 不产生贡献（没买的节点不该有影响）")
         void zeroLevelContributesNothing() {
-            assertNull(FactorContribution.forLevel(FactorRegistry.OUTPUT_BASE,
+            assertNull(FactorContribution.forLevel(FactorRegistry.OUTPUT_MAX_VOID_ENERGY,
                     MergeRule.MULTIPLY, 1.5, 0, "node"));
-            assertNull(FactorContribution.forLevel(FactorRegistry.OUTPUT_BASE,
+            assertNull(FactorContribution.forLevel(FactorRegistry.OUTPUT_MAX_VOID_ENERGY,
                     MergeRule.MULTIPLY, 1.5, -1, "node"));
         }
     }
@@ -303,7 +304,7 @@ class FactorMergerTest {
             List<FactorContribution> input = List.of(
                     c(FactorRegistry.THROUGHPUT_BASE, MergeRule.ADD, 2.0),
                     c(FactorRegistry.THROUGHPUT_BASE, MergeRule.MULTIPLY, 0.5),
-                    c(FactorRegistry.OUTPUT_BASE, MergeRule.MULTIPLY, 0.1));
+                    c(FactorRegistry.OUTPUT_MAX_VOID_ENERGY, MergeRule.MULTIPLY, 0.1));
             FactorMerger.Result a = FactorMerger.merge(input);
             FactorMerger.Result b = FactorMerger.merge(input);
             assertEquals(a.values(), b.values(), "同样输入必须给出同样结果");

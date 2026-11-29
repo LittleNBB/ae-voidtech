@@ -112,7 +112,7 @@ public record FactorDef(
         return clamped;
     }
 
-    /** 便于日志：{@code voidcore:output.base [DOUBLE, OUTPUT, MULTIPLY]}。 */
+    /** 便于日志：{@code voidcore:output.max_void_energy [DOUBLE, OUTPUT, MULTIPLY]}。 */
     public String shortName() {
         return this.id;
     }

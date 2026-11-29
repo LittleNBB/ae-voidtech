@@ -267,12 +267,21 @@ class CalculationContextGoldenTest {
     @Test
     @DisplayName("FactorRegistry 的因子数与 Context 的因子字段数匹配（加因子时提醒同步）")
     void factorCountMatchesContextFields() {
-        // Context 有 19 个组件：13 个因子 + 4 个运行期状态 + 2 个 legacy 等级 + traces
+        // Context 有 20 个组件：13 个因子 + 4 个运行期状态 + 2 个 legacy 等级 + traces
+        //
+        // ⚠ 本轮（注册表扩充）两者故意不同步：注册表从 13 变为 16 ——
+        // 删 output.contact_exp（−1）、加 contact_curve_k / contact_bonus /
+        // efficiency / base_ae（+4），改名 output.base → max_void_energy 不改数量。
+        // 但 CalculationContext 尚未消费新因子 —— 那是 Step 3a 的事，本轮零消费。
+        // 所以组件数保持 20 不变、因子数变成 16。这正是「注册表与消费层解耦」的体现：
+        // 声明新因子不需要立刻动 Context，反之亦然。
         int contextComponents = CalculationContext.class.getRecordComponents().length;
         assertEquals(20, contextComponents,
                 "CalculationContext 的组件数变了。若你加了因子，请同时更新 FactorRegistry "
                         + "与本测试的期望值，并确认 fromLegacy 把新字段搬进来。");
-        assertEquals(13, FactorRegistry.count(),
-                "FactorRegistry 注册的因子数变了。请同步更新本测试与文档 §2.4。");
+        assertEquals(16, FactorRegistry.count(),
+                "FactorRegistry 注册的因子数变了。13 − 1（删 output.contact_exp）"
+                        + " + 4（新增 contact_curve_k / contact_bonus / efficiency / base_ae）"
+                        + " = 16。请同步更新本测试与文档 §2.4。");
     }
 }
