@@ -182,6 +182,10 @@ public final class CraftTicketRegistry {
      * （例如玩家手动合成的单，或另一个核心的队列），静默忽略是正确的 ——
      * 绝不能因为收到一条陌生通知就凭空造出一张单。</p>
      *
+     * <p><b>ORPHANED 不接受自动改写</b>：它只能由玩家人工解除。若这里允许
+     * 「AE2 后来发了回调 → 自动离开孤儿态」，那人工裁决就形同虚设，
+     * 而玩家可能已经按「这单丢了」做过处理。自动诊断与人工放弃必须分离。</p>
+     *
      * @param craftId AE2 的 {@code getCraftingID()}
      * @param newState 由 AE2 的 {@code isDone()} / {@code isCanceled()} 翻译而来
      * @return 状态是否真的发生了推进
@@ -200,12 +204,83 @@ public final class CraftTicketRegistry {
         if (current.state().isTerminal()) {
             return false;
         }
+        // 孤儿态只由玩家人工解除；AE2 迟到（或重复）的回调不得替它做决定。
+        if (current.state() == CraftTicketState.ORPHANED) {
+            return false;
+        }
         if (current.state() == newState) {
             return false;
         }
         tickets.put(craftId, current.withState(newState));
         recomputeActive();
         return true;
+    }
+
+    /**
+     * 自动诊断：在<b>诊断前提满足</b>的前提下，把仍无结论的单标记为孤儿。
+     *
+     * <p>这是「自动诊断」与「人工放弃」分离的落点：本方法<b>只做隔离</b>，
+     * 不释放活动槽、不提交下一单、不改变队列中的任何一项 —— 它只是把状态
+     * 从 {@link CraftTicketState#UNKNOWN} 推进到 {@link CraftTicketState#ORPHANED}，
+     * 让界面能说清「这单需要你处理」。</p>
+     *
+     * <p><b>前提检查是本方法的全部价值所在</b>。{@code preconditionsMet} 为
+     * {@code false} 时，本方法<b>什么都不做</b>：那时「恢复不了」的原因
+     * 可能是网格还没连上 / 区块还没加载 / 服务还没注册，而不是任务真的没了。
+     * 把「还没轮到」判成孤儿，等于给玩家一个假的告警，还可能诱发他去做
+     * 一次并不必要的「确认孤儿」高风险操作。</p>
+     *
+     * @param preconditionsMet 诊断前提是否全部满足（网格可用 + 服务已注册 + 恢复已执行）
+     * @return 本次被新标记为孤儿的单（空 = 什么都没做）
+     */
+    public List<CraftTicket> diagnoseOrphans(boolean preconditionsMet) {
+        if (!preconditionsMet) {
+            return List.of();   // 前提不足：保持 UNKNOWN，绝不据此判孤儿
+        }
+        List<CraftTicket> newlyOrphaned = new ArrayList<>();
+        for (Map.Entry<UUID, CraftTicket> e : List.copyOf(tickets.entrySet())) {
+            CraftTicket t = e.getValue();
+            if (t.state() != CraftTicketState.UNKNOWN) {
+                continue;   // 只在 UNKNOWN 上升级：SUBMITTED/CANCEL_REQUESTED 还在等回调
+            }
+            CraftTicket orphaned = t.withState(CraftTicketState.ORPHANED);
+            tickets.put(e.getKey(), orphaned);
+            newlyOrphaned.add(orphaned);
+        }
+        if (!newlyOrphaned.isEmpty()) {
+            recomputeActive();
+        }
+        return List.copyOf(newlyOrphaned);
+    }
+
+    /**
+     * 人工解除孤儿状态（{@code /voidcore queue acknowledge-orphan}）。
+     *
+     * <p><b>⚠ 高风险操作。</b>它<b>不</b>代表 AE2 已确认取消，也<b>不</b>保证
+     * 那一单在 AE2 里真的没了 —— 它只表示「玩家已经检查过 AE2 网络中的实际情况，
+     * 并接受可能存在重复任务的风险」。</p>
+     *
+     * <p>本方法把张单从登记表里<b>移除</b>（从而释放活动槽），返回被移除的单供
+     * 调用方写审计日志。为什么不改成 {@link CraftTicketState#CANCELED}：
+     * 那会让未来的日志看起来像「AE2 确认取消了」，是伪造事实。
+     * 移除 = 「我方不再跟踪它」，这才是诚实的表述。</p>
+     *
+     * @return 被解除的单；craftId 不在表里或不是孤儿态时返回 {@code null}
+     */
+    @Nullable
+    public CraftTicket acknowledgeOrphan(UUID craftId) {
+        if (craftId == null) {
+            return null;
+        }
+        CraftTicket current = tickets.get(craftId);
+        if (current == null || current.state() != CraftTicketState.ORPHANED) {
+            // 只允许解除真正的孤儿。对 SUBMITTED/UNKNOWN 用这个命令
+            // 等于给了一条绕过两段式取消的后门，必须拒绝。
+            return null;
+        }
+        tickets.remove(craftId);
+        recomputeActive();
+        return current;
     }
 
     /**

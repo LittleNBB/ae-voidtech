@@ -218,6 +218,16 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             new dev.voidcore.upgrade.queue.craft.CraftTicketRegistry();
 
     /**
+     * 本地持久化产物缓冲区（阶段 2B）。
+     *
+     * <p>承接 ME 网络没能收下的合成产物。存在理由：AE2 的
+     * {@code CraftingCpuLogic#pushItems} 忽略 {@code insertCraftedItems} 的返回值
+     * 并照样完成任务，未插入部分会被丢弃且不重试。所以我们必须在那一次调用里接住。</p>
+     */
+    private final dev.voidcore.upgrade.queue.craft.CraftIngestBuffer ingestBuffer =
+            new dev.voidcore.upgrade.queue.craft.CraftIngestBuffer();
+
+    /**
      * AE2 合成请求方（阶段 2A 交付）。
      *
      * <p><b>必须在构造器里创建并 {@code addService} 注册</b>：已核验
@@ -362,6 +372,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 已初始化完毕，可以安全读取。
         this.craftingRequester = new dev.voidcore.upgrade.queue.craft.CoreCraftingRequester(
                 this.craftTickets,
+                this.ingestBuffer,
                 () -> getMainNode().getGrid(),
                 () -> appeng.api.networking.security.IActionSource.ofMachine(this),
                 this::getActionableNode);
@@ -385,6 +396,18 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     }
 
     private void tickServer() {
+        // ---- 阶段 2B：产物缓冲区转存 ----
+        //
+        // 放在 tick 最前面，不是随手选的位置：
+        //   ① 缓冲区里的物品属于「已经到手但还没进网」，越早转存越好 ——
+        //      它们占着容量，而容量是提交新单的准入门槛（canReserveFor）。
+        //   ② 必须在任何可能读取容量的逻辑之前跑，否则「刚转存出去的空间」
+        //      会晚一 tick 才被看到。
+        //
+        // 本方法是幂等的：网络离线时直接返回、不扣账；部分插入时只扣成功的部分。
+        // 因此每 tick 调用的代价可控，且不会重复产生物品。
+        this.craftingRequester.flushIngestBuffer();
+
         // 每 tick 取一次 config 快照（只取非输出侧字段：联系度映射、追随、吞吐基线）。
         // M2-059 Step 3a：不再经 applyEffects 折算——输出侧全部由因子承载。
         VoidCoreConfig.Params params = VoidCoreConfig.Params.fromConfig();

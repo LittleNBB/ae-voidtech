@@ -99,6 +99,18 @@ public final class CoreCraftingRequester implements ICraftingRequester {
     private static final String NBT_CANCEL_REQUESTED = "cancelRequested";
 
     /**
+     * 产物缓冲区的落盘键（阶段 2B）。
+     *
+     * <p>与合成单分开存：缓冲区是「物品」，单是「任务」，两者的生命周期不同 ——
+     * 单可以结束并被 retire，而缓冲区里的物品可能跨越多张单才转存完。</p>
+     */
+    private static final String NBT_BUFFER = "voidcoreIngestBuffer";
+    private static final String NBT_BUFFER_ITEMS = "items";
+    private static final String NBT_BUFFER_ITEM = "item";
+    private static final String NBT_BUFFER_AMOUNT = "amount";
+    private static final String NBT_BUFFER_CAPACITY = "capacity";
+
+    /**
      * craftId → AE2 的 link 对象。
      *
      * <p><b>为什么必须持有真实 link 对象</b>：{@link #getRequestedJobs()} 要把它交回
@@ -116,6 +128,15 @@ public final class CoreCraftingRequester implements ICraftingRequester {
 
     /** 纯 JDK 的状态账本。判定逻辑全在它里面。 */
     private final CraftTicketRegistry registry;
+
+    /**
+     * 本地持久化产物缓冲区（阶段 2B）。
+     *
+     * <p>它承接「ME 网络没能收下」的合成产物。存在理由与全部语义见
+     * {@link CraftIngestBuffer} 的类注释 —— 一句话：AE2 不会重试部分插入，
+     * 所以我们必须在那一次 {@code insertCraftedItems} 里就把物品接住。</p>
+     */
+    private final CraftIngestBuffer ingestBuffer;
 
     /**
      * 取网格的钩子（真实实现是 {@code core.getMainNode().getGrid()}）。
@@ -146,10 +167,12 @@ public final class CoreCraftingRequester implements ICraftingRequester {
     private final java.util.function.Supplier<@Nullable IGridNode> nodeSupplier;
 
     public CoreCraftingRequester(CraftTicketRegistry registry,
+                                 CraftIngestBuffer ingestBuffer,
                                  java.util.function.Supplier<@Nullable IGrid> gridSupplier,
                                  java.util.function.Supplier<IActionSource> sourceSupplier,
                                  java.util.function.Supplier<@Nullable IGridNode> nodeSupplier) {
         this.registry = java.util.Objects.requireNonNull(registry, "registry 不能为空");
+        this.ingestBuffer = java.util.Objects.requireNonNull(ingestBuffer, "ingestBuffer 不能为空");
         this.gridSupplier = java.util.Objects.requireNonNull(gridSupplier, "gridSupplier 不能为空");
         this.sourceSupplier = java.util.Objects.requireNonNull(sourceSupplier, "sourceSupplier 不能为空");
         this.nodeSupplier = java.util.Objects.requireNonNull(nodeSupplier, "nodeSupplier 不能为空");
@@ -233,40 +256,86 @@ public final class CoreCraftingRequester implements ICraftingRequester {
         }
 
         // ---- ② MODULATE：真正落网 ----
+        //
+        // 目标：**尽可能接住全部**。顺序是「先网络、后缓冲区」，
+        // 合计接住量不足时记录真实缺口。
+        String itemKey = keyOf(what);
+
         IGrid grid = gridSupplier.get();
-        if (grid == null) {
-            // 网格断开。如实返回 0：谎报会让日志失真，而且我们手上没有任何实体
-            // 能暂存这些物品（2A 无缓冲区）。ERROR 是为了让 2B 的缓冲区有据可查。
-            VoidCore.LOGGER.error(
-                    "[voidcore] 队列合成产物无法接收：ME 网格不可用，AE2 将丢弃 {} x {}",
-                    amount, what);
-            return 0L;
+        long inserted = 0L;
+        if (grid != null) {
+            try {
+                inserted = grid.getStorageService().getInventory()
+                        .insert(what, amount, Actionable.MODULATE, sourceSupplier.get());
+            } catch (RuntimeException e) {
+                // 存储层抛异常不能穿出到 AE2 的 tick（会打断整个 CPU 逻辑）。
+                // 按「网络一个都没收」处理，然后走缓冲区 —— 物品仍然不丢。
+                VoidCore.LOGGER.error(
+                        "[voidcore] 队列合成产物插入 ME 网络时抛异常，改走本地缓冲区：{}", what, e);
+                inserted = 0L;
+            }
+        } else {
+            // 网格断开：这是**正常可恢复**状态（线缆被拆、区块卸载）。
+            // 全部进缓冲区，等网络恢复后转存 —— 这正是缓冲区存在的理由之一。
+            VoidCore.LOGGER.info(
+                    "[voidcore] ME 网格不可用，合成产物 {} 件先存入本地缓冲区：{}", amount, what);
         }
+        inserted = Math.max(0L, Math.min(inserted, amount));
 
-        long inserted;
-        try {
-            inserted = grid.getStorageService().getInventory()
-                    .insert(what, amount, Actionable.MODULATE, sourceSupplier.get());
-        } catch (RuntimeException e) {
-            // 存储层抛异常时不能让它穿出到 AE2 的 tick 里（会打断整个 CPU 逻辑）。
-            // 记录后按「一个都没收」处理 —— 这是最诚实的报告。
-            VoidCore.LOGGER.error(
-                    "[voidcore] 队列合成产物插入 ME 网络时抛异常，AE2 将丢弃 {} x {}",
-                    amount, what, e);
-            return 0L;
-        }
-
-        if (inserted < amount) {
-            // 这条 ERROR 是阶段 2B 的验收目标：缓冲区完成后它应当消失。
-            VoidCore.LOGGER.error(
-                    "[voidcore] 队列合成产物部分插入失败：{}/{} 未入网（AE2 会丢弃这部分，"
-                            + "阶段 2B 的持久化缓冲区将解决此问题）",
-                    amount - inserted, what);
+        long leftover = amount - inserted;
+        long buffered = 0L;
+        if (leftover > 0L) {
+            // 【阶段 2B 的核心】未插入部分全部进本地持久化缓冲区。
+            //
+            // AE2 忽略我们的返回值并照样 finishJob(true)（源码自认可能丢物），
+            // 所以它不会重试。我们必须在这一次调用里就把剩下的接住，
+            // 否则那部分就真的蒸发了。
+            buffered = ingestBuffer.accept(itemKey, leftover);
+            if (buffered < leftover) {
+                // 连缓冲区也装不下：这是**真正的丢物**。此时无论做什么都救不回来，
+                // 只能如实记录缺口。这种情形本应由提交前的容量预留校验挡住
+                // （canReserve），走到这里说明预留判断与实际不符 —— 是数据异常。
+                VoidCore.LOGGER.error(
+                        "[voidcore] 队列合成产物无法完整接收：{}/{} 既未入网也超出缓冲区容量"
+                                + "（缓冲区 {}）。这部分将被 AE2 丢弃。"
+                                + "这说明提交前的容量预留校验失效，请报告此日志",
+                        leftover - buffered, what, ingestBuffer.describe());
+            } else {
+                VoidCore.LOGGER.info(
+                        "[voidcore] 合成产物部分入网（{}），其余 {} 件已存入本地缓冲区：{}",
+                        inserted, buffered, what);
+            }
         }
         // 刻意不在这里推进 registry 状态：完成判定属于 jobStateChange。
         // 见类注释第 3 条约束。
-        return Math.max(0L, Math.min(inserted, amount));
+        //
+        // 返回值语义：返回到手总量（入网 + 缓冲）。这不是「骗 AE2」——
+        // 那些物品确实被我们接住了，只是暂时存在核心缓冲区里而不是网络里。
+        return Math.max(0L, Math.min(inserted + buffered, amount));
     }
+
+    /**
+     * 把 AE2 的 {@link AEKey} 转成本项目缓冲区用的字符串键。
+     *
+     * <p>用 {@code AEItemKey#toStack} 拿一个 {@code ItemStack} 再取注册名，
+     * 而不是 {@code toString()}：后者在带 NBT / 组件的物品上会给出不稳定格式，
+     * 而缓冲区的键必须是<b>跨存档稳定</b>的（它进 NBT）。</p>
+     *
+     * <p>非物品 key（流体等）返回其 {@code toString()}：本队列目前只合成物品，
+     * 但返回一个可读的键比返回 null 更好 —— 至少它会在诊断里显示出来，
+     * 而不是变成一个空指针。</p>
+     */
+    private static String keyOf(AEKey what) {
+        if (what instanceof AEItemKey itemKey) {
+            var stack = itemKey.toStack(1);
+            if (!stack.isEmpty()) {
+                return net.minecraft.core.registries.BuiltInRegistries.ITEM
+                        .getKey(stack.getItem()).toString();
+            }
+        }
+        return String.valueOf(what);
+    }
+
 
     /**
      * AE2 的权威状态回调：任务从「进行中」变成「完成」或「取消」。
@@ -335,6 +404,103 @@ public final class CoreCraftingRequester implements ICraftingRequester {
     }
 
     // ---------------------------------------------------------------------------------------
+    // 产物缓冲区的转存（阶段 2B）
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * 把缓冲区里的产物转存回 ME 网络。**应当每 tick 调用一次。**
+     *
+     * <p>转存的顺序与「防重复插入」的机制全在 {@link CraftIngestBuffer#flush} 里：
+     * 只扣「实际插入成功」的量，没进去的原样留着下次再试。本方法只负责
+     * 「把字符串 id 解析回 AEKey 并真的插进网络」这一件必须碰 AE2 的事。</p>
+     *
+     * <p>网格不可用时<b>直接返回</b>，不消耗任何账目 —— 缓冲区内容原样等待。
+     * 这是「网络离线不丢物」的实现点。</p>
+     *
+     * @return 本次实际转存出去的件数（{@code 0} = 没有可转存的 / 网络不可用）
+     */
+    public long flushIngestBuffer() {
+        if (ingestBuffer.isEmpty()) {
+            return 0L;
+        }
+        IGrid grid = gridSupplier.get();
+        if (grid == null) {
+            return 0L;   // 离线：留着，等恢复
+        }
+
+        long[] total = {0L};
+        List<CraftIngestBuffer.Flushed> flushed = ingestBuffer.flush((itemId, want) -> {
+            AEItemKey key = resolveItemKey(itemId);
+            if (key == null) {
+                // 解析不出来（物品被移除 / id 写错）：返回 0 让它留在账上。
+                // 不主动丢弃 —— 一个装不回去的物品也应该让玩家看见，而不是悄悄消失。
+                VoidCore.LOGGER.warn(
+                        "[voidcore] 缓冲区里的物品 id 无法解析，保持原样：{}", itemId);
+                return 0L;
+            }
+            try {
+                long inserted = grid.getStorageService().getInventory()
+                        .insert(key, want, Actionable.MODULATE, sourceSupplier.get());
+                total[0] += Math.max(0L, Math.min(inserted, want));
+                return inserted;
+            } catch (RuntimeException e) {
+                VoidCore.LOGGER.error(
+                        "[voidcore] 缓冲区转存时插入 ME 网络失败（{}），下次再试", itemId, e);
+                return 0L;
+            }
+        });
+
+        if (!flushed.isEmpty()) {
+            VoidCore.LOGGER.debug("[voidcore] 缓冲区转存 {} 条：{}", flushed.size(), flushed);
+        }
+        return total[0];
+    }
+
+    /**
+     * 把字符串 item id 解析成 {@link AEItemKey}。
+     *
+     * <p>用 {@code ResourceLocation.tryParse} + {@code BuiltInRegistries.ITEM.get}：
+     * 解析失败返回 {@code null} 而不是抛异常 —— 缓冲区里存着一个已经不存在的物品 id
+     * 是可能的（整合包改过），那不该让整个转存循环崩掉。</p>
+     */
+    @Nullable
+    private static AEItemKey resolveItemKey(String itemId) {
+        var rl = net.minecraft.resources.ResourceLocation.tryParse(itemId);
+        if (rl == null) {
+            return null;
+        }
+        var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.get(rl);
+        if (item == null || item == net.minecraft.world.item.Items.AIR) {
+            return null;
+        }
+        return AEItemKey.of(item);
+    }
+
+    /** 供 {@code QueueContext} / 诊断命令用：缓冲区当前状态。 */
+    public CraftIngestBuffer ingestBuffer() {
+        return ingestBuffer;
+    }
+
+    /**
+     * 提交前的容量预留校验（阶段 2B 的准入门槛之一）。
+     *
+     * <p>AE2 是在任务<b>跑到最后</b>才投交付物的，那时若缓冲区装不下就已经晚了
+     * （AE2 会丢弃）。所以必须在 {@code submitJob} 之前确认
+     * 「缓冲区剩余 + 网络当前可插入量」≥ 计划产物量。</p>
+     *
+     * <p><b>为什么只校验缓冲区而不是「网络 + 缓冲区」的合计</b>：网络的可插入量
+     * 无法可靠预知（有存储单元但爆满、有优先级拦截等情况），而且它在合成期间会变化。
+     * 缓冲区是<b>我们唯一能保证</b>的兜底容量，所以以它为准是保守且可判定的。
+     * 网络能收更多当然更好，但那不是我们可以承诺的。</p>
+     *
+     * @param plannedAmount 计划产物的数量（{@code plan.finalOutput().amount()}）
+     * @return 缓冲区能否独立兜住全部产物
+     */
+    public boolean canReserveFor(long plannedAmount) {
+        return ingestBuffer.canReserve(plannedAmount);
+    }
+
+    // ---------------------------------------------------------------------------------------
     // 落盘 / 恢复
     // ---------------------------------------------------------------------------------------
 
@@ -353,8 +519,15 @@ public final class CoreCraftingRequester implements ICraftingRequester {
     public void saveToTag(CompoundTag parent) {
         List<CraftTicket> tickets = registry.allTickets();
         if (tickets.isEmpty() && links.isEmpty()) {
-            return;
+            // 合成单为空——但缓冲区可能仍有物品，不能在这里一起 return。
+        } else {
+            writeTickets(parent, tickets);
         }
+        writeBuffer(parent);
+    }
+
+    /** 写合成单部分。抽出来是为了让「缓冲区即使没单也要写」这条不被上面的早退挡住。 */
+    private void writeTickets(CompoundTag parent, List<CraftTicket> tickets) {
         ListTag list = new ListTag();
         for (CraftTicket ticket : tickets) {
             ICraftingLink link = links.get(ticket.craftId());
@@ -389,6 +562,31 @@ public final class CoreCraftingRequester implements ICraftingRequester {
     }
 
     /**
+     * 写产物缓冲区。
+     *
+     * <p><b>与合成单分开写</b>：缓冲区里的物品可能跨越多张单才转存完，
+     * 它的生命周期比单长。所以即使没有任何单，缓冲区也必须落盘 ——
+     * 否则「单结束 + 物品还在缓冲」这个状态一旦退出重进就丢物。</p>
+     */
+    private void writeBuffer(CompoundTag parent) {
+        List<CraftIngestBuffer.Entry> entries = ingestBuffer.snapshot();
+        if (entries.isEmpty()) {
+            return;   // 空缓冲区不产生键（新核心 / 从没合成过，零字节）
+        }
+        ListTag list = new ListTag();
+        for (CraftIngestBuffer.Entry e : entries) {
+            CompoundTag one = new CompoundTag();
+            one.putString(NBT_BUFFER_ITEM, e.itemId());
+            one.putLong(NBT_BUFFER_AMOUNT, e.amount());
+            list.add(one);
+        }
+        CompoundTag buffer = new CompoundTag();
+        buffer.putInt(NBT_BUFFER_CAPACITY, ingestBuffer.capacity());
+        buffer.put(NBT_BUFFER_ITEMS, list);
+        parent.put(NBT_BUFFER, buffer);
+    }
+
+    /**
      * 从 NBT 恢复合成单。
      *
      * <p><b>本方法必须在允许提交新单之前跑完</b>：
@@ -404,6 +602,14 @@ public final class CoreCraftingRequester implements ICraftingRequester {
      * 逐条 try/catch，坏的那条记 ERROR 并跳过。</p>
      */
     public void restoreFromTag(CompoundTag parent) {
+        // ---- ① 先恢复产物缓冲区 ----
+        //
+        // 顺序：缓冲区先于合成单。理由是缓冲区里是**已经到手的物品**，
+        // 它比「任务进行到哪」更不该丢；而且先恢复它能让紧随其后的
+        // flushIngestBuffer 在第一时间开始转存。
+        restoreBuffer(parent);
+
+        // ---- ② 再恢复合成单 ----
         if (!parent.contains(NBT_TICKETS, Tag.TAG_LIST)) {
             return;   // 旧存档没有这个键 = 从没有过合成单，正常路径
         }
@@ -422,6 +628,59 @@ public final class CoreCraftingRequester implements ICraftingRequester {
         List<String> problems = registry.selfCheck();
         if (!problems.isEmpty()) {
             VoidCore.LOGGER.error("[voidcore] 合成单恢复后自检失败：{}", problems);
+        }
+    }
+
+    /**
+     * 恢复产物缓冲区。
+     *
+     * <p><b>容量从盘上读而不重建</b>：玩家可能改过配置（将来若有），
+     * 而我们不该在恢复时把「上次装不下的部分」再丢一次。
+     * 实际容量以<b>当前实例</b>为准 —— 盘上的 capacity 只用于诊断日志，
+     * 因为容量是<b>核心的属性</b>而不是存档的属性；用旧容量可能超出当前允许值。</p>
+     *
+     * <p>容量不足时按条目顺序收下、后面的丢弃并记 ERROR：说清丢了多少，
+     * 而不是静默截断。</p>
+     */
+    private void restoreBuffer(CompoundTag parent) {
+        if (!parent.contains(NBT_BUFFER, Tag.TAG_COMPOUND)) {
+            return;   // 旧存档 / 从没缓冲过：正常路径
+        }
+        CompoundTag buffer = parent.getCompound(NBT_BUFFER);
+        int savedCapacity = buffer.getInt(NBT_BUFFER_CAPACITY);
+        if (savedCapacity > 0 && savedCapacity != ingestBuffer.capacity()) {
+            VoidCore.LOGGER.info(
+                    "[voidcore] 产物缓冲区容量与存档不同（存档 {}，当前 {}），以当前为准",
+                    savedCapacity, ingestBuffer.capacity());
+        }
+        if (!buffer.contains(NBT_BUFFER_ITEMS, Tag.TAG_LIST)) {
+            return;
+        }
+        ListTag list = buffer.getList(NBT_BUFFER_ITEMS, Tag.TAG_COMPOUND);
+        List<CraftIngestBuffer.Entry> entries = new ArrayList<>(list.size());
+        for (int i = 0; i < list.size(); i++) {
+            CompoundTag one = list.getCompound(i);
+            String itemId = one.getString(NBT_BUFFER_ITEM);
+            long amount = one.getLong(NBT_BUFFER_AMOUNT);
+            if (itemId.isEmpty() || amount <= 0L) {
+                VoidCore.LOGGER.warn(
+                        "[voidcore] 产物缓冲区第 {} 条数据非法（item='{}', amount={}），跳过",
+                        i, itemId, amount);
+                continue;
+            }
+            entries.add(new CraftIngestBuffer.Entry(itemId, amount));
+        }
+        long dropped = ingestBuffer.restore(entries);
+        if (dropped > 0L) {
+            // 这是数据异常：存档里的缓冲量超过了当前容量。
+            // 必须大声报出来 —— 这些物品是真的没了。
+            VoidCore.LOGGER.error(
+                    "[voidcore] 产物缓冲区恢复时容量不足，丢弃 {} 件（当前 {}）。"
+                            + "这通常意味着核心的缓冲区容量被调小过",
+                    dropped, ingestBuffer.describe());
+        } else if (!entries.isEmpty()) {
+            VoidCore.LOGGER.info(
+                    "[voidcore] 已恢复产物缓冲区：{}", ingestBuffer.describe());
         }
     }
 

@@ -102,9 +102,13 @@ public record CraftTicket(
      * 那个假设不成立的话，调度器会把已经结束的任务继续当成在飞的，
      * 于是永远不提交下一单 —— 这比「提前让槽」危险得多。</p>
      *
-     * <p>所以判断顺序是：<b>先看终局</b>，再看状态是否活跃 / 是否请求过取消。
-     * {@code cancelRequested} 单独成立只对<b>非终局</b>的单有效
-     * （那正是「恢复成 UNKNOWN + 玩家点过取消」这种真实场景）。</p>
+     * <p><b>不变量：终局 &gt; cancelRequested。</b>
+     * 一张点过取消的单在收到 DONE 之后，{@code cancelRequested} 仍为 {@code true}，
+     * 但方法会先判终局并让槽 —— 历史取消请求不得覆盖已收到的终局结果。</p>
+     *
+     * <p>非终局时，{@code state.isActive()} 与 {@code cancelRequested} 任一为真即占槽。
+     * 其中 {@link CraftTicketState#UNKNOWN} 与 {@link CraftTicketState#ORPHANED}
+     * 都算活跃（前者「恢复后不能重复提交」，后者「孤儿必须人工处理」）。</p>
      */
     public boolean occupiesSlot() {
         if (state.isTerminal()) {

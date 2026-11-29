@@ -58,6 +58,13 @@ class CraftTicketStateTest {
             // 超时/放弃路径（2A 不产生真实单，因此不存在孤儿）。
             assertTrue(CraftTicketState.UNKNOWN.isActive(),
                     "UNKNOWN 必须占槽：恢复后若让槽，调度器会立刻重复提交");
+            // 【2026-12-02 阶段 2B】ORPHANED 同理必须占槽，而且更强：
+            // 它是「隔离」，不是「放弃」。系统永不自动离开它，
+            // 唯一出口是玩家 /voidcore queue acknowledge-orphan 明确确认。
+            assertTrue(CraftTicketState.ORPHANED.isActive(),
+                    "ORPHANED 必须占槽：它是隔离态，不是放弃态。"
+                            + "若它不占槽，队列就会在玩家毫不知情时继续提交下一单 —— "
+                            + "而 AE2 那边可能仍在跑同一单");
         }
     }
 
@@ -115,9 +122,16 @@ class CraftTicketStateTest {
         }
 
         @Test
-        @DisplayName("枚举恰好 5 个值，且没有任何一个同时既是 active 又是 terminal")
-        void statesAreExactlyFiveAndMutuallyExclusive() {
-            assertEquals(5, CraftTicketState.values().length,
+        @DisplayName("枚举恰好 6 个值，且没有任何一个同时既是 active 又是 terminal")
+        void statesAreExactlySixAndMutuallyExclusive() {
+            // 【2026-12-02 阶段 2B】阶段 2A 时是 5 个值；2B 为「孤儿单隔离」新增了 ORPHANED。
+            //
+            // 这个哨兵的职责就是**在枚举变多时把人叫醒**——它这次确实叫醒了：
+            // 加 ORPHANED 时本用例立即变红，逼我复核了 onStateChanged 与新状态的交互
+            // （结论：ORPHANED 必须拒绝自动改写，见 CraftOrphanPolicyTest）。
+            // 所以不要为了「让它变绿」而随手改数字：改之前先确认新值的
+            // isActive/isTerminal/acceptsAutoTransition 三条语义都被测过。
+            assertEquals(6, CraftTicketState.values().length,
                     "枚举值个数被下游的穷尽 switch 依赖；加值必须同时审 onStateChanged 的处理");
             for (CraftTicketState state : CraftTicketState.values()) {
                 assertFalse(state.isActive() && state.isTerminal(),
