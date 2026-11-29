@@ -21,7 +21,7 @@ public final class ModBlocks {
             DeferredRegister.create(Registries.BLOCK, VoidCore.MODID);
 
     /**
-     * 虚空核心：仪式产物、发电核心的合成材料。惰性方块，无 BlockEntity。
+     * 虚空核心：三层压缩的合成产物，同时是发电核心的合成材料。惰性方块，无 BlockEntity。
      * 硬度/抗爆照黑曜石（50 / 1200），创造模式仍可一击破坏。
      */
     public static final DeferredHolder<Block, VoidCoreBlock> VOID_CORE = REGISTER.register("void_core",

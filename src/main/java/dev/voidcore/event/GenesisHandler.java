@@ -31,7 +31,13 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 
 /**
- * 「虚空核心」诞生仪式（PLAN §5.1 / S2）。
+ * <b>虚空核心的唯一合成方式</b>（PLAN §5.1 / S2）。
+ *
+ * <p><b>命名说明（2026-11-29 用户更正）</b>：本流程历史上被称作「虚空核心诞生仪式」，
+ * 那是早期与 AI 交流时产生的<b>错误命名</b>。它<b>不是</b>某种仪式系统，就是
+ * 「虚空核心怎么合成」这件事本身。类名 {@code GenesisHandler} 与文案键
+ * {@code voidcore.msg.genesis.*} 保持不变（改名会牵动注册、文案与存档，
+ * 收益只是措辞一致），但<b>阅读代码时不要按「仪式」去理解需求</b>。</p>
  *
  * <p>机制照搬 Flux Networks 的「通量粉尘」伪合成（{@code sonar.fluxnetworks.register.EventHandler}
  * 的 {@code onPlayerInteract(LeftClickBlock)}）：<strong>三层压缩</strong>——
@@ -47,7 +53,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
  *       掉落物（无拾取延迟、向上弹 0.2），再播音效/粒子/广播。</li>
  * </ol>
  *
- * <p>没有照搬 Flux 的 512 上限与「概率变圆石」：那是为廉价红石设计的平衡；本仪式固定消耗
+ * <p>没有照搬 Flux 的 512 上限与「概率变圆石」：那是为廉价红石设计的平衡；本合成固定消耗
  * 6 种贵重材料，成功应当确定。</p>
  */
 @EventBusSubscriber(modid = VoidCore.MODID)
@@ -68,7 +74,7 @@ public final class GenesisHandler {
     }
 
     /**
-     * 仪式材料的懒解析容器。
+     * 合成材料的懒解析容器。
      *
      * <p>为什么不在静态字段里直接查 {@link BuiltInRegistries#ITEM}：{@code @EventBusSubscriber}
      * 的类扫描发生在注册表冻结之前，类初始化里查表会拿到空气（AE2 的物品还没注册）。
@@ -185,7 +191,7 @@ public final class GenesisHandler {
                 pos.getX() + 0.5D, pos.getY() + 0.9D, pos.getZ() + 0.5D,
                 20, 0.35D, 0.35D, 0.35D, 0.02D);
 
-        // 3 格内的玩家都收到提示（仪式是公共的，旁边看的人也该有反馈）。
+        // 3 格内的玩家都收到提示（合成是公共的，旁边看的人也该有反馈）。
         Component okMessage = Component.translatable("voidcore.msg.genesis.ok");
         for (Player nearby : level.getEntitiesOfClass(Player.class, new AABB(pos).inflate(MESSAGE_RADIUS))) {
             nearby.displayClientMessage(okMessage, false);
