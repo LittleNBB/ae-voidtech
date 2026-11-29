@@ -12,7 +12,7 @@ import java.util.List;
  *
  * <p><b>为什么不放进主代码</b>：生产路径上节点来自 JSON 反序列化，
  * 不需要 builder；而且主代码多一个可变 builder 就多一条「绕过 Codec 直接造节点」的路，
- * 与 `RULE_COMPONENTS_DESIGN.md` §5.3「快照只能由校验器产出」的纪律相冲突。</p>
+ * 与 `docs/design/RULE_COMPONENTS_DESIGN.md` §5.3「快照只能由校验器产出」的纪律相冲突。</p>
  */
 final class NodeBuilder {
 

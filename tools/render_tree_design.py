@@ -1,5 +1,5 @@
 """
-按 UPGRADE_TREE_GRAPH_DESIGN.md 绘制时代Ⅱ节点图与队列状态图。
+按 docs/design/UPGRADE_TREE_GRAPH_DESIGN.md 绘制时代Ⅱ节点图与队列状态图。
 
 规格来源：天赋树设计/08-天赋树ui设计.md（形状/四态）+ AD-14/AD-15
 输出：docs/tree-era2-nodes.png, docs/queue-states.png, docs/queue-schedule.png

@@ -33,7 +33,7 @@ public final class UpgradeLevelData {
      * 因此这里写死字符串字面量，**不引用 {@code UpgradeTree}**（引用它就把本类拽回 MC 依赖了）。
      * 数组字面量的下标就是旧下标，刻意不做任何排序/查找。</p>
      *
-     * <p>与 {@code SAVE_MIGRATION_CONTRACT.md} §2.4 的映射表逐条对应。
+     * <p>与 {@code docs/design/SAVE_MIGRATION_CONTRACT.md} §2.4 的映射表逐条对应。
      * 新增节点**不得**改动本数组 —— 旧存档里没有它们。</p>
      */
     public static final String[] LEGACY_ORDER = {

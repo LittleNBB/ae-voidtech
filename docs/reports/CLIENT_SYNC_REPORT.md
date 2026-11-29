@@ -2,7 +2,7 @@
 
 - 日期：2026-11-28
 - 阶段：方案 B 第 4 步（客户端同步）
-- 前置：`REGISTRY_RELOAD_EXPERIMENT.md`（方法 B 的依据）
+- 前置：`docs/research/REGISTRY_RELOAD_EXPERIMENT.md`（方法 B 的依据）
 
 ---
 
@@ -33,7 +33,7 @@
 | 修改 JSON + `/reload` | ✅ gen 1→2，内容更新 | `generation 2（替换 generation 1）`，抽样显示探针内容 |
 | 广播调用 | ✅ 无异常 | 无 `广播失败` 日志 |
 | Dedicated Server | ✅ 不加载客户端类 | `ClientTreeLifecycle` 标了 `value = Dist.CLIENT`，三次启动均成功 |
-| 坏 JSON 隔离 | ✅ 前面已验证 | 见 `REGISTRY_RELOAD_EXPERIMENT.md` |
+| 坏 JSON 隔离 | ✅ 前面已验证 | 见 `docs/research/REGISTRY_RELOAD_EXPERIMENT.md` |
 
 ### 1.2 未实测（需真实客户端）
 

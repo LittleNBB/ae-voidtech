@@ -1,0 +1,242 @@
+# 文档总索引
+
+> 本文件是 void-core 所有文档的**唯一导航入口**，同时定义**归类标准**。
+> 新增文档时请按 §1 判定性质、放入对应目录、在 §3 表格加一行。
+
+- 最后整理：2026-11-30
+- 文档总数：**49 份**（不含 `project-compass/` 的 6 份工具生成产物）
+- 归档前状态：根目录平铺 50 份 md + 1.03 MB，无分类，多份内容已被取代
+
+---
+
+## 0. 先读什么（接手顺序）
+
+面向新接手的模型或人，按此顺序读可避免踩到过期文档：
+
+| 序 | 文件 | 为什么 |
+|---|---|---|
+| 1 | `../README.md` | 这个模组是什么、怎么构建运行 |
+| 2 | `INDEX.md`（本文） | 文档分布与分类标准 |
+| 3 | `plan/STATUS.md` | **现在什么状态**、哪些工作被暂停 |
+| 4 | `plan/ROADMAP.md` | 接下来做什么、按什么顺序、什么不能碰 |
+| 5 | `../规划.txt` | **产品唯一权威**（用户原始需求，850 行） |
+| 6 | `plan/PLAN_V2.md` | 计划与技术权威（产品规则的转述 + 技术实施） |
+| 7 | `design/ARCH_DECISIONS.md` | 已裁决的架构决策清单（滚动更新） |
+| 8 | 按任务查 `design/` | 具体实现前必读对应规格 |
+
+⚠ **不要**从 `archive/PLAN.md` 开始读 —— 它的产品规则已过时。
+
+---
+
+## 1. 分类标准
+
+### 1.1 五个目录的含义
+
+| 目录 | 只放什么 | 判据（一句话） |
+|---|---|---|
+| `plan/` | 规划、状态、风险、冲突、验证清单、交接 | 回答「**现在/接下来**做什么」 |
+| `design/` | 当前有效的规则、契约、接口、规格、因子表 | 回答「**该怎么做**」，读了要照着实现 |
+| `research/` | 源码取证、实测数据、模拟结果、审计取证 | 回答「**依据是什么**」，读了据此做决策 |
+| `reports/` | 里程碑交付报告、审查报告、验证报告 | 是**某个时间点的历史记录** |
+| `archive/` | 已废弃、已被取代、阶段已完成 | **不要照着做**，保留仅作溯源 |
+
+### 1.2 判定顺序（命中即停）
+
+给新文档归类时，从上往下问，第一个「是」就是答案：
+
+1. 文档自己声明了 ⛔已废弃 / 已取消 / 已并入 / 被取代？ → `archive/`
+2. 它描述的工作**已经完成**（交付报告、迁移完成、阶段收尾）？ → `archive/`
+3. 它回答「现在什么状态 / 接下来做什么 / 什么不能碰」？ → `plan/`
+4. 它的内容是**当前有效**的规则、契约、接口、规格？ → `design/`
+5. 它是**取证/实测结论**（源码追踪、模拟数据、UI 审计）？ → `research/`
+6. 它是**某个里程碑的交付或审查记录**？ → `reports/`
+7. 以上都不是（一次性清单、样例、角色说明）？ → `archive/`
+
+### 1.3 补充规则
+
+- **文件名保持 `大写下划线.md`** 不变。全文有 500+ 处裸文件名引用，改名会全部失效。
+- **图片**一律放 `docs/images/<主题>/`，主题 ∈ {`tree`, `gui`, `energy`, `queue`}。
+- **机器可再生产物不进库**：`layout_dump*.json`、`_lang_*.json`、中间 png 等，已在 `.gitignore`。
+- **`design/` 里的文档若被推翻**：不要删，移到 `archive/` 并在本表标注被谁取代。
+- **文档头部写了「部分过期」但仍被引用的**：留在原目录，在本表 §3 的「备注」列写明过期范围，不假装它完全有效。
+
+---
+
+## 2. 快速查找
+
+| 我想知道… | 去看 |
+|---|---|
+| 现在做到哪了 | `plan/STATUS.md` |
+| 接下来做什么 | `plan/ROADMAP.md` |
+| 有哪些已知风险 | `plan/RISKS.md` |
+| 有哪些设计冲突未解决 | `plan/CONFLICTS.md` |
+| 产品到底要什么（原始需求） | `../规划.txt` |
+| 某个架构决策为什么这么定 | `design/ARCH_DECISIONS.md` |
+| 数值因子的默认值/范围/允许操作 | `design/FACTOR_SPEC.md` |
+| 升级树长什么样、前置怎么算 | `design/UPGRADE_TREE_GRAPH_DESIGN.md` |
+| 前置条件的 N of M 模型 | `design/PREREQUISITE_MODEL.md` |
+| 联系度怎么算 | `design/CONTACT_MODEL.md` |
+| 能源经济公式 | `design/ENERGY_ECONOMY_MODEL.md` |
+| 怎么给升级树加节点（作者手册） | `design/UPGRADE_CONTENT_API.md` |
+| 终端 UI 契约 | `design/UI_LAYOUT_CONTRACT.md` |
+| 存档迁移契约 | `design/SAVE_MIGRATION_CONTRACT.md` |
+| AE2 注册表重载行为 | `research/REGISTRY_RELOAD_EXPERIMENT.md` |
+| 能源模型模拟结果 | `research/ENERGY_ECONOMY_RESULTS.md` |
+| 开发脚本怎么用 | `plan/DEV_SCRIPTS.md` |
+| 多方块工作线交接 | `plan/HANDOFF_PARALLEL_MULTIBLOCK.md` |
+
+---
+
+## 3. 全量文件表
+
+「可据以实施」列：✅ = 可以照它写代码；⚠ = 主体有效但有局部过期；❌ = 不要照着做。
+
+### 3.1 `plan/` — 现行规划与状态（9）
+
+| 文件 | 状态 | 用途 | 可据以实施 |
+|---|---|---|---|
+| `PLAN_V2.md` | 现行 v2.0 | 产品规则转述 + 技术实施参考 | ✅ |
+| `ROADMAP.md` | 滚动更新 | 做什么、按什么顺序、什么不能碰 | ✅ |
+| `STATUS.md` | 2026-11-29 | 当前状态；**A 档验证已被用户主动暂停** | ✅ |
+| `RISKS.md` | 滚动更新 | 风险清单（按严重度） | ✅ |
+| `CONFLICTS.md` | 滚动更新 | 产品设计冲突清单（规划.txt ↔ PLAN.md ↔ 代码） | ✅ |
+| `SYSTEM_VERIFICATION.md` | **未完成** | 系统可行验证清单，多数项未勾 | ✅ |
+| `PENDING_VERIFICATION.md` | 未完成 | 遗留事项与客户端验收批次 | ✅ |
+| `HANDOFF_PARALLEL_MULTIBLOCK.md` | **进行中** | 多方块工作线的并行交接 | ✅ |
+| `DEV_SCRIPTS.md` | 现行 | `tools/` 下开发脚本的操作手册 | ✅ |
+
+### 3.2 `design/` — 当前有效的设计规格（15）
+
+| 文件 | 状态 | 用途 | 可据以实施 |
+|---|---|---|---|
+| `ARCH_DECISIONS.md` | 滚动更新 | 架构决策清单（AD-1…），**16 处被引用** | ✅ |
+| `FACTOR_SPEC.md` | 规格定案 | 数值因子权威规格表，**16 处被引用** | ✅ |
+| `MODIFIER_ARCHITECTURE.md` | Step1/2 完成 | 可扩展数值升级因子系统审计与设计 | ⚠ Step 3 部分暂缓 |
+| `CONTACT_MODEL.md` | 已实现落地 | 联系度模型（2026-11-29 定稿） | ✅ |
+| `ENERGY_ECONOMY_MODEL.md` | 模型冻结 | 能源经济公式；参数待模拟 | ✅ |
+| `PREREQUISITE_MODEL.md` | 数据模型冻结 | N of M 统一前置模型，**36 处代码引用** | ✅ |
+| `RULE_COMPONENTS_DESIGN.md` | 接口冻结 | 规则组件接口设计 | ✅ |
+| `UPGRADE_TREE_GRAPH_DESIGN.md` | 拓扑冻结 | 升级树拓扑模型（内容未定） | ✅ |
+| `AUTO_UPGRADE_QUEUE_DESIGN.md` | 设计冻结 | 自动升级队列（未实现） | ✅ |
+| `SAVE_MIGRATION_CONTRACT.md` | M2-006 冻结 | 存档迁移契约 | ✅ |
+| `TERMINAL_ARCHITECTURE.md` | 已裁决实施中 | 虚空升级终端架构 | ✅ |
+| `UI_LAYOUT_CONTRACT.md` | 现行 | UI 契约（按 AE2 源码对齐） | ⚠ 头部标「部分过期」 |
+| `UI_SPEC.md` | 现行 | GUI 视觉规范（摘要） | ✅ |
+| `UPGRADE_CONTENT_API.md` | 已实现 | 升级节点内容 API（作者手册） | ✅ |
+| `UPGRADE_COST_DESIGN.md` | 设计阶段 | 升级成本设计（范围已修正） | ✅ |
+
+### 3.3 `research/` — 取证与实测（7）
+
+| 文件 | 状态 | 用途 | 可据以实施 |
+|---|---|---|---|
+| `ARCH_RESEARCH.md` | 2026-11-28 | 技术架构研究 | ⚠ 头部标「部分过期」 |
+| `COST_DATAFORM_RESEARCH.md` | — | 物品成本数据化调研 | ✅ |
+| `ENERGY_ECONOMY_RESULTS.md` | 已修正 | 能源模型模拟结果（含 4 张图） | ✅ |
+| `REGISTRY_LIFECYCLE_TRACE.md` | — | RegistryAccess 生命周期源码追踪 | ✅ |
+| `REGISTRY_RELOAD_EXPERIMENT.md` | — | Datapack Registry 重载：源码+实测双验 | ✅ |
+| `UI_AUDIT.md` | 2026-11-28 | AE2 升级槽 UI 取证与重审 | ⚠ 头部标「部分过期」 |
+| `FE_OUTPUT_DESIGN.md` | 裁决后 | FE 输出设计（AD-2b） | ⚠ 头部标「部分过期」 |
+
+### 3.4 `reports/` — 里程碑交付/审计（8）
+
+| 文件 | 时间点 | 用途 |
+|---|---|---|
+| `PROJECT_AUDIT.md` | 2026-11-28 | 项目现状审计 |
+| `VERIFICATION.md` | 2026-11-27 | 功能验证清单（历史快照） |
+| `M2_001_REPORT.md` | 2026-11-28 | M2-001 实装交付报告 |
+| `REVIEW_M2_002.md` | 2026-11-28 | M2-002 审查报告 |
+| `CLIENT_SYNC_REPORT.md` | 2026-11-28 | 客户端同步实机验证 |
+| `COST_DATAFICATION_REPORT.md` | 2026-11-28 | 成本数据化交付 |
+| `UPGRADE_COST_AUDIT.md` | 2026-11-28 | 升级成本/支付流程审计 |
+| `UPGRADE_TREE_MIGRATION_ANALYSIS.md` | 2026-11-28 | UpgradeTree 数据化改造影响分析（已实施） |
+
+### 3.5 `archive/` — 已废弃/被取代/已完成（10）
+
+⚠ **以下文档不要照着做**，保留仅为溯源。
+
+| 文件 | 归档理由 | 被谁取代 |
+|---|---|---|
+| `PLAN.md` | **正式降级为历史技术参考**（v1.0, 2026-11-25） | 产品规则 → `../规划.txt`；技术 → `plan/PLAN_V2.md`。AE2 实测部分仍有效 |
+| `SIDE_CONFIG_DESIGN.md` | ⛔ 整体废弃，功能已从代码删除 | `design/ARCH_DECISIONS.md` 的 AD-13「面语义固定」 |
+| `MATERIAL_ECONOMY_PROFILE.md` | 🔴 整体取消（用户：成本我自己设计） | 无；机制数据部分见 §2 |
+| `CONTACT_RATE_REVISION.md` | 🔴 已并入 | `design/ENERGY_ECONOMY_MODEL.md` §2.3/§2.4 |
+| `PHASE1_LAYOUT_OPTIMIZATION.md` | 阶段已完成 | 后续拓扑工作见 `plan/ROADMAP.md` |
+| `PHASE3_MIGRATION_DESIGN.md` | 迁移已完成 | 现行语义见 `design/UPGRADE_CONTENT_API.md` |
+| `DAG_SAMPLE_9NODES.md` | 样例，非最终升级树 | `design/UPGRADE_TREE_GRAPH_DESIGN.md` |
+| `IMPL_BRIEF.md` | 编码简报，已执行完毕 | — |
+| `NOTES.md` | M1 时期开发笔记（2026-11-25） | `plan/STATUS.md` |
+| `AGENT_ROLES.md` | 0 个 Agent 在跑，纯历史 | — |
+
+---
+
+## 4. 图片
+
+图片按主题分在 `images/` 下，供文档以相对路径引用。
+
+| 目录 | 内容 | 被谁引用 |
+|---|---|---|
+| `images/tree/` | 升级树拓扑示意、9/16 节点样例、时代Ⅱ节点、布局优化对比 | `design/ARCH_DECISIONS.md`、`archive/PHASE1_LAYOUT_OPTIMIZATION.md` |
+| `images/gui/` | GUI 预览早/中/晚期、成本 mockup、材质预览 | `design/TERMINAL_ARCHITECTURE.md` |
+| `images/energy/` | α 曲线、新旧模型对比、投资路径、吞吐×供料热力图 | `research/ENERGY_ECONOMY_RESULTS.md` |
+| `images/queue/` | 队列状态机、调度时序 | `design/AUTO_UPGRADE_QUEUE_DESIGN.md` |
+
+⚠ **Markdown 里引用图片的路径基准是「文件所在目录」**，不是仓库根：
+- `docs/research/X.md` 里写 `../images/energy/y.png`
+- `docs/design/X.md` 里写 `../images/tree/y.png`
+
+`tools/*.py` 里的渲染脚本输出路径写的是 `docs/images/...`（相对仓库根，因为脚本在仓库根运行）。
+
+---
+
+## 5. `project-compass/`（工具生成，不纳入分类）
+
+`docs/project-compass/` 由 `project_compass_report` 生成，**每次重跑会覆盖**，因此：
+- 不在本索引里逐份登记
+- 不手工编辑
+- `project-compass.json` 已在 `.gitignore`（788 KB 机器产物）
+
+六份产物：`ONBOARDING` / `ARCHITECTURE` / `MODULE_MAP` / `KEY_FLOWS` / `GETTING_STARTED` / `VOIDCORE_ANALYSIS`
+（`VOIDCORE_ANALYSIS.md` 含人工校准，注意不要被重新生成覆盖掉）。
+
+---
+
+## 6. 新增文档时的操作
+
+```bash
+# 1. 判定性质（按 §1.2 七步）
+# 2. 放入对应目录，并在 §3 表格加一行
+# 3. 若有图片，放 docs/images/<主题>/
+
+# 4. 如果文件名是新的，把它加进 tools/reclassify_docs.py 的 MAP，
+#    然后跑一次检查有没有遗漏：
+python tools/reclassify_docs.py --dry-run
+
+# 5. 如果正文里引用了其他文档，批量修路径（先 dry-run 审）：
+python tools/fix_doc_refs.py --dry-run
+python tools/fix_doc_refs.py --apply
+```
+
+⚠ `fix_doc_refs.py` 会跳过两类误伤：
+- 文档自己的 H1 标题（`# AGENT_ROLES.md — xxx` 是文档标识，不是引用）
+- `tools/reclassify_docs.py` 自身（映射表的键是文件名数据）
+
+---
+
+## 7. 本次整理的历史
+
+2026-11-30：根目录 50 份 md（1.03 MB）平铺无分类，出现「内容过时」问题。
+根因不是文档质量，而是**按时间堆叠、没有时效标注**：
+
+- `PLAN.md` 被 `PLAN_V2.md` 正式降级，但 `README.md` 仍写着它是「唯一权威」
+- 6 份文档头部自带「部分内容已过期」，但和平行文档混在一起，读者无法区分
+- 3 份文档已整体废弃（`SIDE_CONFIG_DESIGN` / `MATERIAL_ECONOMY_PROFILE` / `CONTACT_RATE_REVISION`）
+
+处理方式：按**文档性质**（而非主题）分五个目录，用 `git mv` 保留历史，
+一次性修掉 519 处引用路径 + 4 处图片相对路径，并建立本索引作为分类标准的唯一出处。
+
+**为什么不按主题分**：同一主题（如「升级成本」）会同时存在「现行设计」「研究取证」
+「交付报告」「已废弃」四份文档。按主题分会把不同时效的东西塞进一个目录，
+下次依然无法判断哪份有效 —— 那是把问题从「目录太浅」变成「目录太深」。
+
+**代价**：`PLAN.md` 移入 `archive/` 后，全文 161 处引用变成 `docs/archive/PLAN.md`，
+正文变长；换来的是读者一眼能看出它已降级。

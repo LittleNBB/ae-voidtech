@@ -2,8 +2,8 @@
 
 - 更新：2026-11-28
 - 状态：**范围已修正；设计阶段，未实现**
-- 审计：`UPGRADE_COST_AUDIT.md`（3 个 P0）
-- 格式调研：`COST_DATAFORM_RESEARCH.md`
+- 审计：`docs/reports/UPGRADE_COST_AUDIT.md`（3 个 P0）
+- 格式调研：`docs/research/COST_DATAFORM_RESEARCH.md`
 
 ---
 
@@ -106,7 +106,7 @@
 
 ### 2.1 与 P0-1 的关系
 
-`UPGRADE_COST_AUDIT.md` P0-1 指出：`stack()` 解析失败返回 `ItemStack.EMPTY`，
+`docs/reports/UPGRADE_COST_AUDIT.md` P0-1 指出：`stack()` 解析失败返回 `ItemStack.EMPTY`，
 `Payments` 又跳过空栈 → **整个成本表静默失效，升级变免费**。
 
 **加载期必须拒绝，而不是运行期跳过。**
@@ -129,7 +129,7 @@ ME 网络优先 → 失败回退背包
 | 2 | 扣料后任何失败 → **退款** | ❌（P0-2） |
 | 3 | **预检查与实际扣除基于同一份计划** | ❌（P1-1 修法） |
 
-**第 3 条的修法**（已记录在 `UPGRADE_COST_AUDIT.md`）：
+**第 3 条的修法**（已记录在 `docs/reports/UPGRADE_COST_AUDIT.md`）：
 
 ```
 1. 读当前背包库存，建立影子数量
@@ -198,8 +198,8 @@ ME 网络优先 → 失败回退背包
 
 | 阶段 | 工作 | 状态 |
 |---|---|---|
-| 1 | 审计 `UpgradeCost` 与支付 | ✅ `UPGRADE_COST_AUDIT.md`（3 个 P0） |
+| 1 | 审计 `UpgradeCost` 与支付 | ✅ `docs/reports/UPGRADE_COST_AUDIT.md`（3 个 P0） |
 | 2 | 成本格式与验证规则 | ✅ 本文档 |
-| 3 | 格式的技术可行性 | ✅ `COST_DATAFORM_RESEARCH.md` |
+| 3 | 格式的技术可行性 | ✅ `docs/research/COST_DATAFORM_RESEARCH.md` |
 | 4 | 实现（Codec + 校验 + 修 P0） | ⏸ 待开始 |
 | ~~3A/3B/3C~~ | ~~材料经济研究~~ | ❌ **已取消** |

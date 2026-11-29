@@ -25,7 +25,7 @@ import net.neoforged.neoforge.items.SlotItemHandler;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * 发电核心 GUI 容器（PLAN §7.3 / §7.5；槽位布局按 {@code UI_LAYOUT_CONTRACT.md} §7）。
+ * 发电核心 GUI 容器（PLAN §7.3 / §7.5；槽位布局按 {@code docs/design/UI_LAYOUT_CONTRACT.md} §7）。
  *
  * <p>M1 时本菜单<b>没有</b>任何 {@link Slot}，只靠 {@link ContainerData} 的同步值显示
  * （联系度、投料速度、AE/t、输出模式、全部升级等级、六面模式），升级按钮走

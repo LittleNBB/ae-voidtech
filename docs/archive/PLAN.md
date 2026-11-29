@@ -877,7 +877,7 @@ public static final Supplier<DataComponentType<CoreLink>> CORE_LINK = DR.registe
 
 ```
 void-core/
-├─ PLAN.md                      ← 本文档（A 环）
+├─ docs/archive/PLAN.md                      ← 本文档（A 环）
 ├─ README.md                    ← B 环：简述 + 运行说明（run/mods 放 AE2+GuideME）
 ├─ LICENSE                      ← MIT（可选，B 环可生成）
 ├─ build.gradle                 ← B 环：按 §2.2
@@ -951,7 +951,7 @@ void-core/
 | **S7** | AE 自动支付（M2） | `Payments`（AE 分支）、`PowerCoreMenu`/`Screen`（按钮切换：优先 ME） | 网络有料时优先扣 ME，没有时回退背包；不足时不扣、弹提示 |
 | **S8** | 兼容卡 + FE（M2） | `VoidCompatCardItem`、`PowerCoreBlockEntity`（卡槽 + FE 缓冲 + `getFeHandler`）、`ModCapabilities`（FE provider + `invalidateCapabilities`）、`PowerCoreScreen` 模式文本 | 装卡后 AE 输出停止、FE 可被相邻机器抽出；卸卡立刻失效；`invalidateCapabilities` 无异常 |
 | **S9** | 打磨（M2） | `lang` 全量（每条升级 1..N 级文本 + tooltip + 消息）、`README`、清理 warning | `gradlew build` 零 error；文本无 `missing translation`（`runClient` 里看 tooltip 不出现 key 原文） |
-| **S10** | M3/M4 预留（不实现） | 只在 `UpgradeTree` 里登记 `module`（locked）、在 `PowerCoreBlock` 覆写 `updateBlockStateFromBlockEntity` 的空实现、`PLAN.md` 里 M3/M4 章节已写 | `gradlew build` 通过；不新增文件、不影响 M1/M2 行为 |
+| **S10** | M3/M4 预留（不实现） | 只在 `UpgradeTree` 里登记 `module`（locked）、在 `PowerCoreBlock` 覆写 `updateBlockStateFromBlockEntity` 的空实现、`docs/archive/PLAN.md` 里 M3/M4 章节已写 | `gradlew build` 通过；不新增文件、不影响 M1/M2 行为 |
 
 **每片通用红线（C 环必守）**：
 

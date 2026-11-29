@@ -3,7 +3,7 @@
 - 更新：2026-11-28
 - 状态：**评估完成，未实施**
 - 裁决依据：用户 2026-11-28 裁决 —— C 作为兼容目标，Snapshot 作为数据核心，明确上下文提供正确快照，**不允许**无区分的全局 `initialize(snapshot)`
-- 前置：`RULE_COMPONENTS_DESIGN.md`（四组件）、`PREREQUISITE_MODEL.md`（前置与隔离）
+- 前置：`docs/design/RULE_COMPONENTS_DESIGN.md`（四组件）、`docs/design/PREREQUISITE_MODEL.md`（前置与隔离）
 
 ---
 

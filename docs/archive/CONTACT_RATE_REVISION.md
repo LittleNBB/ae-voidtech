@@ -1,12 +1,12 @@
 # 联系度变化规则 —— 已并入模型文档
 
 - 更新：2026-11-28
-- 状态：🔴 **本文件内容已并入 `ENERGY_ECONOMY_MODEL.md` §2.3 / §2.4**
+- 状态：🔴 **本文件内容已并入 `docs/design/ENERGY_ECONOMY_MODEL.md` §2.3 / §2.4**
 - 保留原因：记录了一处**已作废的错误推导**，防止重犯
 
 ---
 
-## 1. 当前生效的规则（以 `ENERGY_ECONOMY_MODEL.md` 为准）
+## 1. 当前生效的规则（以 `docs/design/ENERGY_ECONOMY_MODEL.md` 为准）
 
 | 项 | 规则 |
 |---|---|

@@ -194,7 +194,7 @@ class VoidTerminalPartResourcesTest {
     void guiSeamMethodsExist() throws IOException {
         String src = Files.readString(JAVA.resolve("parts/VoidTerminalPart.java"));
 
-        // 这三个方法名/返回类型是 TERMINAL_ARCHITECTURE.md §4 里写明的接缝，
+        // 这三个方法名/返回类型是 docs/design/TERMINAL_ARCHITECTURE.md §4 里写明的接缝，
         // GUI 代理按它们接线；改名会静默打断对方，所以在此钉死。
         assertTrue(src.contains("public boolean isConnected()"),
                 "缺少 public boolean isConnected()");

@@ -13,8 +13,8 @@ import dev.voidcore.logic.CostEntry;
 /**
  * 升级树定义的校验器，<b>行为基准是 {@code tools/dag_rules.py}</b>（逐条对照翻译）。
  *
- * <p><b>为什么是纯函数类：</b>{@code RULE_COMPONENTS_DESIGN.md} §7 与
- * {@code PREREQUISITE_MODEL.md} §6 把「规则层不得依赖数据加载层 / GUI / 命令 / 网络」
+ * <p><b>为什么是纯函数类：</b>{@code docs/design/RULE_COMPONENTS_DESIGN.md} §7 与
+ * {@code docs/design/PREREQUISITE_MODEL.md} §6 把「规则层不得依赖数据加载层 / GUI / 命令 / 网络」
  * 定为架构硬约束（GameStages 的真实模块环就是反例）。
  * 于是本类<b>零</b> {@code net.minecraft.*} / {@code net.neoforged.*} 引用：
  * 不读注册表、不写文件、不碰玩家状态、不改任何全局量。
@@ -24,10 +24,10 @@ import dev.voidcore.logic.CostEntry;
  * <p><b>三条不可违反的行为约束：</b></p>
  * <ol>
  *   <li><b>不自动修正</b>：{@code layer} / {@code era} 是作者填的设计数据，
- *       本类只检查一致性，<b>绝不</b>反推后覆盖作者的值（{@code RULE_COMPONENTS_DESIGN.md} §2.4）。</li>
+ *       本类只检查一致性，<b>绝不</b>反推后覆盖作者的值（{@code docs/design/RULE_COMPONENTS_DESIGN.md} §2.4）。</li>
  *   <li><b>不删边</b>：发现环只把节点写进 {@link Result#quarantine()}，
  *       不修改任何节点的前置列表 —— 删边可能把「三前置」变成「免费解锁」
- *       （{@code PREREQUISITE_MODEL.md} §7）。</li>
+ *       （{@code docs/design/PREREQUISITE_MODEL.md} §7）。</li>
  *   <li><b>错误码稳定</b>：与 Python 版保持<b>同一批字符串</b>，
  *       这样两侧可以拿同一份测试数据交叉验证（§2.5），测试也只按码断言、不依赖文案。</li>
  * </ol>
@@ -65,7 +65,7 @@ public final class UpgradeTreeValidator {
      * 校验结果。
      *
      * <p>{@code quarantine} 是「应被隔离的节点 → 原因」：只装第三方（非 {@code builtin}）节点，
-     * 因为内置数据出错的处理是<b>整体拒载</b>而不是隔离（{@code PREREQUISITE_MODEL.md} §7.2）。</p>
+     * 因为内置数据出错的处理是<b>整体拒载</b>而不是隔离（{@code docs/design/PREREQUISITE_MODEL.md} §7.2）。</p>
      *
      * <p>{@code reachable} 与 Python 的 {@code reachable_all} 对齐：<b>含禁用节点</b>，
      * 因为可达性是拓扑事实，与「是否参与游戏」是两个维度。
@@ -385,7 +385,7 @@ public final class UpgradeTreeValidator {
     }
 
     // -----------------------------------------------------------------------
-    // 前置条件专项（PREREQUISITE_MODEL.md §4）
+    // 前置条件专项（docs/design/PREREQUISITE_MODEL.md §4）
     // -----------------------------------------------------------------------
 
     /**
@@ -440,7 +440,7 @@ public final class UpgradeTreeValidator {
      * 前置引用必须存在、且启用节点不得依赖禁用节点。对应 {@code rule_prereq_refs}。
      *
      * <p><b>为什么「禁用节点作为启用节点的前置」是硬错误而不是警告：</b>
-     * {@code PREREQUISITE_MODEL.md} §4.1 —— 它不会报错，只会<b>悄悄降低</b>该组有效候选数。
+     * {@code docs/design/PREREQUISITE_MODEL.md} §4.1 —— 它不会报错，只会<b>悄悄降低</b>该组有效候选数。
      * 例如 {@code [A,B,C] min_required=3} 里 {@code C} 被禁用，节点就永久不可解锁，
      * 而作者看到的只是一棵「看起来很完整」的树。这类静默死节点必须在加载期拒绝。</p>
      */
@@ -488,7 +488,7 @@ public final class UpgradeTreeValidator {
      * {@code source} 是加载器记录的运行时元数据，不是 JSON 字段。对应 {@code rule_source_is_runtime}。
      *
      * <p>这里检查的是「作者不能把 source 填成自身不可知的取值」。
-     * 在 Java 侧的正确形态是 <b>Codec 不反序列化 source</b>（{@code UPGRADE_TREE_GRAPH_DESIGN.md} §5.0.5）；
+     * 在 Java 侧的正确形态是 <b>Codec 不反序列化 source</b>（{@code docs/design/UPGRADE_TREE_GRAPH_DESIGN.md} §5.0.5）；
      * 本规则是那层防护的兜底：万一有人手工构造数据，至少能报出来而不是当成内置数据逃过隔离分级。</p>
      */
     private static void ruleSourceIsRuntime(List<Issue> errors, Map<String, UpgradeNode> byId) {
@@ -512,7 +512,7 @@ public final class UpgradeTreeValidator {
      * <p>三条判断刻意不同级：
      * <ul>
      *   <li>root 数量 ≠ 1、root 有前置 → <b>错误</b>：拓扑自身不成立，可达性无从定义；</li>
-     *   <li>非 root 无前置 → <b>警告</b>：这是<b>合法</b>的（{@code PREREQUISITE_MODEL.md} §3.1，
+     *   <li>非 root 无前置 → <b>警告</b>：这是<b>合法</b>的（{@code docs/design/PREREQUISITE_MODEL.md} §3.1，
      *       空前置 = 无门槛可购买，不等于自动完成），只是提醒作者确认是否有意。</li>
      * </ul>
      * 若把第三项也判成错误，就等于回到 FTB 那套「空子项 = 自动完成」的错误假设。</p>
@@ -540,7 +540,7 @@ public final class UpgradeTreeValidator {
 
     /**
      * 所有连接只能向上：{@code layer(目标) > layer(前置)}，<b>同层也禁止</b>。
-     * 对应 {@code rule_upward} 与 {@code UPGRADE_TREE_GRAPH_DESIGN.md} §1.0。
+     * 对应 {@code rule_upward} 与 {@code docs/design/UPGRADE_TREE_GRAPH_DESIGN.md} §1.0。
      *
      * <p><b>为什么同层也不行：</b>允许同层边就等于允许「两个节点互为前置」的雏形，
      * 向上规则是 DAG 得以成立的结构保证；一旦放松，布局层就再也不能假定边一定是跨层的。</p>
@@ -569,7 +569,7 @@ public final class UpgradeTreeValidator {
     /**
      * 循环依赖。对应 {@code rule_cycle}。
      *
-     * <p><b>不删边</b>（{@code PREREQUISITE_MODEL.md} §7）：FTB 的 {@code clearDependencies()}
+     * <p><b>不删边</b>（{@code docs/design/PREREQUISITE_MODEL.md} §7）：FTB 的 {@code clearDependencies()}
      * 会把节点所有依赖清空，{@code A→B→C→A} 里清掉 C 的依赖后，C 可能变成无前置节点，
      * 于是「三个节点的门槛」直接变成免费解锁。依赖边表达的是作者的设计意图，
      * 所以这里只把环上节点标成隔离候选，由 {@link #computeQuarantine} 按来源分级处理。</p>
@@ -723,7 +723,7 @@ public final class UpgradeTreeValidator {
 
     /**
      * 时代边界规则 A/B/C。对应 {@code rule_era_boundary}，
-     * 依据 {@code UPGRADE_TREE_GRAPH_DESIGN.md} §4.0。
+     * 依据 {@code docs/design/UPGRADE_TREE_GRAPH_DESIGN.md} §4.0。
      *
      * <pre>
      * A  前一时代的所有节点必须严格低于入口层（同层也禁止）
@@ -822,7 +822,7 @@ public final class UpgradeTreeValidator {
 
     /**
      * {@code major_mechanism} 之间必须有 {@code numeric_progression} 缓冲。
-     * 对应 {@code rule_pacing_buffer}，依据 {@code UPGRADE_TREE_GRAPH_DESIGN.md} §3。
+     * 对应 {@code rule_pacing_buffer}，依据 {@code docs/design/UPGRADE_TREE_GRAPH_DESIGN.md} §3。
      *
      * <p><b>为什么按 pacing 而不是按内容类型判定：</b>节奏权重是独立维度（§2.1），
      * 混进内容分类就会出现「为了通过校验而改节点类型」，那等于让校验器改数据。</p>
@@ -925,12 +925,12 @@ public final class UpgradeTreeValidator {
     }
 
     // -----------------------------------------------------------------------
-    // 成本表规则（UPGRADE_COST_DESIGN.md §1.4 / §2）
+    // 成本表规则（docs/design/UPGRADE_COST_DESIGN.md §1.4 / §2）
     // -----------------------------------------------------------------------
 
     /**
-     * 成本表规则总入口。依据 {@code UPGRADE_COST_DESIGN.md} §1.4（四条验证规则）与
-     * §2（加载期诊断），以及 {@code UPGRADE_COST_AUDIT.md} P0-1
+     * 成本表规则总入口。依据 {@code docs/design/UPGRADE_COST_DESIGN.md} §1.4（四条验证规则）与
+     * §2（加载期诊断），以及 {@code docs/reports/UPGRADE_COST_AUDIT.md} P0-1
      * （{@code stack()} 解析失败会静默退化成 {@code ItemStack.EMPTY}，使整表失效、升级变免费）。
      *
      * <h2>为什么本类能在只检查「纯数据属性」的同时仍然零 MC 引用</h2>
@@ -950,7 +950,7 @@ public final class UpgradeTreeValidator {
      *
      * <h2>{@code costs} 的两种（且只有两种）合法形态（Phase 3 更新）</h2>
      * <ol>
-     *   <li><b>空列表</b> = 免费，纯前置解锁节点（{@code UPGRADE_COST_DESIGN.md} §2
+     *   <li><b>空列表</b> = 免费，纯前置解锁节点（{@code docs/design/UPGRADE_COST_DESIGN.md} §2
      *       「空 costs ✅ 允许」）。root 就是这一形态。</li>
      *   <li><b>长度恰好为 1</b> = 一次性购买的单价。运行时只读 {@code costs.get(0)}
      *       （见 {@link UpgradeNode#singleCost()}）。</li>
@@ -969,7 +969,7 @@ public final class UpgradeTreeValidator {
      * <p>{@code #c:ingots/iron} 与 {@code minecraft:iron_ingot} 可能指向同一个物品
      * （甚至同一批库存），但<b>校验期无法展开标签</b>：{@code UpgradeNodeLoader} 用裸
      * {@code JsonOps}，这里没有 {@code RegistryAccess}，标签内容还可能由别的模组在
-     * 加载顺序更晚时才填进去（{@code UPGRADE_COST_DESIGN.md} §1.4 的 ⚠️ 注）。
+     * 加载顺序更晚时才填进去（{@code docs/design/UPGRADE_COST_DESIGN.md} §1.4 的 ⚠️ 注）。
      * 所以本规则<b>只</b>拒绝「字段完全相同的重复项」，跨形态重叠交给运行时：
      * {@code planInventoryPayment} 用<b>同一份共享扣除计划</b>（影子数量 → 预留 → 统一执行）
      * 结算所有成本项，因此两条争用同一批铁的成本项不会被重复计算。</p>
@@ -991,7 +991,7 @@ public final class UpgradeTreeValidator {
     /**
      * 单节点内的成本项形状与重复检查。
      *
-     * <p>三个错误码各自对应 {@code UPGRADE_COST_DESIGN.md} §1.4 的一行：
+     * <p>三个错误码各自对应 {@code docs/design/UPGRADE_COST_DESIGN.md} §1.4 的一行：
      * 互斥（{@code COST_BOTH_SOURCE}）、非空（{@code COST_EMPTY_ENTRY}）、
      * 正数且在合理上限内（{@code COST_INVALID_COUNT}）；外加 §2 的「完全重复项不得静默保留」
      * （{@code COST_DUPLICATE_ITEM} / {@code COST_DUPLICATE_TAG}）。</p>
@@ -1088,7 +1088,7 @@ public final class UpgradeTreeValidator {
     }
 
     // -----------------------------------------------------------------------
-    // 分级隔离（PREREQUISITE_MODEL.md §7）
+    // 分级隔离（docs/design/PREREQUISITE_MODEL.md §7）
     // -----------------------------------------------------------------------
 
     /**

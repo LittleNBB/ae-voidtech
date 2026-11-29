@@ -187,7 +187,7 @@ if (!map.isEmpty()) {
 **同意你的初步倾向：方案 B 更符合项目目标。** 除了热重载，还有两条硬理由：
 
 1. **坏包隔离**：`RegistryDataLoader` 全有或全无，与我们已定的
-   「隔离错误节点、保留其余」（`PREREQUISITE_MODEL.md` §7）**根本冲突**。
+   「隔离错误节点、保留其余」（`docs/design/PREREQUISITE_MODEL.md` §7）**根本冲突**。
    用方案 A 就意味着放弃这条原则。
 2. **与已有组件天然契合**：`UpgradeTreeValidator` / `Snapshot` / `Evaluator`
    本来就是纯逻辑、自己管理生命周期。方案 B 只是把「数据来源」从 registry

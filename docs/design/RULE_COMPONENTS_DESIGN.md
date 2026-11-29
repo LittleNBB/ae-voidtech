@@ -2,7 +2,7 @@
 
 - 更新：2026-11-28
 - 状态：**接口与职责冻结，实现待定**
-- 依据：`UPGRADE_TREE_GRAPH_DESIGN.md`（字段语义）、`PREREQUISITE_MODEL.md`（前置模型）
+- 依据：`docs/design/UPGRADE_TREE_GRAPH_DESIGN.md`（字段语义）、`docs/design/PREREQUISITE_MODEL.md`（前置模型）
 - **本文只定义组件边界与接口契约，不写具体实现，不建注册表**
 
 ---
@@ -46,7 +46,7 @@
                         └──────────────────┘
 ```
 
-**关键：箭头是单向的。** 这不只是画图好看，是 `PREREQUISITE_MODEL.md` §6 的硬约束。
+**关键：箭头是单向的。** 这不只是画图好看，是 `docs/design/PREREQUISITE_MODEL.md` §6 的硬约束。
 
 ---
 
@@ -92,7 +92,7 @@
 |---|---|
 | **纯函数，无副作用** | 不写文件、不碰注册表、不改玩家状态 |
 | **不自动修正** | `layer`/`era` 是设计数据，校验器**只检查一致性，不覆盖作者填的值** |
-| **不删边** | 发现问题 → 隔离或报错，不擅自改依赖（`PREREQUISITE_MODEL.md` §7） |
+| **不删边** | 发现问题 → 隔离或报错，不擅自改依赖（`docs/design/PREREQUISITE_MODEL.md` §7） |
 | **可离线测试** | 输入是纯数据，不依赖 MC 运行时 |
 
 ### 2.5 与 Python 版的关系
@@ -157,7 +157,7 @@ ExtensionDenied(reason)             // 由③给出
 | 约束 | 理由 |
 |---|---|
 | **不写玩家状态** | 只读，购买是另一条路径 |
-| **不检查资源** | 资源与支付由核心独占（`PREREQUISITE_MODEL.md` §5.2） |
+| **不检查资源** | 资源与支付由核心独占（`docs/design/PREREQUISITE_MODEL.md` §5.2） |
 | **不缓存全局状态** | 缓存交给调用方，Evaluator 本身可重入 |
 
 > **为什么「不检查资源」要单列**：如果把资源检查放进 Evaluator，
@@ -325,5 +325,5 @@ void-core 的规则：
 | 3 | 校验器可离线测试 | 输入纯数据，无 MC 依赖 |
 | 4 | Python 版与 Java 版可交叉验证 | 同一批测试数据结果一致 |
 | 5 | 扩展点已预留但不实现 | 接口存在，无具体实现 |
-| 6 | 字段语义已冻结 | `UPGRADE_TREE_GRAPH_DESIGN.md` §5.0 的表格 |
+| 6 | 字段语义已冻结 | `docs/design/UPGRADE_TREE_GRAPH_DESIGN.md` §5.0 的表格 |
 | 7 | 不建注册表、不写 Codec | 本步范围外 |

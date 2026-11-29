@@ -84,7 +84,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 旧格式等级键（M2-006 迁移前）：值是按下标排列的 {@code int[]}。
      *
      * <p>只为了「读旧档」与「写档时原样搬回去」而保留，新档不再产生它
-     * （{@code SAVE_MIGRATION_CONTRACT.md} §2.5）。新格式的键由 {@link UpgradeLevels} 自己管
+     * （{@code docs/design/SAVE_MIGRATION_CONTRACT.md} §2.5）。新格式的键由 {@link UpgradeLevels} 自己管
      * （{@code "upg2"}），本类刻意不认识它 —— 键名与内层结构都属于那个类的职责。</p>
      */
     private static final String NBT_LEVELS_LEGACY = "upg";
@@ -190,7 +190,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 升级等级：节点 ID → 等级（M2-006：存档迁移，{@code int[] → UpgradeLevels}）。
      *
      * <p><b>为什么不再是数组</b>：旧的 {@code levels[]} 用下标当身份，只能追加在末尾，
-     * 一重排节点就会把玩家已买的等级错位到别的节点上（见 {@code SAVE_MIGRATION_CONTRACT.md} §1）。
+     * 一重排节点就会把玩家已买的等级错位到别的节点上（见 {@code docs/design/SAVE_MIGRATION_CONTRACT.md} §1）。
      * 换成按 {@link ResourceLocation} 查表后，节点表怎么排序都不影响已存等级。</p>
      *
      * <p>未解锁的节点**不在表里**（不是存 0）：{@link UpgradeLevels#levelOf} 对缺项回 0，

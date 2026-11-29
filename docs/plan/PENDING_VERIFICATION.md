@@ -2,7 +2,7 @@
 
 - 更新：2026-11-28
 - 状态：**架构迁移完成，内容与实机验收待做**
-- 前置：`CLIENT_SYNC_REPORT.md`、`REGISTRY_RELOAD_EXPERIMENT.md`
+- 前置：`docs/reports/CLIENT_SYNC_REPORT.md`、`docs/research/REGISTRY_RELOAD_EXPERIMENT.md`
 
 ---
 
@@ -108,7 +108,7 @@ M6 最难手动构造。可行的做法：
 | `rich_fuel` 标签 | `"values": []` —— 功能已接但无内容 |
 | 时代Ⅰ节点集 | 9 个节点是样例规模，真实内容未设计 |
 | 时代Ⅱ及以后 | 只有 `era2_entry` 一个占位 |
-| 原理文本 | `principleKey` 零调用（CONFLICTS.md C19） |
+| 原理文本 | `principleKey` 零调用（docs/plan/CONFLICTS.md C19） |
 | 实机未验证 | AE 接网发电、FE 插拔、辐射闸门、方块六面贴图 |
 
 > 成本数据化是独立一步：`UpgradeCost` 含 `ItemStack`，需要 `RegistryOps` + `ItemStack.CODEC`，

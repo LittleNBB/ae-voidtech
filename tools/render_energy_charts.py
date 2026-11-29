@@ -3,7 +3,7 @@
 能源经济模型 —— 图表渲染脚本。
 
 本脚本只做「渲染」：所有数值都来自 tools/simulate_energy_economy.py 的模型函数
-（模型 A = 旧 CoreMath 复刻，模型 B = ENERGY_ECONOMY_MODEL.md 的四层新模型），
+（模型 A = 旧 CoreMath 复刻，模型 B = docs/design/ENERGY_ECONOMY_MODEL.md 的四层新模型），
 本文件**不重新实现任何模型逻辑**，也不修改模拟器。
 
 产出（docs/）：
@@ -716,8 +716,8 @@ def fig_model_ab_compare():
     ax.grid(True)
     ax.legend(loc="lower right", framealpha=0.95)
 
-    add_footer(fig, "对照表数值取自 ENERGY_ECONOMY_MODEL.md §9.3，未重算",
-               "table values from ENERGY_ECONOMY_MODEL.md section 9.3, not recomputed")
+    add_footer(fig, "对照表数值取自 docs/design/ENERGY_ECONOMY_MODEL.md §9.3，未重算",
+               "table values from docs/design/ENERGY_ECONOMY_MODEL.md section 9.3, not recomputed")
     fig.subplots_adjust(bottom=0.14)
     return save(fig, "energy-model-ab-compare.png")
 

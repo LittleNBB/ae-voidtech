@@ -14,7 +14,7 @@ import dev.voidcore.VoidCoreConfig;
  *
  * <h2>为什么需要它</h2>
  * <p>M2-057 的分层设计里，这一层是唯一知道「哪个节点买了、效果是什么」的地方
- * （`MODIFIER_ARCHITECTURE.md` §2.1 的「收集层」）。它把</p>
+ * （`docs/design/MODIFIER_ARCHITECTURE.md` §2.1 的「收集层」）。它把</p>
  * <pre>
  *   UpgradeLevels（节点 id → 等级）
  *        ↓ 查节点定义的 effects

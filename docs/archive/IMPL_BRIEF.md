@@ -7,7 +7,7 @@
 >
 > 本文提到的**分面 I/O 配置**（`SideMode`、面按钮、`DATA_SIDE_0`、六个面的输入/输出切换）
 > **已从代码中删除**。现行设计是固定的「顶面输入、其余五面输出 FE」，
-> 见 `ARCH_DECISIONS.md` 的 **AD-13**。
+> 见 `docs/design/ARCH_DECISIONS.md` 的 **AD-13**。
 >
 > 另外**升级入口**已从核心 GUI 迁往独立的「虚空升级终端」（AD-12）。
 >
@@ -21,7 +21,7 @@
 1. **只做本文件列出的改动**，不要顺手重构其他部分。
 2. **每完成一个 Slice 必须 `gradlew build` 通过**（用 `mc_gradle` 工具，不要直接 shell 跑 gradlew）。
 3. **不改 `mod_id`、不改资源命名空间**（`voidcore` / `dev.voidcore`）。
-4. **不改 `PLAN.md`**（已降级为历史参考）。
+4. **不改 `docs/archive/PLAN.md`**（已降级为历史参考）。
 5. 所有文本 UTF-8 **无 BOM**；中文只放 lang/注释，Java 字符串用 `Component.translatable`。
 6. 改完在 Slice 末尾追加一段「实装记录」到本文件末尾（做了什么、编译结果、遗留什么）。
 
@@ -354,7 +354,7 @@ public boolean clickMenuButton(Player player, int id) {
 1. `mc_gradle build` → 必须 SUCCESSFUL
 2. `mc_gradle runServer` → 到 `Done (x.xxxs)!`，无本模组异常
 3. grep 确认：`pendingUnits` 已消失、`receiveEnergy` 返回 0
-4. 更新 `NOTES.md` 的「代码地图」与「已知限制」章节
+4. 更新 `docs/archive/NOTES.md` 的「代码地图」与「已知限制」章节
 5. 在下方追加实装记录
 
 ---

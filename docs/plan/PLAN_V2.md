@@ -2,7 +2,7 @@
 
 > 本文件是 `void-core` 项目的**新版产品设计与技术实施文档**。
 > 编制：产品分析 Agent（M1.5-001 任务 B）· 2026-11-27
-> 前置阅读：`CONFLICTS.md`（冲突清单）、`规划.txt`（产品最高权威）
+> 前置阅读：`docs/plan/CONFLICTS.md`（冲突清单）、`规划.txt`（产品最高权威）
 
 ---
 
@@ -13,8 +13,8 @@
 | 本文档版本 | v2.0（2026-11-27） |
 | 产品权威 | **`规划.txt`（850 行）= 产品设计的唯一权威。** 本文档第一部分的每一句都是对它的转述/归纳/结构化，不改规则、不加约束、不删验收标准 |
 | 技术权威 | 本文档第二部分（技术实施参考）。技术实现允许调整，**但不得反向改变第一部分的产品规则** |
-| `PLAN.md` 地位 | **正式降级为历史技术参考**（v1.0，2026-11-25，1,046 行）。它包含的大量 AE2 集成实测信息仍然有效（第二部分保留）；它的**产品规则已过时**，凡与 `规划.txt` 冲突者一律作废（逐条见 `CONFLICTS.md`） |
-| 冲突处理 | 本文档与 `规划.txt` 冲突 → **以 `规划.txt` 为准**，并回写 `CONFLICTS.md`；本文档与代码冲突 → 以本文档第一部分为准，代码为待改造方 |
+| `docs/archive/PLAN.md` 地位 | **正式降级为历史技术参考**（v1.0，2026-11-25，1,046 行）。它包含的大量 AE2 集成实测信息仍然有效（第二部分保留）；它的**产品规则已过时**，凡与 `规划.txt` 冲突者一律作废（逐条见 `docs/plan/CONFLICTS.md`） |
+| 冲突处理 | 本文档与 `规划.txt` 冲突 → **以 `规划.txt` 为准**，并回写 `docs/plan/CONFLICTS.md`；本文档与代码冲突 → 以本文档第一部分为准，代码为待改造方 |
 | 产品未决 | 凡是 `规划.txt` 没有规定、需要产品负责人拍板的点，一律进**第四部分「未决问题」**，本文档不替产品做决定 |
 
 ### 三个标签的含义
@@ -22,7 +22,7 @@
 | 标签 | 含义 | 允许谁改 |
 | --- | --- | --- |
 | `[产品·规划.txt:行号]` | 产品需求，直接来自 `规划.txt` | **只有产品负责人**（改 `规划.txt` 才能改） |
-| `[技术·来源]` | 技术实施，来自 `PLAN.md` 实测 / 代码现状 / 本次核对 | 技术方案可以修正，需记录理由 |
+| `[技术·来源]` | 技术实施，来自 `docs/archive/PLAN.md` 实测 / 代码现状 / 本次核对 | 技术方案可以修正，需记录理由 |
 | `[待定·Qn]` | 需要产品拍板，见第四部分 | 产品负责人 |
 
 ### 证据等级约定（全文统一）
@@ -50,7 +50,7 @@
 | 命名含义 | 虚空 = 主题；科技 = 体量承诺（完整科技线） |
 | 待办 | 四平台同名/近似名检索，发布前复核 |
 
-> 代码现状：`mod_id=voidcore`、显示名 `Void Core`。命名冲突见 `CONFLICTS.md` C6，处置待 CEO 拍板（本文档第四部分 Q1）。
+> 代码现状：`mod_id=voidcore`、显示名 `Void Core`。命名冲突见 `docs/plan/CONFLICTS.md` C6，处置待 CEO 拍板（本文档第四部分 Q1）。
 
 ### 1.1.2 一句话定位（两版并存，v1.1 取代 v1.0）`[产品·规划.txt:154, :201]`
 
@@ -200,7 +200,7 @@
 ## 1.7 阶段路线（阶段 0–8，对应 规划.txt 各章）
 
 > `规划.txt` 的阶段体系是 **0 → 1 → 2 → 3 → 4 → 5 → 6 → 6.5 → 7 → 8**（含第六章修订 R1、第四章修订 R1）。
-> `PLAN.md` 的 M1–M4 体系**已被取代**（见 `CONFLICTS.md` C11）。
+> `docs/archive/PLAN.md` 的 M1–M4 体系**已被取代**（见 `docs/plan/CONFLICTS.md` C11）。
 
 | 阶段 | 章 | 目标 | 关键交付物 | 验收标准 | 禁止提前做 |
 | --- | --- | --- | --- | --- | --- |
@@ -502,11 +502,11 @@
 
 ---
 
-# 第二部分 · 技术实施（源自 PLAN.md 有效部分 + 代码现状，可被技术方案修正）
+# 第二部分 · 技术实施（源自 docs/archive/PLAN.md 有效部分 + 代码现状，可被技术方案修正）
 
 > 本部分**不含产品规则**。凡与第一部分冲突的技术选择，以第一部分为准并改造技术。
-> `PLAN.md` 中仍然有效的技术章节：§2（版本矩阵）、§4（注册清单）、§5.1（仪式实现）、§5.2–5.3（投料/公式，**作为历史实现记录**）、§5.6/5.7（输出与 FE）、§6（AE2 集成，全部有效）、§7（线程/存档/同步）、§8（文件树）、§10.1（环境风险）、§10.3（UNVERIFIED 清单）。
-> `PLAN.md` 中已失效的产品章节：§1（定位/闭环，被 v1.1 取代）、§3（M1–M4 里程碑）、§5.5（升级树节点表，被三分支/三层结构取代）、§9（切片划分中的产品口径）、§10.4（未决项，部分已由 `规划.txt` 回答）。
+> `docs/archive/PLAN.md` 中仍然有效的技术章节：§2（版本矩阵）、§4（注册清单）、§5.1（仪式实现）、§5.2–5.3（投料/公式，**作为历史实现记录**）、§5.6/5.7（输出与 FE）、§6（AE2 集成，全部有效）、§7（线程/存档/同步）、§8（文件树）、§10.1（环境风险）、§10.3（UNVERIFIED 清单）。
+> `docs/archive/PLAN.md` 中已失效的产品章节：§1（定位/闭环，被 v1.1 取代）、§3（M1–M4 里程碑）、§5.5（升级树节点表，被三分支/三层结构取代）、§9（切片划分中的产品口径）、§10.4（未决项，部分已由 `规划.txt` 回答）。
 
 ## 2.1 版本与构建矩阵
 
@@ -522,9 +522,9 @@
 | AE2 编译依赖 | `org.appliedenergistics:appliedenergistics2:19.2.20`，**无 classifier（完整 jar，8,242,323 B）**，`compileOnly` | `build.gradle:17`；Maven Central 实测 `[实测·编译]` |
 | AE2 运行时 | `appliedenergistics2-19.2.20.jar` + `guideme-21.1.1.jar` 放 `run/mods/` | `run/mods/` 实际存在两个 jar `[实测·运行]` |
 | GuideME | `21.1.1`（AE2 的 UI 前置；**不在本项目 toml 里声明**，由 AE2 自己声明） | `run/logs` mod list `GuideME 21.1.1` `[实测·运行]` |
-| 映射 | 官方 mojmap（moddev 默认，无需 Parchment） | `PLAN.md:74` `[技术·PLAN.md §2.1]` |
+| 映射 | 官方 mojmap（moddev 默认，无需 Parchment） | `docs/archive/PLAN.md:74` `[技术·docs/archive/PLAN.md §2.1]` |
 | 仓库 | `mavenCentral()` + `maven.neoforged.net/releases` | `build.gradle:8-13` `[实测·编译]` |
-| 许可证 | MIT（项目）；AE2 API = MIT、AE2 实现 = LGPL-3.0-or-later | `LICENSE`、`PLAN.md:164-171` `[技术·PLAN.md §2.4]` |
+| 许可证 | MIT（项目）；AE2 API = MIT、AE2 实现 = LGPL-3.0-or-later | `LICENSE`、`docs/archive/PLAN.md:164-171` `[技术·docs/archive/PLAN.md §2.4]` |
 | 版本号 | 0.1.0 | `gradle.properties:28` |
 
 ### 2.1.2 时代判定（era reasoning）
@@ -546,7 +546,7 @@
 | 编码 | `-Dfile.encoding=UTF-8` + `options.encoding = 'UTF-8'` | 源码含中文，必须 UTF-8 |
 | 内存 | `-Xmx3G` | 反编译阶段需要 |
 
-> `gradle.properties` **必须纯 ASCII**（Gradle 按 ISO-8859-1 读，中文注释会乱码并破坏 `neoforge.mods.toml` 的占位符展开）。这是 `PLAN.md:111` 与 `NOTES.md:23` 都写过的坑。
+> `gradle.properties` **必须纯 ASCII**（Gradle 按 ISO-8859-1 读，中文注释会乱码并破坏 `neoforge.mods.toml` 的占位符展开）。这是 `docs/archive/PLAN.md:111` 与 `docs/archive/NOTES.md:23` 都写过的坑。
 
 ## 2.2 项目结构
 
@@ -555,10 +555,10 @@
 ```
 void-core/
 ├─ 规划.txt                  ← 产品权威（850 行）
-├─ PLAN.md                   ← 历史技术参考（1,046 行，产品规则已过时）
-├─ PLAN_V2.md                ← 本文档
-├─ CONFLICTS.md              ← 冲突清单
-├─ PROJECT_AUDIT.md / RISKS.md / STATUS.md / NOTES.md / README.md / AGENT_ROLES.md
+├─ docs/archive/PLAN.md                   ← 历史技术参考（1,046 行，产品规则已过时）
+├─ docs/plan/PLAN_V2.md                ← 本文档
+├─ docs/plan/CONFLICTS.md              ← 冲突清单
+├─ docs/reports/PROJECT_AUDIT.md / docs/plan/RISKS.md / docs/plan/STATUS.md / docs/archive/NOTES.md / README.md / docs/archive/AGENT_ROLES.md
 ├─ LICENSE / build.gradle / settings.gradle / gradle.properties
 ├─ gradlew / gradlew.bat / gradle/wrapper/
 ├─ _artifacts 外层：AE2 + GuideME jar（运行原料）
@@ -615,7 +615,7 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 
 ### 2.3.1 注册总表 `[静态]` + `[实测·运行]`（创造页 4 项已加载）
 
-命名空间 `voidcore`；包名 `dev.voidcore`（**命名待 Q1 裁决，见 CONFLICTS.md C6**）。
+命名空间 `voidcore`；包名 `dev.voidcore`（**命名待 Q1 裁决，见 docs/plan/CONFLICTS.md C6**）。
 
 | # | 注册类型 | id | Java 类 | 职责 |
 | --- | --- | --- | --- | --- |
@@ -630,7 +630,7 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 | 9 | `DataComponentType` | `voidcore:core_link` | `logic/CoreLink` | 面板 ↔ 核心绑定（维度 + 坐标） |
 | 10 | `CreativeModeTab` | `voidcore:main` | `registry/ModCreativeTabs` | 创造标签页，4 项，图标 = `power_core` |
 | 11 | 能力 | `AECapabilities.IN_WORLD_GRID_NODE_HOST` × `POWER_CORE` | `registry/ModCapabilities` | 线缆能找到网格宿主 |
-| 12 | 配方（有序）×3 | `voidcore:{power_core,void_core_panel,void_compat_card}` | JSON | 见 `PLAN.md §5.4`（**产品口径待 C5 复核**） |
+| 12 | 配方（有序）×3 | `voidcore:{power_core,void_core_panel,void_compat_card}` | JSON | 见 `docs/archive/PLAN.md §5.4`（**产品口径待 C5 复核**） |
 | 13 | 战利品表 ×2 | `voidcore:blocks/{void_core,power_core}` | JSON | 掉自身 |
 | 14 | 方块标签 | `minecraft:mineable/pickaxe` 追加两项 | JSON | 镐子可挖 |
 | 15 | 物品标签 | `voidcore:rich_fuel`（空集） | JSON | 富矿白名单（**语义待 C14 改造**） |
@@ -646,7 +646,7 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 
 ## 2.4 AE2 集成签名
 
-> 来源：AE2 源码分支 `neoforge/v19.2.20`（与 Maven `appliedenergistics2-19.2.20-sources.jar` 同源），`PLAN.md` 记录核实日期 2026-11-25；本次核对补充证据等级。
+> 来源：AE2 源码分支 `neoforge/v19.2.20`（与 Maven `appliedenergistics2-19.2.20-sources.jar` 同源），`docs/archive/PLAN.md` 记录核实日期 2026-11-25；本次核对补充证据等级。
 > **用法已成立**：`[实测·编译]`（当前代码用这些签名编译通过）。
 > **运行行为未验证**：`[UNVERIFIED]`（存档无任何 AE2 物品使用记录 → 从未真的接过 ME 网络）。
 
@@ -656,10 +656,10 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 | --- | --- | --- |
 | BE 基类 | `PowerCoreBlockEntity extends appeng.blockentity.grid.AENetworkedBlockEntity` | `[实测·编译]` |
 | 方块基类 | `PowerCoreBlock extends appeng.block.AEBaseEntityBlock<PowerCoreBlockEntity>` | `[实测·编译]` |
-| 必须做的三件事 | ① 构造器里对 `getMainNode()` 调链式 setter（`setIdlePowerUsage(0)`）<br>② **不要**自己管节点 `create/destroy/load/save`（基类已做）<br>③ **不要**在构造器里 `create(...)` | `[技术·PLAN.md §6.1A]` |
+| 必须做的三件事 | ① 构造器里对 `getMainNode()` 调链式 setter（`setIdlePowerUsage(0)`）<br>② **不要**自己管节点 `create/destroy/load/save`（基类已做）<br>③ **不要**在构造器里 `create(...)` | `[技术·docs/archive/PLAN.md §6.1A]` |
 | `setBlockEntity(...)` 必须调用 | `AEBaseEntityBlock#newBlockEntity` 实现是 `blockEntityType.create(pos, state)` → 不调用则 NPE。<br>安全时机：`FMLCommonSetupEvent`（mod 总线），用 `ModBlocks.POWER_CORE.get()` + `ModBlockEntities.POWER_CORE.get()` | `[实测·运行]`（`runServer`/`runClient` 无 NPE） |
 | ticker | 服务端专用：`setBlockEntity(..., null, PowerCoreBlockEntity::serverTick)`，签名 `(Level, BlockPos, BlockState, BE) -> void` | `[实测·编译]` + `[实测·运行]` |
-| 线缆连接类型 | 默认 `getCableConnectionType(Direction)` = `AECableType.SMART`；M1 保持默认 | `[技术·PLAN.md §6.1C]`；连上与否 `[UNVERIFIED]` |
+| 线缆连接类型 | 默认 `getCableConnectionType(Direction)` = `AECableType.SMART`；M1 保持默认 | `[技术·docs/archive/PLAN.md §6.1C]`；连上与否 `[UNVERIFIED]` |
 | 网格宿主能力 | `event.registerBlockEntity(AECapabilities.IN_WORLD_GRID_NODE_HOST, ModBlockEntities.POWER_CORE.get(), (be, side) -> be)` | `[实测·编译]` + `[实测·运行]`（无 "provider already registered" 崩溃） |
 | 掉落钩子 | `addAdditionalDrops(Level, BlockPos, List<ItemStack>)` 覆写；基类会自动生成掉落物。**方块本体由 loot_table 负责**，此处只加卡 | `[实测·编译]` |
 
@@ -670,14 +670,14 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 
 | 项 | 签名 / 语义 | 等级 |
 | --- | --- | --- |
-| `double injectPower(double amt, Actionable mode)` | 注入能量，**返回网络无法接收的多余量**（0 = 全吸收） | `[实测·编译]`；返回值语义 `[技术·PLAN.md §6.2]` |
+| `double injectPower(double amt, Actionable mode)` | 注入能量，**返回网络无法接收的多余量**（0 = 全吸收） | `[实测·编译]`；返回值语义 `[技术·docs/archive/PLAN.md §6.2]` |
 | `IEnergyService getEnergyService()` | `IGrid` 的 default 便捷方法 | `[实测·编译]` |
-| `isNetworkPowered()` / `getStoredPower()` / `getMaxStoredPower()` | 网络是否已供电 / 现存电量 / 容量 | `[技术·PLAN.md §6.2]`，本项目未用 |
-| 试探能否吃下 1 AE | `energy.injectPower(1, Actionable.SIMULATE) == 0` | `[技术·PLAN.md §6.2]`（`VibrationChamberBlockEntity` 同款），本项目未用 |
-| `Actionable` 包名 | `appeng.api.config.Actionable` | `[实测·编译]`（`PLAN.md:697` 曾标 UNVERIFIED，现已证实） |
+| `isNetworkPowered()` / `getStoredPower()` / `getMaxStoredPower()` | 网络是否已供电 / 现存电量 / 容量 | `[技术·docs/archive/PLAN.md §6.2]`，本项目未用 |
+| 试探能否吃下 1 AE | `energy.injectPower(1, Actionable.SIMULATE) == 0` | `[技术·docs/archive/PLAN.md §6.2]`（`VibrationChamberBlockEntity` 同款），本项目未用 |
+| `Actionable` 包名 | `appeng.api.config.Actionable` | `[实测·编译]`（`docs/archive/PLAN.md:697` 曾标 UNVERIFIED，现已证实） |
 
 **我们与振动室的差异（技术决策，仍然有效）**：振动室用 `IGridTickable` + `TickingRequest(TickRates.VibrationChamber, ...)`，涉及**非 API 类** `appeng.core.settings.TickRates` 与休眠机制。本项目**不用 `IGridTickable`**，改用 `AEBaseEntityBlock#setBlockEntity` 注入的普通 `BlockEntityTicker`。
-代价：无玩家时也每 tick 跑一次（`injectPower` 很轻，可接受）。`[技术·PLAN.md §6.2]`
+代价：无玩家时也每 tick 跑一次（`injectPower` 很轻，可接受）。`[技术·docs/archive/PLAN.md §6.2]`
 
 ### 2.4.3 从 ME 网络抽取材料（支付升级）
 
@@ -690,14 +690,14 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 | `MEStorage#extract` | `long extract(AEKey what, long amount, Actionable mode, IActionSource source)` | `[实测·编译]` |
 | `MEStorage#insert` | `long insert(AEKey what, long amount, Actionable mode, IActionSource source)` | `[实测·编译]` |
 | `AEItemKey.of(ItemStack)` | 空栈 → `null` | `[实测·编译]` |
-| `IActionSource.ofPlayer(Player)` | **必须用这个**（触发 AE2 安全终端/权限校验；`empty()` 会被当机器，可能绕过权限） | `[技术·PLAN.md §6.3]` |
+| `IActionSource.ofPlayer(Player)` | **必须用这个**（触发 AE2 安全终端/权限校验；`empty()` 会被当机器，可能绕过权限） | `[技术·docs/archive/PLAN.md §6.3]` |
 
-**两个必须记住的坑** `[技术·PLAN.md §6.3]`：
+**两个必须记住的坑** `[技术·docs/archive/PLAN.md §6.3]`：
 1. **`MEStorage#extract` 完全忽略堆叠上限** → 按需求量抽取，绝不传 `Integer.MAX_VALUE`。
 2. **`getCachedInventory()` 只读且每 tick 至多刷新一次** → 只能做"够不够"的快速预判，扣料必须走 `extract(..., MODULATE, ...)`。
 
 **当前实现的状态**：`Payments.payFromMe` 已实现"全量 SIMULATE → 全量 MODULATE → 逆序回滚"，逻辑完整 `[实测·编译]`，但 **ME 分支从未跑过** `[UNVERIFIED]`。
-**产品口径提醒**：`规划.txt:243` 要求「无 ME 网络时核心必须可运行」→ 该通道必须始终是**增强**而非必需（见 CONFLICTS.md C1）。
+**产品口径提醒**：`规划.txt:243` 要求「无 ME 网络时核心必须可运行」→ 该通道必须始终是**增强**而非必需（见 docs/plan/CONFLICTS.md C1）。
 
 ### 2.4.4 面板 ↔ 核心绑定
 
@@ -706,26 +706,26 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 | 项 | 内容 | 等级 |
 | --- | --- | --- |
 | 注册 | `DeferredRegister.create(Registries.DATA_COMPONENT_TYPE, MODID)`，`.persistent(CODEC)` + `.networkSynchronized(STREAM_CODEC)` | `[实测·编译]` + `[实测·运行]` |
-| 硬约束 | `DataComponentType.Builder` 必须至少给 `persistent` 或 `networkSynchronized` 之一，否则 NPE | `[技术·PLAN.md §6.4]` |
+| 硬约束 | `DataComponentType.Builder` 必须至少给 `persistent` 或 `networkSynchronized` 之一，否则 NPE | `[技术·docs/archive/PLAN.md §6.4]` |
 | 未绑定表示 | 不给默认值（record 不可 null）；`ItemStack#get(CORE_LINK)` 返回 `null` 即"未绑定" | `[实测·编译]` |
-| 备选方案否决理由 | AE2 `GridLinkables`（语义是网格内链接，非物品远程指针）；`custom_data`（无类型约束与 Codec 校验）；面板+核心共用 BE（面板是随身物品，无 BE） | `[技术·PLAN.md §6.4]` |
-| `BlockPos.STREAM_CODEC` | 存在（`PLAN.md:767` 曾标 UNVERIFIED，现已证实） | `[实测·编译]` |
+| 备选方案否决理由 | AE2 `GridLinkables`（语义是网格内链接，非物品远程指针）；`custom_data`（无类型约束与 Codec 校验）；面板+核心共用 BE（面板是随身物品，无 BE） | `[技术·docs/archive/PLAN.md §6.4]` |
+| `BlockPos.STREAM_CODEC` | 存在（`docs/archive/PLAN.md:767` 曾标 UNVERIFIED，现已证实） | `[实测·编译]` |
 | 绑定/打开流程 | `useOn`（右键 power_core）写组件；`use`（右键空气）校验 维度存在 + BE 类型 + 距离 + 跨维度开关，全通过才 `openMenu`，否则发消息并**清除失效组件** | `[实测·编译]`；实机 `[实测·存档]`（面板被使用 2 次） |
 
 ### 2.4.5 FE（NeoForge Energy）能力
 
 | 项 | 值 / 签名 | 等级 |
 | --- | --- | --- |
-| 接口 | `net.neoforged.neoforge.energy.IEnergyStorage`：`receiveEnergy(int, boolean)`、`extractEnergy(int, boolean)`、`getEnergyStored()`、`getMaxEnergyStored()`、`canExtract()`、`canReceive()` | `[技术·PLAN.md §6.5]` |
+| 接口 | `net.neoforged.neoforge.energy.IEnergyStorage`：`receiveEnergy(int, boolean)`、`extractEnergy(int, boolean)`、`getEnergyStored()`、`getMaxEnergyStored()`、`canExtract()`、`canReceive()` | `[技术·docs/archive/PLAN.md §6.5]` |
 | 现成实现 | `EnergyStorage`（可子类化覆写 `canExtract/canReceive`）、`ComponentEnergyStorage`、`EmptyEnergyStorage` | 同上 |
 | 能力类型 | `Capabilities.EnergyStorage.BLOCK`（`BlockCapability<IEnergyStorage, @Nullable Direction>`） | 同上 |
 | 注册 | `event.registerBlockEntity(Capabilities.EnergyStorage.BLOCK, ModBlockEntities.POWER_CORE.get(), (be, side) -> be.hasCompatCard() ? be.getFeHandler() : null)` | 同上 |
-| 动态开关 | 装/卸卡后**必须** `level.invalidateCapabilities(pos)`（否则邻接机器缓存里仍是旧 provider） | 同上；具体重载 `[技术·PLAN.md §10.3 U7]` |
+| 动态开关 | 装/卸卡后**必须** `level.invalidateCapabilities(pos)`（否则邻接机器缓存里仍是旧 provider） | 同上；具体重载 `[技术·docs/archive/PLAN.md §10.3 U7]` |
 | **当前状态** | **完全未实装**：`ModCapabilities` 明确注释"不注册 EnergyStorage"；`feStored` 只存 NBT 不参与计算；卡槽无 UI 入口 | `[静态]` |
 
-> 产品要求：FE 兼容**提升为 1.0 必带且仍可开关**（`规划.txt:218`）→ 该能力必须实装，且开关语义是「换出口」不是「断电」（CONFLICTS.md C7）。
+> 产品要求：FE 兼容**提升为 1.0 必带且仍可开关**（`规划.txt:218`）→ 该能力必须实装，且开关语义是「换出口」不是「断电」（docs/plan/CONFLICTS.md C7）。
 
-### 2.4.6 AE2 集成「禁用清单」（rv6 老机制，编译必炸）`[技术·PLAN.md §6.6]`
+### 2.4.6 AE2 集成「禁用清单」（rv6 老机制，编译必炸）`[技术·docs/archive/PLAN.md §6.6]`
 
 | 已移除 / 不存在 | 替代 |
 | --- | --- |
@@ -738,7 +738,7 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 
 ## 2.5 线程 / 存档 / 同步约定
 
-### 2.5.1 服务端权威 `[技术·PLAN.md §7.1]` + `[静态]`
+### 2.5.1 服务端权威 `[技术·docs/archive/PLAN.md §7.1]` + `[静态]`
 
 - **所有**状态修改只在服务端（`if (level.isClientSide()) return;`；ticker 已按 `clientTicker == null` 只在服务端跑）。
 - 客户端只做显示：`PowerCoreScreen` 从 `menu` 的 `ContainerData` 读值，**不**直接读 BE 字段（跨线程 + 未同步）。
@@ -755,7 +755,7 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 | 卡槽 | — | `"card"` | `ItemStackHandler#serializeNBT(HolderLookup.Provider)` |
 | FE 缓冲 | int | `"fe"` | 仅兼容卡模式有意义（**当前不参与计算**） |
 
-### 2.5.3 存档钩子（AE2 特有坑）`[实测·编译]` + `[技术·PLAN.md §7.2]`
+### 2.5.3 存档钩子（AE2 特有坑）`[实测·编译]` + `[技术·docs/archive/PLAN.md §7.2]`
 
 - 覆写 **`saveAdditional(CompoundTag, HolderLookup.Provider)`** 与 **`loadTag(CompoundTag, HolderLookup.Provider)`**。
 - **AE2 把 vanilla 的 `load` 改名成 `loadTag`**，且 `loadAdditional` 在 AE 基类里是 **final**（不可覆写）→ 覆写错方法会"存得住但读不回"，是本项目最容易踩的坑之一。
@@ -763,7 +763,7 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 - 改值后调 `setChanged()`；**不要**每 tick 调（区块脏标记刷爆）。当前策略：显著变化 + 每 20 tick。
 - 基类已处理 `getMainNode().saveToNBT/loadFromNBT` → 子类**不要**再存节点。
 
-### 2.5.4 客户端同步（两条通道）`[技术·PLAN.md §7.3]` + `[静态]`
+### 2.5.4 客户端同步（两条通道）`[技术·docs/archive/PLAN.md §7.3]` + `[静态]`
 
 | 需求 | 机制 | 现状 |
 | --- | --- | --- |
@@ -774,7 +774,7 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 - `stillValid` `[静态]`：`player.isAlive()` + 核心方块仍是 `POWER_CORE` + 同维度时距离 ≤ `link.maxDistance`（0 = 不限）+ 跨维度直接放行。
 - 升级按钮走 **vanilla `clickMenuButton`**（`ServerboundContainerButtonClickPacket` 自带）→ **不需要自定义网络包**。这是当前实现的关键简化，不要退回自定义包。
 
-### 2.5.5 生命周期清单（BE）`[技术·PLAN.md §7.4]` + `[静态]`
+### 2.5.5 生命周期清单（BE）`[技术·docs/archive/PLAN.md §7.4]` + `[静态]`
 
 | 时机 | 做什么 | 谁做 |
 | --- | --- | --- |
@@ -793,15 +793,15 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 | # | 约束 | 后果 | 证据 |
 | --- | --- | --- | --- |
 | K1 | `setBlockEntity(...)` 必须在 `FMLCommonSetupEvent` 里调用（不能在方块注册 lambda 里 `.get()` BlockEntityType） | `newBlockEntity` NPE | `VoidCore.java:64-70` `[实测·运行]` |
-| K2 | 方块**必须**继承 AE 方块基类（`AEBaseBlock`/`AEBaseEntityBlock`） | `getItemFromBlockEntity()` 假定方块是 AE 方块 → NPE | `[技术·PLAN.md §6.1A 第 3 条]` |
+| K2 | 方块**必须**继承 AE 方块基类（`AEBaseBlock`/`AEBaseEntityBlock`） | `getItemFromBlockEntity()` 假定方块是 AE 方块 → NPE | `[技术·docs/archive/PLAN.md §6.1A 第 3 条]` |
 | K3 | **不要**覆写 `loadAdditional`（final），覆写 `loadTag` | 存得住但读不回 | `[实测·编译]`（代码注释明确） |
-| K4 | **不要**自己管网格节点的 create/destroy/load/save | 节点重复创建 / 泄漏 | `[技术·PLAN.md §6.1A 第 2 条]` |
+| K4 | **不要**自己管网格节点的 create/destroy/load/save | 节点重复创建 / 泄漏 | `[技术·docs/archive/PLAN.md §6.1A 第 2 条]` |
 | K5 | 每个 `Block` 子类 1.20.5+ 要 `codec()`；`AEBaseBlock` 是否已提供需试 | 编译报"未实现抽象方法" | `[实测·编译]` 已解决：`PowerCoreBlock.CODEC = simpleCodec(...)`，返回类型写具体类可协变 |
 | K6 | `getRenderShape` 基类默认可能是 INVISIBLE | 方块不可见 | `[实测·编译]` 已显式 `return RenderShape.MODEL` |
 | K7 | 投料走 `useItemOn`，且**必须让面板物品先走 `super`** | 面板被 `feed()` 当燃料销毁 | `PowerCoreBlock.java:74-76` `[实测·编译]` |
-| K8 | `AEBaseEntityBlock#onRemove` 会掉 `addAdditionalDrops` 里的东西 | 与 loot_table 叠加会掉两份 | `[技术·PLAN.md §10.3 U10]`；当前只加卡，方块本体归 loot_table |
+| K8 | `AEBaseEntityBlock#onRemove` 会掉 `addAdditionalDrops` 里的东西 | 与 loot_table 叠加会掉两份 | `[技术·docs/archive/PLAN.md §10.3 U10]`；当前只加卡，方块本体归 loot_table |
 
-### 2.6.2 AE2 符号的 UNVERIFIED 残留（`PLAN.md §10.3` 原清单，本次核对后的状态）
+### 2.6.2 AE2 符号的 UNVERIFIED 残留（`docs/archive/PLAN.md §10.3` 原清单，本次核对后的状态）
 
 | # | 待确认项 | 当前状态 |
 | --- | --- | --- |
@@ -820,7 +820,7 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 | **U13（新增）** | `IManagedGridNode#setFlags()` 空参调用是否可接受 | **已解决**：编译通过且运行无异常 `[实测·运行]` |
 | **U14（新增）** | 多项升级同时点击时的服务端并发安全（单人创造模式未测） | `[UNVERIFIED]` |
 
-### 2.6.3 环境坑（按严重度）`[技术·PLAN.md §10.1]` + `[实测·运行]`
+### 2.6.3 环境坑（按严重度）`[技术·docs/archive/PLAN.md §10.1]` + `[实测·运行]`
 
 | # | 坑 | 影响 | 缓解 |
 | --- | --- | --- | --- |
@@ -855,7 +855,7 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 
 | # | 主题 | 来源 | 日期 | 结论 |
 | --- | --- | --- | --- | --- |
-| S1 | AE2 1.21.1 版本线 | AE2 仓库分支 `neoforge/v19.2.20` 的 `gradle.properties` | 2026-11-25（`PLAN.md` 记录） | `minecraft_version=1.21.1`、`java_version=21`、`guideme_version=21.1.1` |
+| S1 | AE2 1.21.1 版本线 | AE2 仓库分支 `neoforge/v19.2.20` 的 `gradle.properties` | 2026-11-25（`docs/archive/PLAN.md` 记录） | `minecraft_version=1.21.1`、`java_version=21`、`guideme_version=21.1.1` |
 | S2 | AE2 Maven 产物 | Maven Central `org/appliedenergistics/appliedenergistics2/19.2.20/` | 2026-11-25 | 完整 jar 8,242,323 B；`:api` 663,342 B（不含 `appeng.block.*`） |
 | S3 | AE2 下载页（版本线复核） | [appliedenergistics.org/download](https://appliedenergistics.org/download) | 本次核对 | Minecraft 1.21.1 ↔ AE2 **19.2.20** 对应关系成立 |
 | S4 | NeoForge 依赖 type 语义 | [NeoForge 1.21.x 文档（中文译）](https://www.mcmod.cn/post/4403.html#2) / [IModInfo.DependencyType](https://aldak0.ru/javadoc/1.21.10-21.10.x/net/neoforged/neoforgespi/language/IModInfo.DependencyType.html) | 本次核对 | `required` 缺失阻止加载；`optional` 缺失不阻止；`incompatible` 阻止；`discouraged` 警告。**C1 改造依据** |
@@ -883,14 +883,14 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 | 6 | 发电核心方块 + BE + AE 网格宿主 | 🟡 代码完整，未验证 | `PowerCoreBlock extends AEBaseEntityBlock`、`AENetworkedBlockEntity`、`ModCapabilities` 已注册；**存档无任何 AE2 物品使用记录 → 从未接过 ME 网络** `[静态]` |
 | 7 | AE 能量直出 `injectPower` | 🟡 代码完整，未验证 | `tickServer()` 调 `injectPower(ae, MODULATE)`；从未实机跑到 `[静态]` |
 | 8 | 投料（右键喂 1 个） | ✅ | `power_core` 被使用；材料有 pick_up/drop 记录 `[实测·存档]` |
-| 9 | 九步公式（联系度/EMA/带宽/AE 输出） | 🟡 代码完整，未验证 | `CoreMath.tick()` 与 `PLAN.md §5.3` 逐条对应；**无单测、无实机采样**（`logEnergyPerSecond` 默认 false，0 条采样）`[静态]` |
+| 9 | 九步公式（联系度/EMA/带宽/AE 输出） | 🟡 代码完整，未验证 | `CoreMath.tick()` 与 `docs/archive/PLAN.md §5.3` 逐条对应；**无单测、无实机采样**（`logEnergyPerSecond` 默认 false，0 条采样）`[静态]` |
 | 10 | 升级树（3 生效 + 2 锁定，占位成本 flint×1） | ✅（等级递增待复验） | `void_core_panel` 被使用 2 次；`upgrade.ok` 消息路径存在；但无日志证明等级真 +1 `[实测·存档]` |
 | 11 | 升级面板 GUI（176×166，纯 `fill`/`drawString`） | ✅（渲染质量待确认） | `runClient` 无 GUI 崩溃；玩家打开过面板 2 次 `[实测·运行]` + `[实测·存档]` |
 | 12 | 面板 ↔ 核心绑定（数据组件） | ✅ | `useOn` 写组件、`use` 校验后 `openMenu`；无绑定异常 `[实测·运行]` |
 | 13 | 双通道支付 | 🟡 代码完整，ME 分支未验证 | `Payments` 逻辑完整、有回滚；ME 分支从未跑过（无 AE 网络）`[静态]` |
 | 14 | 配置生成 | ✅ | `run/config/voidcore-common.toml` 生成，15 键默认值正确 `[实测·运行]` |
 | 15 | 资源完整性 | ✅ | 19 个资源文件，零 PNG，模型引用原版贴图 `[静态]` |
-| 16 | 文档基础 | ✅ | `PROJECT_AUDIT.md` / `RISKS.md` / `STATUS.md` / `NOTES.md` / `README.md` / `CONFLICTS.md` / 本文档 |
+| 16 | 文档基础 | ✅ | `docs/reports/PROJECT_AUDIT.md` / `docs/plan/RISKS.md` / `docs/plan/STATUS.md` / `docs/archive/NOTES.md` / `README.md` / `docs/plan/CONFLICTS.md` / 本文档 |
 
 **框架骨架的判定（诚实结论，2026-11-27 更新）**：M1 完成了「能编译、能启动、能注册、能走 UI 路径」的**骨架**，但 `规划.txt` 的 **P0 仍未验收**：① 无 ME 网络也能运行 ✗（当前无网格时零输出；已裁决应输出到其他储能）；② 吞吐驱动 ✗（输入驱动）；③ 三段供需曲线 ✗（无时代概念）；④ FE 必带 ✗（空壳）。
 
@@ -905,7 +905,7 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 
 | 编号 | 任务 | 说明 |
 | --- | --- | --- |
-| T0-1 | 用 `规划.txt` + 本文档第一部分替换旧宪章 | 旧宪章（`PLAN.md §1`）的目标用户是「中后期物质溢出者」，已被 `规划.txt:204` 删除 |
+| T0-1 | 用 `规划.txt` + 本文档第一部分替换旧宪章 | 旧宪章（`docs/archive/PLAN.md §1`）的目标用户是「中后期物质溢出者」，已被 `规划.txt:204` 删除 |
 | T0-2 | 冻结 P0/P1/P2（v1.1 版） | 重点确认：FE 兼容升入 P0/P1、开局可获取、无 ME 可运行 |
 | T0-3 | 命名裁决与查重记录 | `规划.txt:151` 要求四平台检索；`mod_id` 改不改见 Q1 |
 
@@ -927,7 +927,7 @@ item/VoidCorePanelItem ──→ logic/CoreLink, menu/PowerCoreMenu, blockentity
 | **T2-1** | **吞吐驱动改造：核心主动取供给**（新增供给源抽象 + tick 级主动抽取） | T1-1 | `规划.txt:266-268`、`:296`；冲突 C2/C15 |
 | **T2-2** | **删除「超额输入产生收益」通道**（供给缓存容量由吞吐上限派生） | T2-1 | `规划.txt:268`、`:293`；冲突 C3 |
 | **T2-3** | **输出公式重写**：`输出 = 实际吞吐 × 联系 × 升级倍率 × 模块倍率` | T2-1 | `规划.txt:258-260`；冲突 C2 |
-| **T2-4** | ~~AE 依赖降级为 optional + AE 缺失分支~~ | — | ✅ **已废止（2026-11-27 裁决）**：AE2 必须安装，不做降级。见 ARCH_DECISIONS.md AD-1 |
+| **T2-4** | ~~AE 依赖降级为 optional + AE 缺失分支~~ | — | ✅ **已废止（2026-11-27 裁决）**：AE2 必须安装，不做降级。见 docs/design/ARCH_DECISIONS.md AD-1 |
 | T2-5 | 供给耗尽平滑下降（不报错不崩溃） | T2-3 | `规划.txt:294` |
 | T2-6 | 三种供给方式（手动/容器/AE）输出一致性实现 | T2-1 | `规划.txt:296` |
 | T2-7 | **瓶颈三态诊断 UI**（吞吐受限/供给不足/联系偏低 + 三个数值） | T2-3 | `规划.txt:287-289`、`:520`；冲突 C16 |
@@ -1076,7 +1076,7 @@ M1.5 是**文档阶段**，不是开发阶段。以下禁令对本次任务与�
 | --- | --- | --- |
 | F1 | **不得修改 `src/` 下任何文件**（Java、资源 JSON、lang） | 本次任务约束 1 |
 | F2 | **不得修改 `build.gradle` / `gradle.properties` / `settings.gradle` / wrapper** | 本次任务约束 1 |
-| F3 | **不得修改 `PLAN.md`**（降级为历史参考，不删除、不改写） | 本次任务约束 5 |
+| F3 | **不得修改 `docs/archive/PLAN.md`**（降级为历史参考，不删除、不改写） | 本次任务约束 5 |
 | F4 | **不得擅自决定未确认的产品问题**（开局材料清单、FE 换算比、供给缓存容量、mod_id 是否改、时代三段的数值区间…）→ 全部进第四部分 | 本次任务约束 3 |
 | F5 | **不得添加未经批准的新功能**（如自动投料 UI、手册系统、额外插件、跨模组联动） | 本次任务约束 4 |
 | F6 | **不得改变 `规划.txt` 已写明的设计**（吞吐驱动、三分支、三层节点、三时代、10 个配置域、无预设） | 本次任务约束 4 |
@@ -1085,7 +1085,7 @@ M1.5 是**文档阶段**，不是开发阶段。以下禁令对本次任务与�
 | F9 | **不得在框架未冻结时铺内容**（不加节点、不加模块、不加时代内容） | `规划.txt:131`（硬规则 2）、`:418` |
 | F10 | **不得在核心循环未验收时做美术资产**（美术规格可以写） | `规划.txt:127-128`（硬规则 1）、`:245` |
 
-> 本阶段唯一合法的产出类型：**文档**（`CONFLICTS.md`、`PLAN_V2.md`）+ 产品裁决答复。
+> 本阶段唯一合法的产出类型：**文档**（`docs/plan/CONFLICTS.md`、`docs/plan/PLAN_V2.md`）+ 产品裁决答复。
 
 ---
 
@@ -1102,11 +1102,11 @@ M1.5 是**文档阶段**，不是开发阶段。以下禁令对本次任务与�
 | **Q4** | 开局入口的具体材料清单（不依赖 AE2 中期材料，但 `规划.txt` 未给清单） | A) 保留三层压缩仪式，只换材料（铁/铜/燧石/黑曜石/红石类）<br>B) 仪式保留，但改为「任意 6 种不同物品」<br>C) 另开一条开局入口（如工作台配方），仪式留给后期 | 决定 `规划.txt:204`/`:218`/`:226` 能否成立；决定 `GenesisHandler` 是否重写 | **待定**（A 改动最小、保留仪式手感；B 最开放但削弱仪式感） |
 | **Q5** | 供给缓存容量与吞吐上限的关系 | A) 缓存 = 吞吐上限 × 固定秒数（如 5 秒）<br>B) 缓存 = 吞吐上限 × 可升级倍数（作为「便利」分支内容）<br>C) 完全无缓存（每 tick 现取，最严格） | 决定 C3 的整改方式与「灌不爆」的数学边界；B 会给便利分支一个明确内容位 | **待定**（B 最能同时满足 `规划.txt:268` 与「便利分支有事可做」） |
 | **Q6** | 物质分层计价：分几层？层与效率如何映射？ | A) 3 层（普通/进阶/稀有），效率 ×1 / ×2 / ×4<br>B) 5 层<br>C) 层数由作者在数据文件里自行定义，框架不预设数量 | 决定 `规划.txt:244`/`:611` 的框架形状；A/B 给默认清单，C 最开放但需要作者自己填 | **待定**（C 作为框架能力 + A 作为默认清单，可并存） |
-| **Q7** | FE 换算比（AE → FE） | A) 2 FE/AE（AE2 能量接受器惯例，`PLAN.md` 默认值）<br>B) 1 FE/AE<br>C) 由配置决定，默认取 A | 决定 `规划.txt:218`「替代其他发电」在数值上是否成立 | **待定**（倾向 C，默认 A；`PLAN.md:1043` 已标为「仅默认值」） |
+| **Q7** | FE 换算比（AE → FE） | A) 2 FE/AE（AE2 能量接受器惯例，`docs/archive/PLAN.md` 默认值）<br>B) 1 FE/AE<br>C) 由配置决定，默认取 A | 决定 `规划.txt:218`「替代其他发电」在数值上是否成立 | **待定**（倾向 C，默认 A；`docs/archive/PLAN.md:1043` 已标为「仅默认值」） |
 | **Q8** | 「便利」分支与「模块」的分工边界 | A) 便利分支 = 供给源/范围/过滤/自动抽取的**系统解锁**；模块 = 具体供给源/过滤器的**实例**<br>B) 便利分支只做自动抽取，其余归模块<br>C) 两者合并（只有模块，没有便利分支） | 决定 T3-4 / T5-5 的内容划分；C 与 `规划.txt:582`（三分支）冲突，可排除 | **待定**（A 与 `规划.txt:364` 的「解锁类：供给源/时代/形态/模块槽」最贴合） |
 | **Q9** | 破坏基岩在 1.0 是否只做门禁预留、完全不实现功能？ | A) 只留门禁与配置开关，无破坏行为<br>B) 1.0 就实装 | `规划.txt:178` 把破坏基岩放在 P2/1.x；`规划.txt:605` 要求时代Ⅲ「终极门禁预留」 | **待定**（倾向 A，与 `规划.txt:178`+`:572` 一致） |
-| **Q10** | 原理文本的呈现位置 | A) GUI 升级行下方截断 1–2 行<br>B) 节点按钮 tooltip<br>C) 两者都有 | 决定 T4-5 的实现位置与 UI 空间（`PLAN.md:861` 定的 176×166 窗口已经很挤） | **待定**（倾向 C，但需阶段4 UI 规格确认） |
-| **Q11** | 首个核心的获取是否允许创造模式/指令跳过 | A) 仅生存路径，创造可用但不算验收<br>B) 完全不限制 | 不影响产品设计，但影响 D 环验收方式（当前 `PLAN.md` 允许创造取得） | **待定**（倾向 A，验收必须走生存路径） |
+| **Q10** | 原理文本的呈现位置 | A) GUI 升级行下方截断 1–2 行<br>B) 节点按钮 tooltip<br>C) 两者都有 | 决定 T4-5 的实现位置与 UI 空间（`docs/archive/PLAN.md:861` 定的 176×166 窗口已经很挤） | **待定**（倾向 C，但需阶段4 UI 规格确认） |
+| **Q11** | 首个核心的获取是否允许创造模式/指令跳过 | A) 仅生存路径，创造可用但不算验收<br>B) 完全不限制 | 不影响产品设计，但影响 D 环验收方式（当前 `docs/archive/PLAN.md` 允许创造取得） | **待定**（倾向 A，验收必须走生存路径） |
 | **Q12** | 是否需要给 `void-core` 建 git 仓库并纳入本次范围 | A) 立即建（含首次提交与 `.gitignore`）<br>B) 暂不建 | 现状：不是 git 仓库，任何改造不可回滚（技术债 D14） | **待定**（强倾向 A，且建议在任何代码改造前完成） |
 
 **未决问题数量：12 条（Q1–Q12）。**
@@ -1116,16 +1116,16 @@ M1.5 是**文档阶段**，不是开发阶段。以下禁令对本次任务与�
 
 ---
 
-# 第五部分 · 冲突处置汇总（引用 CONFLICTS.md）
+# 第五部分 · 冲突处置汇总（引用 docs/plan/CONFLICTS.md）
 
-完整逐条分析见 **`CONFLICTS.md`**（22 条，含行号原文与影响面）。此处只列结论口径。
+完整逐条分析见 **`docs/plan/CONFLICTS.md`**（22 条，含行号原文与影响面）。此处只列结论口径。
 
 ## 5.1 处置总则
 
 | 原则 | 内容 |
 | --- | --- |
-| P1 | 产品规则一律以 `规划.txt` 为准。`PLAN.md` 的产品章节（§1 定位/闭环、§3 里程碑、§5.5 节点表、§10.4 未决项）**作废** |
-| P2 | `PLAN.md` 的技术章节（§2 版本矩阵、§4 注册清单、§5.1 仪式实现、§5.6/5.7 输出与 FE、§6 AE2 集成、§7 线程/存档/同步、§8 文件树、§10.1/10.3 风险）**保留**，作为第二部分来源 |
+| P1 | 产品规则一律以 `规划.txt` 为准。`docs/archive/PLAN.md` 的产品章节（§1 定位/闭环、§3 里程碑、§5.5 节点表、§10.4 未决项）**作废** |
+| P2 | `docs/archive/PLAN.md` 的技术章节（§2 版本矩阵、§4 注册清单、§5.1 仪式实现、§5.6/5.7 输出与 FE、§6 AE2 集成、§7 线程/存档/同步、§8 文件树、§10.1/10.3 风险）**保留**，作为第二部分来源 |
 | P3 | 代码与 `规划.txt` 冲突处，代码是**待改造方**，不得以「已经这样实现了」为由修改产品规则 |
 | P4 | `规划.txt` 未规定的点 → 第四部分未决问题，不在代码或文档里默认决定 |
 
@@ -1160,12 +1160,12 @@ M1.5 是**文档阶段**，不是开发阶段。以下禁令对本次任务与�
 
 | 项 | 结论 |
 | --- | --- |
-| 取消曲线预设 / 一键切换 | 已一致（`规划.txt:439`；代码与 `PLAN.md` 均无预设实现）→ 后续不得重新引入 |
-| 升级不可退款 / 不可降级 | 已一致（`规划.txt:586`；`PLAN.md:1042` A6；`tryUpgrade` 只增） |
+| 取消曲线预设 / 一键切换 | 已一致（`规划.txt:439`；代码与 `docs/archive/PLAN.md` 均无预设实现）→ 后续不得重新引入 |
+| 升级不可退款 / 不可降级 | 已一致（`规划.txt:586`；`docs/archive/PLAN.md:1042` A6；`tryUpgrade` 只增） |
 | 美术不得阻塞玩法验收 | 已一致（`规划.txt:245`；零 PNG 策略符合「资产可替换」） |
 | 开源 / 无闭源组件 | 基本一致（`规划.txt:185`；MIT）；许可证 MIT vs LGPL 二选一尚待最终确认（不阻塞） |
-| 不引入 GUI 库 / 无自定义网络包 | 已一致（`PLAN.md:1045` A9；代码只用 `GuiGraphics` + vanilla `clickMenuButton`） |
-| 阶段2 禁止项（不做美术/多方块/破基岩/完整叙事） | 已一致（`规划.txt:44`；`PLAN.md:234` M1 不要求） |
+| 不引入 GUI 库 / 无自定义网络包 | 已一致（`docs/archive/PLAN.md:1045` A9；代码只用 `GuiGraphics` + vanilla `clickMenuButton`） |
+| 阶段2 禁止项（不做美术/多方块/破基岩/完整叙事） | 已一致（`规划.txt:44`；`docs/archive/PLAN.md:234` M1 不要求） |
 
 ## 5.4 给产品负责人的一句话结论
 
@@ -1178,21 +1178,21 @@ M1.5 是**文档阶段**，不是开发阶段。以下禁令对本次任务与�
 | 文档 | 状态 | 说明 |
 | --- | --- | --- |
 | `规划.txt` | **产品唯一权威** | 850 行，2026-11-27 修订（含宪章 v1.1、第二章 R1、第四章 R1、第六章 R1） |
-| `PLAN_V2.md`（本文档） | 产品需求 + 技术实施参考 | 产品部分转述 `规划.txt`；技术部分继承 `PLAN.md` 有效内容并更新为当前代码现状 |
-| `PLAN.md` | **降级为历史技术参考** | 1,046 行；产品规则作废，技术章节保留（见 5.1 P2） |
-| `CONFLICTS.md` | 冲突裁决记录 | 22 条，逐条给行号原文与影响面 |
-| `PROJECT_AUDIT.md` / `RISKS.md` / `STATUS.md` | 现状与风险快照 | 2026-11-27；R1/R2 两项 P0 已由本文档给出处置方向（C12/C6），但**最终仍待产品拍板** |
-| `NOTES.md` | 开发笔记 | 技术不变式仍然有效；其「用户口径：M1 内容占位」已获批准，属临时态 |
+| `docs/plan/PLAN_V2.md`（本文档） | 产品需求 + 技术实施参考 | 产品部分转述 `规划.txt`；技术部分继承 `docs/archive/PLAN.md` 有效内容并更新为当前代码现状 |
+| `docs/archive/PLAN.md` | **降级为历史技术参考** | 1,046 行；产品规则作废，技术章节保留（见 5.1 P2） |
+| `docs/plan/CONFLICTS.md` | 冲突裁决记录 | 22 条，逐条给行号原文与影响面 |
+| `docs/reports/PROJECT_AUDIT.md` / `docs/plan/RISKS.md` / `docs/plan/STATUS.md` | 现状与风险快照 | 2026-11-27；R1/R2 两项 P0 已由本文档给出处置方向（C12/C6），但**最终仍待产品拍板** |
+| `docs/archive/NOTES.md` | 开发笔记 | 技术不变式仍然有效；其「用户口径：M1 内容占位」已获批准，属临时态 |
 
 ## 附录 B · 名词对照（避免新旧术语混用）
 
-| 旧术语（`PLAN.md` / 代码） | 新术语（`规划.txt`） | 说明 |
+| 旧术语（`docs/archive/PLAN.md` / 代码） | 新术语（`规划.txt`） | 说明 |
 | --- | --- | --- |
 | 投料速度 / 输入速度 | **核心吞吐 / 实际吞吐** | `规划.txt:303` 强制替换 |
 | 带宽（bandwidth） | **吞吐**（分支名） | 语义从「消化速度上限」改为「核心胃口上限」 |
 | `output` 分支（输出倍增） | 并入**吞吐**或**联系**，或由机制节点提供全局倍率 | `规划.txt:258` 的输出不是独立成长轴 |
 | 升级节点（扁平 5 个） | **三层结构**（系统级/内容级/规则级）+ **三分支**（吞吐/联系/便利） | `规划.txt:667-683`、`:582` |
-| 模块化（module 节点 = 解锁多方块） | **模块**（槽位插件）与**形态**（多方块）分离 | CONFLICTS.md C13 |
+| 模块化（module 节点 = 解锁多方块） | **模块**（槽位插件）与**形态**（多方块）分离 | docs/plan/CONFLICTS.md C13 |
 | 富矿 ×5 | **物质分层计价**（层级 + 效率） | `规划.txt:244` |
 | M1 / M2 / M3 / M4 | **阶段 0–8（含 6.5）** | `规划.txt:7-121` |
 | 预设（三档曲线） | **已删除**，只有一版默认配置 | `规划.txt:439` |

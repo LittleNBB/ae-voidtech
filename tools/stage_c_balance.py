@@ -8,7 +8,7 @@ C 阶段重跑：投资路径平衡（修正版）。
 
 本脚本固定统一参数，测三种供料场景，并加入累计能源与投资效率。
 
-参数契约（与 ENERGY_ECONOMY_RESULTS.md §8.5 一致）：
+参数契约（与 docs/research/ENERGY_ECONOMY_RESULTS.md §8.5 一致）：
   R_up(Q) = r0 × (Q / Q_ref)^β
   Q_ref = 4 物品/tick   ← 固定，否则 r0 无意义
   β = 0.6

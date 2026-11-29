@@ -3,8 +3,8 @@
 - 状态：**Step 1 / Step 2 已完成；Step 3 按用户裁决暂缓，先定规格**
 - 依据：用户 2026-11-29《架构要求》+ 同日四点裁决与两处设计修正
   + 同日追加裁决《生产链条与因子职责》
-- 前置：`CONTACT_MODEL.md`、`UPGRADE_CONTENT_API.md`
-- **数值真相**：全部因子的默认值、范围、允许操作集 → `FACTOR_SPEC.md`。
+- 前置：`docs/design/CONTACT_MODEL.md`、`docs/design/UPGRADE_CONTENT_API.md`
+- **数值真相**：全部因子的默认值、范围、允许操作集 → `docs/design/FACTOR_SPEC.md`。
   本文只负责**结构**（因子挂在链条哪一处、接口怎么切、怎么迁移），不存数值。
 
 ---
@@ -156,13 +156,13 @@ Set<MergeRule> allowedOps   // 允许被数据包使用的操作集合
 - 错误码 `FACTOR_OP_NOT_ALLOWED`，诊断信息要包含「该因子允许哪些 op」
 - 因子自身的默认规则（`MergeRule rule`）**必须**在 `allowedOps` 里（构造时断言）
 
-### 2.4 因子清单 → 见 `FACTOR_SPEC.md`
+### 2.4 因子清单 → 见 `docs/design/FACTOR_SPEC.md`
 
 **本文不再维护因子数值表。** 每个因子的默认值、合法范围、允许操作集
-（`allowedOps`）、单位与曲线参数，**唯一真相在 `FACTOR_SPEC.md`**。
+（`allowedOps`）、单位与曲线参数，**唯一真相在 `docs/design/FACTOR_SPEC.md`**。
 
 **为什么不在这里再存一份**：两处各存一份数值必然漂移，这是本项目已经付过学费的
-模式——`STATIC.md` 与代码实际值不一致、`CONTACT_MODEL.md` 与旧文档口径不同，
+模式——`STATIC.md` 与代码实际值不一致、`docs/design/CONTACT_MODEL.md` 与旧文档口径不同，
 两次都是以「文档里那个数」为参照排查，最后发现参照本身是旧的。
 因子表的每一行都是会随平衡调整变化的数值，把副本放进架构文档等于给它判了
 「迟早过期」。架构文档要回答的是**结构问题**（这个因子挂在链条哪一处、允许什么操作、
@@ -286,7 +286,7 @@ M_C = 1 + B_C          # B_C 只允许 ADD
 
 ### 2.5 阶段（Stage）
 
-固定五个阶段，**顺序不可调换**（因子归哪个阶段见 `FACTOR_SPEC.md`）：
+固定五个阶段，**顺序不可调换**（因子归哪个阶段见 `docs/design/FACTOR_SPEC.md`）：
 
 ```
 1. THROUGHPUT      吞吐（Q_actual 的输入侧）
@@ -320,7 +320,7 @@ M_C = 1 + B_C          # B_C 只允许 ADD
 
 ```java
 record CalculationContext(
-    // ---- 已合并的最终因子值（不可变；字段清单以 FACTOR_SPEC.md 为准）----
+    // ---- 已合并的最终因子值（不可变；字段清单以 docs/design/FACTOR_SPEC.md 为准）----
     double contactQReference,     // k_g 相关
     double contactLogBend,        // k_g（G 的弯曲度）
     double contactCapBonus,       // cap_bonus（ADD）
@@ -373,7 +373,7 @@ public double voidEnergyPerTick(double contact) {
 > 由调用方另行相加——因为它不是「虚空能获取量」，混进这个乘式会破坏
 > `V_max` 的语义（见 §2.4 家族表）。
 
-`CoreMath` 只接受这个 record。**加因子 = 往这里加一个字段 + 在 `FACTOR_SPEC.md` 加一行**，
+`CoreMath` 只接受这个 record。**加因子 = 往这里加一个字段 + 在 `docs/design/FACTOR_SPEC.md` 加一行**，
 `CoreMath` 的**计算流程本身不用改**（除非新因子真的要参与公式）。
 
 > ✅ **`Q_actual` 不在这个 record 里，这是刻意的**（§2.4.4）：
@@ -414,7 +414,7 @@ module:overclock
 
 **本轮（Phase C）范围**：只留接口与上面两条约定。
 `ModuleSourceCollector` / 模块数据格式 / 模块注册表**均不实现**（YAGNI，
-与 §3.4 一致）。模块真正接入排在其内容设计定案之后，见 `ROADMAP.md`。
+与 §3.4 一致）。模块真正接入排在其内容设计定案之后，见 `docs/plan/ROADMAP.md`。
 
 
 ### 2.7 特殊公式：两个策略接口，不合并
@@ -535,7 +535,7 @@ voidcore:output.max_void_energy = 576.00 AE/t
   merge rule: MULTIPLY, allowed ops [MULTIPLY, OVERRIDE], clamped: no
 ```
 
-> 数值与范围**只是示意**，真实值见 `FACTOR_SPEC.md`；这里要固定的是**输出形态**：
+> 数值与范围**只是示意**，真实值见 `docs/design/FACTOR_SPEC.md`；这里要固定的是**输出形态**：
 > 每条来源都要打印 `sourceId`（`upgrade:` / `module:` 前缀），
 > 否则 §2.6.1 的多来源贡献在排查时是不可见的。
 
@@ -560,7 +560,7 @@ voidcore:output.max_void_energy = 576.00 AE/t
 ### 3.2 分步迁移（不一次性重写）
 
 > ⚠ **Step 3 本轮不启动。** 用户 2026-11-29 裁决：先把规格定案
-> （`FACTOR_SPEC.md` 落定、链条与因子职责写清），再动公式与消费路径。
+> （`docs/design/FACTOR_SPEC.md` 落定、链条与因子职责写清），再动公式与消费路径。
 > Step 1 / Step 2 已完成。
 
 **Step 1 — 只加基础设施，不改任何行为** ✅ 已完成
@@ -757,7 +757,7 @@ MULTIPLY 每级 ×1.5：                         level=1 → 1.5×   level=2 →
 | 10 | 输出怎么拆 | 三分离：`max_void_energy`(V_max) / `efficiency`(η) / `multiplier_bonus`(M_o)；旧 `contact_exp` 删除，由 `contact_curve_k` 取代 | §2.4 |
 | 11 | 模块能不能给多个因子 | **能，任意多个**；不存在单一全局 `moduleMultiplier` | §2.6.1 |
 | 12 | `G` 与 `F` 要不要合成一个接口 | **分开**：`ContactGrowthModel` / `ContactValueCurve` | §2.7 |
-| 13 | 数值真相放哪 | **只在 `FACTOR_SPEC.md`**；本文不存数值 | §2.4 |
+| 13 | 数值真相放哪 | **只在 `docs/design/FACTOR_SPEC.md`**；本文不存数值 | §2.4 |
 | 14 | Step 3 是否启动 | **本轮不启动**，先定规格；且拆成 3a/3b 独立验收 | §3.2 |
 
 ### 5.3 用户额外修正的设计（已并入，仍然成立）
@@ -804,7 +804,7 @@ C_max = min(cap_base + cap_bonus, cap_limit)
 | `UpgradeNode` 无 `effects` 字段 | 读 `UpgradeNode.java:91-101` 的 record 组件 + grep Codec（**官方源码**） |
 | Codec 12 个字段全为拓扑/元数据 | 读 `UpgradeNodeCodec.java` 的 `fieldOf` 列表（**官方源码**） |
 | 三个因子各自硬编码 | grep `Math.pow(1.5`, `bandwidthBase +`, `outputBonusPerLevel *`（**官方源码**） |
-| 存档是 `Map<id,level>` | 读 `UpgradeLevels.java` + `SAVE_MIGRATION_CONTRACT.md`（**项目文档**） |
+| 存档是 `Map<id,level>` | 读 `UpgradeLevels.java` + `docs/design/SAVE_MIGRATION_CONTRACT.md`（**项目文档**） |
 | `quarantined()` 可承载未知因子 | 读 `UpgradeTreeSnapshot.java:261` + `UpgradeTreeValidator` 隔离逻辑（**官方源码**） |
 | §3.2.1 事故：`withId` 曾漏 `effects` | 读 `UpgradeNodeCodec.java:255-268`（javadoc 已记录该缺陷）+ `UpgradeNodeLoader.java:225-239`（**官方源码**） |
 | §3.2.1 16 参兼容重载会静默补空列表 | `NodeEffectTest` 用例「升级节点的 16 参构造器给出空 effects」+ 源码注释（**官方源码**） |

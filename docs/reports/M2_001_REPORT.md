@@ -7,7 +7,7 @@
 >
 > 本文提到的**分面 I/O 配置**（SideMode、面按钮、DATA_SIDE_0、六个面的输入/输出切换）
 > **已从代码中删除**。现行设计是固定的「顶面输入、其余五面输出 FE」，
-> 见 `ARCH_DECISIONS.md` 的 **AD-13**。
+> 见 `docs/design/ARCH_DECISIONS.md` 的 **AD-13**。
 >
 > 另外**升级入口**已从核心 GUI 迁往独立的「虚空升级终端」（AD-12）。
 >
@@ -173,7 +173,7 @@ Done (4.572s)! For help, type "help"
 
 ## 六、游戏内实测步骤
 
-**尚未执行**（本轮只到 runServer）。建议按 `VERIFICATION.md` 的快速冒烟路径走，重点：
+**尚未执行**（本轮只到 runServer）。建议按 `docs/reports/VERIFICATION.md` 的快速冒烟路径走，重点：
 
 1. 摆基岩+6材料+黑曜石，左键 → 得虚空核心
 2. 放发电核心，配置一个 INPUT 面接漏斗+箱子

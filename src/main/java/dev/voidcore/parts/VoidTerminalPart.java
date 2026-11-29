@@ -85,7 +85,7 @@ public class VoidTerminalPart extends AbstractTerminalPart {
     // ---- 交互 -------------------------------------------------------------------------------
 
     /**
-     * 右键入口。三种结果与 {@code TERMINAL_ARCHITECTURE.md} §2.2 的表一致：
+     * 右键入口。三种结果与 {@code docs/design/TERMINAL_ARCHITECTURE.md} §2.2 的表一致：
      * 未接网 → “终端未接入网络”；接了网但找不到核心 → “核心未连接网络”；否则开升级树。
      *
      * <p><b>为什么不调 super</b>：{@code AbstractTerminalPart#onUseWithoutItem}（L134–L139）会

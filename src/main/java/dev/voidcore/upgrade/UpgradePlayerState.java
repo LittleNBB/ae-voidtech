@@ -8,7 +8,7 @@ import java.util.Objects;
 /**
  * 玩家升级状态的<b>只读视图</b>：判定器（{@code UpgradeUnlockEvaluator}）唯一需要的那点信息。
  *
- * <p>对应 {@code RULE_COMPONENTS_DESIGN.md} §3.2：判定器的输入是
+ * <p>对应 {@code docs/design/RULE_COMPONENTS_DESIGN.md} §3.2：判定器的输入是
  * 「规则快照 + 玩家状态 + 目标节点」，而玩家状态在这个接口里被压到最小 ——
  * 「某节点几级」和「当前处于哪个时代」，仅此两项。</p>
  *
@@ -17,7 +17,7 @@ import java.util.Objects;
  * 一个「全局/团队共享」的实现。判定器只该依赖「能查等级」这个能力，
  * 不该为了拿一个等级而把存档层、方块实体甚至 MC 运行时拖进依赖图。</p>
  *
- * <p><b>零 Minecraft 依赖，这是硬要求</b>：{@code RULE_COMPONENTS_DESIGN.md} §7 规定
+ * <p><b>零 Minecraft 依赖，这是硬要求</b>：{@code docs/design/RULE_COMPONENTS_DESIGN.md} §7 规定
  * 「规则层 ← 只依赖 状态层」，且状态层<b>不依赖任何东西</b>；§9 验收标准 3 要求
  * 校验与判定能离线跑。本接口因此只出现 {@link String} / {@code int} / {@link Map}。</p>
  *

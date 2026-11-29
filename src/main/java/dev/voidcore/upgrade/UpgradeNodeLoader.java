@@ -22,7 +22,7 @@ import net.minecraft.util.profiling.ProfilerFiller;
  * 升级节点的数据加载器 —— 架构里的 **Loader** 层。
  *
  * <h2>为什么不用 Datapack Registry</h2>
- * 实测与源码双重证明（{@code REGISTRY_RELOAD_EXPERIMENT.md}）：原版
+ * 实测与源码双重证明（{@code docs/research/REGISTRY_RELOAD_EXPERIMENT.md}）：原版
  * {@code RegistryDataLoader} 提供的自定义 datapack registry
  * <b>只在世界加载时读取</b>，{@code /reload} 不会重新加载它；而且
  * <b>单个文件解析失败会让整个 registry 抛异常</b>（{@code RegistryDataLoader:152-154}）。
@@ -31,7 +31,7 @@ import net.minecraft.util.profiling.ProfilerFiller;
  *
  * <h2>逐文件解析（坏包隔离）</h2>
  * 每个 JSON <b>独立</b> {@code try/catch}：一个文件坏了只记录一条错误，
- * 其余文件照常进候选集。这与 {@code PREREQUISITE_MODEL.md} §7 的分级隔离一致。
+ * 其余文件照常进候选集。这与 {@code docs/design/PREREQUISITE_MODEL.md} §7 的分级隔离一致。
  *
  * <h2>双缓冲（用户裁决 §3）</h2>
  * <ul>
@@ -274,7 +274,7 @@ public final class UpgradeNodeLoader
      * 传 {@code null}，{@link UpgradeNode} 的紧凑构造器把它兜底成 {@code "builtin"}。
      * 于是<b>所有</b>节点（包括第三方数据包提供的）都会被
      * {@link UpgradeTreeValidator} 当成内置节点，而隔离逻辑明确「内置节点不隔离」
-     * （{@code PREREQUISITE_MODEL.md} §7.2：内置出错应整体拒载）。
+     * （{@code docs/design/PREREQUISITE_MODEL.md} §7.2：内置出错应整体拒载）。
      *
      * <p>结果是：一个第三方脏数据包会让<b>整棵树</b>校验失败、发布被拒 ——
      * 恰恰违背「坏掉一个附属包不该拖垮整棵树」这条已经定下的原则。

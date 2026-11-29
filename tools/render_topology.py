@@ -1,5 +1,5 @@
 """
-按 UPGRADE_TREE_GRAPH_DESIGN.md §1.3 绘制拓扑示意图。
+按 docs/design/UPGRADE_TREE_GRAPH_DESIGN.md §1.3 绘制拓扑示意图。
 
 必须体现：主干、多层分岔、支路末端断头、汇合、时代入口、无 category 文字。
 

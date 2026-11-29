@@ -2,7 +2,7 @@
 
 - 日期：2026-11-28
 - 状态：**数据结构完成；网络协议与 GUI 显示待决定**
-- 前置：`UPGRADE_COST_DESIGN.md`、`COST_DATAFORM_RESEARCH.md`
+- 前置：`docs/design/UPGRADE_COST_DESIGN.md`、`docs/research/COST_DATAFORM_RESEARCH.md`
 
 ---
 
@@ -105,7 +105,7 @@ List.of(), maxLevel, true, era, eraEntry, note, "builtin");
 ### 4.1 发生了什么
 
 `UpgradeNode` 原本**零 Minecraft 依赖**（架构约束
-`RULE_COMPONENTS_DESIGN.md` §7：规则层要能离线测试）。
+`docs/design/RULE_COMPONENTS_DESIGN.md` §7：规则层要能离线测试）。
 
 加了 `List<CostEntry> costs` 后，而 `CostEntry` 含 `ResourceLocation`，
 **这条约束被打破了**。

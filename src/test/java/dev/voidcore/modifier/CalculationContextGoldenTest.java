@@ -273,10 +273,10 @@ class CalculationContextGoldenTest {
         int contextComponents = CalculationContext.class.getRecordComponents().length;
         assertEquals(22, contextComponents,
                 "CalculationContext 的组件数变了。若你加了因子，请同步 FactorRegistry、"
-                        + "ModifierCollector.collect、本测试，以及 FACTOR_SPEC.md。");
+                        + "ModifierCollector.collect、本测试，以及 docs/design/FACTOR_SPEC.md。");
 
         assertEquals(18, FactorRegistry.count(),
-                "FactorRegistry 注册的因子数变了。请同步本测试与 FACTOR_SPEC.md。"
+                "FactorRegistry 注册的因子数变了。请同步本测试与 docs/design/FACTOR_SPEC.md。"
                         + "Phase 2：18 = 19 − 1（退役 throughput.per_level）+ 0"
                         + "（batch_add/batch_scale/interval 改名为 batch_bonus/batch_ratio/"
                         + "interval_remaining，数量不变）");

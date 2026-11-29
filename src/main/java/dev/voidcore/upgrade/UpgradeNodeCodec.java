@@ -16,8 +16,8 @@ import org.jetbrains.annotations.Nullable;
 /**
  * {@link UpgradeNode} 的 JSON Codec 与网络 StreamCodec。
  *
- * <p>JSON 形状严格按 {@code UPGRADE_TREE_GRAPH_DESIGN.md} §5.0 的字段表 +
- * {@code PREREQUISITE_MODEL.md} §2.1 的 {@code prerequisites} 对象：</p>
+ * <p>JSON 形状严格按 {@code docs/design/UPGRADE_TREE_GRAPH_DESIGN.md} §5.0 的字段表 +
+ * {@code docs/design/PREREQUISITE_MODEL.md} §2.1 的 {@code prerequisites} 对象：</p>
  *
  * <pre>{@code
  * {
@@ -44,7 +44,7 @@ import org.jetbrains.annotations.Nullable;
  * {@code datapack:<packId>} 是<b>加载器</b>才知道的信息，作者写什么都不能采信。
  * 所以两只 Codec 都<b>不写</b>它；反序列化时传 {@code null} 给紧凑构造器，
  * 由它统一补成 {@code "builtin"}，再由加载层按来源覆写。这样数据包作者无法自称
- * {@code builtin} 绕过 {@code PREREQUISITE_MODEL.md} §7 的分级隔离。</p>
+ * {@code builtin} 绕过 {@code docs/design/PREREQUISITE_MODEL.md} §7 的分级隔离。</p>
  *
  * <p><b>{@code era} / {@code era_entry} 可空</b>：root 没有 {@code era}，非入口节点没有
  * {@code era_entry}，所以两者都用 {@code optionalFieldOf}（写成 Optional，缺省 -> null）。</p>
@@ -90,10 +90,10 @@ public final class UpgradeNodeCodec {
             KIND_CODEC.fieldOf("kind").forGetter(UpgradeNode::kind),
             ROLE_CODEC.fieldOf("role").forGetter(UpgradeNode::role),
             PACING_CODEC.fieldOf("pacing").forGetter(UpgradeNode::pacing),
-            // all/any/groups/not 在 JSON 里是一个 prerequisites 对象（PREREQUISITE_MODEL.md §2.1），
+            // all/any/groups/not 在 JSON 里是一个 prerequisites 对象（docs/design/PREREQUISITE_MODEL.md §2.1），
             // 在 record 里则是 4 个平铺字段，所以这里用一个私有中间 record 承载这一小段。
             Prereqs.CODEC.optionalFieldOf("prerequisites", Prereqs.EMPTY).forGetter(Prereqs::of),
-            // 每级成本（UPGRADE_COST_DESIGN.md §1.1）：缺省空表 = 纯前置条件节点，等价于免费。
+            // 每级成本（docs/design/UPGRADE_COST_DESIGN.md §1.1）：缺省空表 = 纯前置条件节点，等价于免费。
             // 只解析 ResourceLocation，不查注册表，所以裸 JsonOps 下也能工作。
             dev.voidcore.logic.CostEntry.CODEC.listOf()
                     .optionalFieldOf("costs", List.of()).forGetter(UpgradeNode::costs),
@@ -333,7 +333,7 @@ public final class UpgradeNodeCodec {
      * {@code not} 四项，对应 {@link UpgradeNode} 的 {@code all} / {@code any} / {@code groups} /
      * {@code notNodes}（JSON 叫 {@code not}，Java 字段叫 {@code notNodes}，避免与关键字混淆）。
      *
-     * <p>四者之间是 <b>AND</b>（{@code PREREQUISITE_MODEL.md} §2.3）；{@code all}/{@code any}
+     * <p>四者之间是 <b>AND</b>（{@code docs/design/PREREQUISITE_MODEL.md} §2.3）；{@code all}/{@code any}
      * 只是 {@code groups} 的语法糖，判定与校验统一走 {@link UpgradeNode#effectiveGroups()}。</p>
      */
     private record Prereqs(List<String> all,
@@ -341,7 +341,7 @@ public final class UpgradeNodeCodec {
                            List<UpgradeNode.PrereqGroup> groups,
                            List<String> not) {
 
-        /** 整段缺省：没有前置条件（≠ 已完成，见 {@code PREREQUISITE_MODEL.md} §3.1）。 */
+        /** 整段缺省：没有前置条件（≠ 已完成，见 {@code docs/design/PREREQUISITE_MODEL.md} §3.1）。 */
         private static final Prereqs EMPTY = new Prereqs(List.of(), List.of(), List.of(), List.of());
 
         /** 一组 N of M：{@code nodes} + {@code min_required}（JSON 用 snake_case）。 */

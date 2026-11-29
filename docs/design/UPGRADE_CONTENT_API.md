@@ -3,7 +3,7 @@
 - 更新：**2026-11-29（M2-061 语义修订：一次性购买）**
 - 面向：**整合包作者**、**附属模组开发者**
 - 状态：**已实现，但「一次性购买」语义尚未落地**（见 §0）
-- 前置阅读：`UPGRADE_TREE_GRAPH_DESIGN.md`（拓扑模型）、`FACTOR_SPEC.md`（因子 id 权威表）
+- 前置阅读：`docs/design/UPGRADE_TREE_GRAPH_DESIGN.md`（拓扑模型）、`docs/design/FACTOR_SPEC.md`（因子 id 权威表）
 
 > 本文讲**怎么添加自己的升级节点**。目标：不修改任何 Java 代码，只靠数据包增删改升级树内容。
 
@@ -239,7 +239,7 @@ data/<namespace>/voidcore/upgrade_node/<路径>.json
 
 | 键 | 必填 | 说明 |
 |---|---|---|
-| `factor` | ✅ | 必须是 `FACTOR_SPEC.md` §2 里**已注册**的因子 id |
+| `factor` | ✅ | 必须是 `docs/design/FACTOR_SPEC.md` §2 里**已注册**的因子 id |
 | `op` | ❌ | `add` / `multiply` / `multiply_raw` / `min` / `max` / `override`。省略 = 用该因子的默认规则 |
 | `value` | ✅ | 数值。**一次性购买下，它就是贡献值本身**（不再乘等级） |
 
@@ -275,7 +275,7 @@ data/<namespace>/voidcore/upgrade_node/<路径>.json
 
 ### 常用因子速查
 
-完整表见 `FACTOR_SPEC.md`。最常用的几个：
+完整表见 `docs/design/FACTOR_SPEC.md`。最常用的几个：
 
 | 因子 | 默认 | 允许 op | 用途 | 状态 |
 |---|---|---|---|---|
@@ -528,11 +528,11 @@ data/<namespace>/voidcore/upgrade_node/<路径>.json
 | 概念 | 出处 | 现状 |
 |---|---|---|
 | `levels[]` 数组 | 旧版本本文 | **从未实现**。用 `costs[]` + `max_level` |
-| `effects[].curve`（非线性成长） | `MODIFIER_ARCHITECTURE.md` §2.4.1 | **预留字段，未实现**。Codec 里没有这个字段 |
-| `lane` / `order`（自定义树布局） | `UPGRADE_TREE_GRAPH_DESIGN.md` §5.0 | **未进数据包**。当前同层节点按 id 字典序自动排布 |
-| `neoforge:conditions`（条件加载） | `UPGRADE_COST_DESIGN.md` §4 | **明确延期**。整合包条件化内容暂不支持 |
+| `effects[].curve`（非线性成长） | `docs/design/MODIFIER_ARCHITECTURE.md` §2.4.1 | **预留字段，未实现**。Codec 里没有这个字段 |
+| `lane` / `order`（自定义树布局） | `docs/design/UPGRADE_TREE_GRAPH_DESIGN.md` §5.0 | **未进数据包**。当前同层节点按 id 字典序自动排布 |
+| `neoforge:conditions`（条件加载） | `docs/design/UPGRADE_COST_DESIGN.md` §4 | **明确延期**。整合包条件化内容暂不支持 |
 | `category` 驱动 GUI 上色/筛选 | 设计讨论 | **未实现**。当前 category 纯粹是元数据 |
-| 模块（`module`）节点效果 | `DAG_SAMPLE_9NODES.md` | 节点存在但 `enabled: false`；模块系统本身未实现 |
-| 原理文本 `principleKey` | `RISKS.md` R5 | **零调用**。玩家看不到升级理由 |
+| 模块（`module`）节点效果 | `docs/archive/DAG_SAMPLE_9NODES.md` | 节点存在但 `enabled: false`；模块系统本身未实现 |
+| 原理文本 `principleKey` | `docs/plan/RISKS.md` R5 | **零调用**。玩家看不到升级理由 |
 
 **这些不是 bug，是「设计画了饼但还没做」。** 如果你需要其中某一项，得先让模组作者实现它。

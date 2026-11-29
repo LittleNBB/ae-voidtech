@@ -1,13 +1,13 @@
 # 能源经济模型：模拟研究结果
 
-> 🔴 **2026-11-28 重大修正**：联系度模型已改版（`ENERGY_ECONOMY_MODEL.md` §2.3-2.4）。
+> 🔴 **2026-11-28 重大修正**：联系度模型已改版（`docs/design/ENERGY_ECONOMY_MODEL.md` §2.3-2.4）。
 > **本文件中 C 阶段与 A 阶段的所有时间数据基于旧模型，已作废。**
 > 保留它们仅作为「旧模型错在哪」的记录，见 §10。
 >
 > 生效的结论以 §11「改版后结论」为准。
 
 - 日期：2026-11-28
-- 模型定义：`ENERGY_ECONOMY_MODEL.md`
+- 模型定义：`docs/design/ENERGY_ECONOMY_MODEL.md`
 - 脚本：`tools/simulate_energy_economy.py`
 - 数据：`tools/data/energy_scenarios.csv`（8000 行逐 tick）、`tools/data/energy_summary.csv`（84 行方案汇总）
 - **本报告只含模拟结果，不含实机验证**
@@ -16,21 +16,21 @@
 
 ## 图（4 张）
 
-![α 曲线对比](docs/energy-alpha-curves.png)
+![α 曲线对比](../images/energy/energy-alpha-curves.png)
 
 **图 1**：α 对曲线形状的影响。α 越小前期越宽松；α=0.6 在 50% 处给 66% 产出。
 
-![旧模型 vs 新模型](docs/energy-model-ab-compare.png)
+![旧模型 vs 新模型](../images/energy/energy-model-ab-compare.png)
 
 **图 2**：这是本次研究最重要的发现。**旧模型把产能压在最后 25% 联系度里** ——
 50% 联系时旧模型只有 25.3% 满出力（64.75），新模型有 66.0%（168.90），相差 **2.61×**；
 25% 处相差 **6.58×**。归一化条件 `V0×η=256`，两者满联系输出相同。
 
-![投资路径对比](docs/energy-investment-paths.png)
+![投资路径对比](../images/energy/energy-investment-paths.png)
 
 **图 3**：三条投资路径的产出-时间曲线。
 
-![吞吐×供料热力图](docs/energy-throughput-heatmap.png)
+![吞吐×供料热力图](../images/energy/energy-throughput-heatmap.png)
 
 **图 4**：**必须带时间点才看得出吞吐的价值** —— 1000 秒时右侧已全部饱和到 169，
 彼此看不出差别；60 秒和 300 秒才能看出吞吐越高产出越早到位。

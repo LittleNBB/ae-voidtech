@@ -7,7 +7,7 @@
 >
 > 本文提到的**分面 I/O 配置**（SideMode、面按钮、DATA_SIDE_0、六个面的输入/输出切换）
 > **已从代码中删除**。现行设计是固定的「顶面输入、其余五面输出 FE」，
-> 见 `ARCH_DECISIONS.md` 的 **AD-13**。
+> 见 `docs/design/ARCH_DECISIONS.md` 的 **AD-13**。
 >
 > 另外**升级入口**已从核心 GUI 迁往独立的「虚空升级终端」（AD-12）。
 >
@@ -478,4 +478,4 @@ extractEnergy(maxExtract, simulate):
 | S4 | 邻居面取反 | `SideTransfer.java:23` + 注释 | 官方源码 [实测] |
 | S5 | `int` 溢出夹取 | `ForgeEnergyConnector.java:51,57` | 官方源码 [实测] |
 | S6 | Mekanism 往返取整 | `05-Mekanism-FE接入机制.md:186-221` | 用户提供研究文档 |
-| S7 | NEoForge `IEnergyStorage` 签名 | 项目 `PLAN.md` §6.5 + `NOTES.md` §5 | 已有实测记录 |
+| S7 | NEoForge `IEnergyStorage` 签名 | 项目 `docs/archive/PLAN.md` §6.5 + `docs/archive/NOTES.md` §5 | 已有实测记录 |

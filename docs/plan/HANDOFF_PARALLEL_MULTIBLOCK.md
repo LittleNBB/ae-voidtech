@@ -43,8 +43,8 @@ project_compass_ask(projectPath=".../void-core", question="多方块结构检测
 
 | 编号 | 裁决 | 出处 |
 |---|---|---|
-| **D10** | 时代Ⅱ入口 = 解锁**模块化多方块**的开始节点；**自动升级是时代Ⅱ内部的机制节点**，属便利分支。两者不是一回事 | `ROADMAP.md:65` |
-| C12 | P1「1.0 必须完整」vs PLAN 把多方块推到 M3/M4 远期 —— **这是未解决的排期冲突** | `CONFLICTS.md:27` |
+| **D10** | 时代Ⅱ入口 = 解锁**模块化多方块**的开始节点；**自动升级是时代Ⅱ内部的机制节点**，属便利分支。两者不是一回事 | `docs/plan/ROADMAP.md:65` |
+| C12 | P1「1.0 必须完整」vs PLAN 把多方块推到 M3/M4 远期 —— **这是未解决的排期冲突** | `docs/plan/CONFLICTS.md:27` |
 
 ### 2.2 已经留好的「接口」（先看清哪些是真的）
 
@@ -53,7 +53,7 @@ project_compass_ask(projectPath=".../void-core", question="多方块结构检测
 | 文档说法 | 代码实际情况 | 你要做的 |
 |---|---|---|
 | `ModifierCollector` 已留好 `module:<id>` 约定 | **只有一行注释**（`ModifierCollector.java:32`），零实现 | 要自己实现这条通道 |
-| `structure_formed` 动态前置条件 | **代码里不存在**（我全局搜过），仅 `UPGRADE_TREE_GRAPH_DESIGN.md:484` 有设计 | 要自己实现条件求值 |
+| `structure_formed` 动态前置条件 | **代码里不存在**（我全局搜过），仅 `docs/design/UPGRADE_TREE_GRAPH_DESIGN.md:484` 有设计 | 要自己实现条件求值 |
 
 `NodeIds` 里 4 个机制节点常量是**代码↔数据包的契约锚点**，多方块若要新增机制节点，**必须同步**：
 - 在 `NodeIds` 加常量
@@ -67,7 +67,7 @@ project_compass_ask(projectPath=".../void-core", question="多方块结构检测
 
 ### 2.4 一个必须提前处理的问题：一对多的核心选择
 
-⚠ **先说明：`ROADMAP.md:373` 里写的 `getClass() == PowerCoreBlockEntity.class` 精确匹配已经不存在了。**
+⚠ **先说明：`docs/plan/ROADMAP.md:373` 里写的 `getClass() == PowerCoreBlockEntity.class` 精确匹配已经不存在了。**
 
 我核对了当前代码（`VoidTerminalPart.java:256-263`）：
 
@@ -199,7 +199,7 @@ gradlew.bat test --tests "*LayoutDump*" -Dvoidcore.dumpLayout=true [-Dvoidcore.d
 ## 6. 我建议的开工顺序（多方块）
 
 1. **先定「多个核心共存时终端绑哪个」**（见 §2.4），否则多方块接入后 GUI 会绑错核心
-2. 读 `UPGRADE_TREE_GRAPH_DESIGN.md:484` 的 `structure_formed` 设计（**文档有、代码无**，要自己实现条件求值并接进 `UpgradeUnlockEvaluator`）
+2. 读 `docs/design/UPGRADE_TREE_GRAPH_DESIGN.md:484` 的 `structure_formed` 设计（**文档有、代码无**，要自己实现条件求值并接进 `UpgradeUnlockEvaluator`）
 3. 定多方块的结构规格（几×几×几、需要哪些模块方块）
 4. 在 `gen_tree.py` 或独立脚本里加机制节点（`mb_*` 前缀，见 §3.1），同步加 `NodeIds` 常量
 5. 实现结构检测 + `structure_formed` 条件求值

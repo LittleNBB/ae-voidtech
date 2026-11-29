@@ -134,7 +134,7 @@ def contact_target_log(q_per_tick: float, q_ref: float = 1.0, k_bend: float = 10
 def contact_target_hyperbolic(q_per_tick: float, e_ref: float = 8.0,
                               fuel_value: float = 1.0) -> float:
     """
-    旧模型（ENERGY_ECONOMY_MODEL.md §2.4）：C_target = E/(E+E_ref)，E = Q*V。
+    旧模型（docs/design/ENERGY_ECONOMY_MODEL.md §2.4）：C_target = E/(E+E_ref)，E = Q*V。
 
     列在这里只为对比；裁决已改用对数型。
     """
@@ -143,7 +143,7 @@ def contact_target_hyperbolic(q_per_tick: float, e_ref: float = 8.0,
 
 
 # ---------------------------------------------------------------------------
-# 新模型：平滑追随（ENERGY_ECONOMY_MODEL.md §3，代码尚未实现）
+# 新模型：平滑追随（docs/design/ENERGY_ECONOMY_MODEL.md §3，代码尚未实现）
 # ---------------------------------------------------------------------------
 
 def rise_step(gap: float) -> float:
@@ -412,7 +412,7 @@ def verify_6_no_dead_zone() -> None:
 
 
 def verify_7_compare_with_hyperbolic() -> None:
-    section("补充 · 对数映射 vs 旧的双曲饱和（ENERGY_ECONOMY_MODEL.md §2.4）")
+    section("补充 · 对数映射 vs 旧的双曲饱和（docs/design/ENERGY_ECONOMY_MODEL.md §2.4）")
 
     q_ref, k_bend = 1.0, 10.0
     print("\n两者都是边际收益递减，但弯曲方式不同：")

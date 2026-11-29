@@ -7,7 +7,7 @@
 >
 > 本文提到的**分面 I/O 配置**（SideMode、面按钮、DATA_SIDE_0、六个面的输入/输出切换）
 > **已从代码中删除**。现行设计是固定的「顶面输入、其余五面输出 FE」，
-> 见 `ARCH_DECISIONS.md` 的 **AD-13**。
+> 见 `docs/design/ARCH_DECISIONS.md` 的 **AD-13**。
 >
 > 另外**升级入口**已从核心 GUI 迁往独立的「虚空升级终端」（AD-12）。
 >
@@ -350,7 +350,7 @@ g.drawString(this.font, this.playerInventoryTitle, INV_LEFT, INV_TITLE_Y, VoidPa
 
 ## 7.5 吞吐瓶颈诊断（正式 GUI 需求，2026-11-28 裁决）
 
-> **来源**：`ENERGY_ECONOMY_RESULTS.md` §7 的模拟发现 ——
+> **来源**：`docs/research/ENERGY_ECONOMY_RESULTS.md` §7 的模拟发现 ——
 > 当 `Q_supply < Q_throughput` 时，`q_actual = min(...)` 被供料钉死，
 > **升吞吐的收益恰好为零**。玩家会花钱买一个什么都不做的升级。
 

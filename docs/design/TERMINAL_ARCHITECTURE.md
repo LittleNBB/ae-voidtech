@@ -20,7 +20,7 @@
 | 拿在手上就能开 | `VoidCorePanelItem extends Item`，右键即开 | 载体错了 |
 | 升级节点树在哪 | **不存在**，只有 7 行平铺列表 | 未实现 |
 
-`UPGRADE_TREE_GRAPH_DESIGN.md` 已把拓扑、正交维度、时代边界、UI 接口全部设计好
+`docs/design/UPGRADE_TREE_GRAPH_DESIGN.md` 已把拓扑、正交维度、时代边界、UI 接口全部设计好
 （701 行），**但没有一行代码实现它**。
 
 ---
@@ -135,7 +135,7 @@ public PowerCoreBlockEntity findCore() {
 
 ## 3. 升级树 UI 规格
 
-### 3.1 三条硬约束（来自 `UPGRADE_TREE_GRAPH_DESIGN.md` §8）
+### 3.1 三条硬约束（来自 `docs/design/UPGRADE_TREE_GRAPH_DESIGN.md` §8）
 
 | 规则 | 后果 |
 |---|---|
@@ -169,7 +169,7 @@ public PowerCoreBlockEntity findCore() {
 
 临时方案：按 `layer` 分层（纵向），同层按 `id` 排序（横向）。
 
-> ⚠️ 这不是最终方案。`UPGRADE_TREE_GRAPH_DESIGN.md` §5.0 提到
+> ⚠️ 这不是最终方案。`docs/design/UPGRADE_TREE_GRAPH_DESIGN.md` §5.0 提到
 > `layout.layer` / `lane` / `order` 三字段，但数据包尚未提供。
 > 加字段后要替换。
 

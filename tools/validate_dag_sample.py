@@ -1,7 +1,7 @@
 """
 9 节点 DAG 样例的数据定义 + 命令行校验入口。
 
-数据与 DAG_SAMPLE_9NODES.md §1 的表格一一对应。
+数据与 docs/archive/DAG_SAMPLE_9NODES.md §1 的表格一一对应。
 规则实现在 dag_rules.py，本文件只负责组装数据与打印报告。
 
 用法: python tools/validate_dag_sample.py

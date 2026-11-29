@@ -10,8 +10,8 @@ import org.jetbrains.annotations.Nullable;
  * 升级解锁判定器：给定「校验后的规则快照 + 玩家状态 + 目标节点」，
  * 回答「这个节点现在能不能买」，不能买时给出<b>唯一</b>具体原因。
  *
- * <p>对应 {@code RULE_COMPONENTS_DESIGN.md} §3（组件 ②）。行为基准是
- * {@code PREREQUISITE_MODEL.md} §5 的四层职责划分。</p>
+ * <p>对应 {@code docs/design/RULE_COMPONENTS_DESIGN.md} §3（组件 ②）。行为基准是
+ * {@code docs/design/PREREQUISITE_MODEL.md} §5 的四层职责划分。</p>
  *
  * <p><b>判定顺序（§3.3，顺序不可调换）</b></p>
  * <pre>
@@ -46,18 +46,18 @@ import org.jetbrains.annotations.Nullable;
  *       没有任何 set 调用。购买与落盘是另一条路径（§3.4），把两件事混在一个函数里，
  *       就会出现「判定时说可以、扣款后存档失败」这类状态不一致。</li>
  *   <li><b>不检查资源</b>：<b>绝不</b>判断材料/能量够不够。资源与支付由核心独占
- *       （{@code PREREQUISITE_MODEL.md} §5.2）。</li>
+ *       （{@code docs/design/PREREQUISITE_MODEL.md} §5.2）。</li>
  *   <li><b>不缓存全局状态</b>：没有 static 可变字段，纯函数，可重入，可并发调用。</li>
  * </ol>
  *
  * <p><b>⚠ 警告：不要把资源检查写进本类</b></p>
  * <p>如果把资源检查放进 Evaluator，第④层的扩展判定就能影响它 ——
  * 而扩展层是<b>外部模组</b>提供的代码（§4.3），于是外部模组只要在扩展里「补充」一个条件、
- * 让资源判定被跳过，就等于<b>让玩家白嫖</b>。这也是为什么 {@code PREREQUISITE_MODEL.md} §5.2
+ * 让资源判定被跳过，就等于<b>让玩家白嫖</b>。这也是为什么 {@code docs/design/PREREQUISITE_MODEL.md} §5.2
  * 把「玩家资源是否足够 / 成本是否已合法支付」列为<b>核心独占</b>项，而不是外放项。
  * 资源检查的正确位置是购买路径（支付阶段），不是这里。</p>
  *
- * <p><b>为什么是「纯静态函数」而不是对象</b>：{@code RULE_COMPONENTS_DESIGN.md} §7 要求
+ * <p><b>为什么是「纯静态函数」而不是对象</b>：{@code docs/design/RULE_COMPONENTS_DESIGN.md} §7 要求
  * 规则层不得依赖 GUI / 命令 / 网络 / 数据加载层，验收标准是「能在一个没有 MC 运行时的环境里
  * 跑完」。本类因此零 {@code net.minecraft.*} / {@code net.neoforged.*} 引用，
  * 节点 id 用 {@link String}（与 {@link UpgradeNode} 的同一前提）。</p>
@@ -68,7 +68,7 @@ public final class UpgradeUnlockEvaluator {
      * {@code not} 条件在第一版唯一表达的语义：目标节点<b>达到该等级</b>即视为「已被排除」。
      *
      * <p>{@code UpgradeNode#notNodes()} 是 {@code List<String>}，装不下「达到几级」这个参数
-     * （{@code UPGRADE_TREE_GRAPH_DESIGN.md} §5.0.3 第一版只允许「该节点未达某等级」）。
+     * （{@code docs/design/UPGRADE_TREE_GRAPH_DESIGN.md} §5.0.3 第一版只允许「该节点未达某等级」）。
      * 所以这里的 {@code 1} 不是随手取的：它等价于「该节点已经拥有」，是数据形状所允许的
      * 唯一不含歧义的解释。等 {@code not} 升级成带等级的表达式时，这个常量会被替换，
      * 而不是被散落的字面量顶替。</p>
@@ -225,7 +225,7 @@ public final class UpgradeUnlockEvaluator {
         }
 
         /**
-         * 节点在快照的隔离清单里（{@code PREREQUISITE_MODEL.md} §7）。
+         * 节点在快照的隔离清单里（{@code docs/design/PREREQUISITE_MODEL.md} §7）。
          *
          * <p>被隔离的节点本来就<b>不在</b> {@link UpgradeTreeSnapshot#allNodes()} 里，
          * 所以 {@link UpgradeTreeSnapshot#getNode(String)} 也查不到它。若不单独查隔离表，
@@ -308,7 +308,7 @@ public final class UpgradeUnlockEvaluator {
 
         // ===================== ③ 前置条件 =====================
 
-        // ③-a not 排除条件（PREREQUISITE_MODEL.md §2.2：任一成立则永久不可满足）。
+        // ③-a not 排除条件（docs/design/PREREQUISITE_MODEL.md §2.2：任一成立则永久不可满足）。
         // 之所以放在 N of M 之前：not 一旦成立，继续报「条件差 2 个」会让玩家以为
         // 再买两个前置就能解锁，而实际上这个节点对他永久关闭 —— 报错顺序即误导来源。
         for (String notId : node.notNodes()) {
@@ -320,7 +320,7 @@ public final class UpgradeUnlockEvaluator {
         }
 
         // ③-b 空前置：条件部分直接通过 —— 结果是「可以购买」，不是「已完成」
-        //（PREREQUISITE_MODEL.md §3.1：空前置 ≠ 已拥有；照搬 FTB 的「空子项 = 自动完成」
+        //（docs/design/PREREQUISITE_MODEL.md §3.1：空前置 ≠ 已拥有；照搬 FTB 的「空子项 = 自动完成」
         // 会让 root 在加载时自动完成，直接破坏购买与存档状态）。
         List<UpgradeNode.PrereqGroup> groups = node.effectiveGroups();
         if (!node.hasAnyPrereq() || groups.isEmpty()) {
@@ -371,7 +371,7 @@ public final class UpgradeUnlockEvaluator {
 
         // ===================== ④ 扩展判定（本文件不实现）=====================
         //
-        // TODO(RULE_COMPONENTS_DESIGN.md §3.3 第④层 / §4)：扩展闸门的位置就在这里 ——
+        // TODO(docs/design/RULE_COMPONENTS_DESIGN.md §3.3 第④层 / §4)：扩展闸门的位置就在这里 ——
         // 必须在① ② ③ <b>全部通过之后</b>。届时把 coreResult 与本层的进度一起交给
         // UpgradeUnlockExtension，由它返回 allow / deny / pass。
         //

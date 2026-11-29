@@ -137,7 +137,7 @@ public final class ServerUpgradeAccess {
      * 节点是否处于「已登记但不可购买」状态。
      *
      * <p>{@code enabled == false} 的节点参与拓扑、不进购买与效果计算
-     * （`UPGRADE_TREE_GRAPH_DESIGN.md` §5.0.4）。快照本身已排除被隔离节点，
+     * （`docs/design/UPGRADE_TREE_GRAPH_DESIGN.md` §5.0.4）。快照本身已排除被隔离节点，
      * 但禁用节点仍可能在 validNodes 里（它们是合法定义，只是不启用）。</p>
      */
     public static boolean isLocked(@Nullable Upgrade upgrade) {

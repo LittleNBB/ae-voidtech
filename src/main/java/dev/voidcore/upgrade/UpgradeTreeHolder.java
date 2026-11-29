@@ -13,7 +13,7 @@ import dev.voidcore.VoidCore;
  *
  * <h2>为什么需要它</h2>
  * 数据来源从 datapack registry 换成 {@code ResourceManager} 后（见
- * {@code REGISTRY_RELOAD_EXPERIMENT.md}：原版 registry 不随 {@code /reload} 更新，
+ * {@code docs/research/REGISTRY_RELOAD_EXPERIMENT.md}：原版 registry 不随 {@code /reload} 更新，
  * 且单个坏包会导致整个 registry 加载失败），必须有人保管「经过校验、当前生效」的那一份数据。
  *
  * <h2>生命周期（用户裁决的四条约束）</h2>
@@ -78,7 +78,7 @@ public final class UpgradeTreeHolder {
         // 关键：**被隔离节点自身产生的错误不算致命**。
         //
         // 隔离的意义就是「把这个坏节点摘出去，让其余节点继续工作」
-        // （PREREQUISITE_MODEL.md §7.2）。如果隔离开了却还因为它的错误拒绝发布，
+        // （docs/design/PREREQUISITE_MODEL.md §7.2）。如果隔离开了却还因为它的错误拒绝发布，
         // 那隔离就毫无意义 —— 一个第三方脏节点照样会拖垮整棵树。
         //
         // 所以这里只统计「不属于任何被隔离节点」的错误：

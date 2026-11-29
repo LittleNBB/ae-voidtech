@@ -12,8 +12,8 @@
 
 | Agent | 环 | 现状 | 职责 | 关键产物 |
 | --- | --- | --- | --- | --- |
-| `lead` | ROOT | 常驻 | 需求澄清、编排委派、环境打通、构建验证、文档、跨环修复 | `NOTES.md`、本次审计三件套、环境配置（JDK/镜像/代理） |
-| `plan-voidcore` | A（方案） | 已结束 | 探索 + 联网核实 AE2 源码签名，产出设计权威文档 | `PLAN.md`（1,022 行，11 章 + 假设清单） |
+| `lead` | ROOT | 常驻 | 需求澄清、编排委派、环境打通、构建验证、文档、跨环修复 | `docs/archive/NOTES.md`、本次审计三件套、环境配置（JDK/镜像/代理） |
+| `plan-voidcore` | A（方案） | 已结束 | 探索 + 联网核实 AE2 源码签名，产出设计权威文档 | `docs/archive/PLAN.md`（1,022 行，11 章 + 假设清单） |
 | `skeleton-voidcore` | B（骨架） | 已结束 | 校正脚手架、建注册体系、全部资源 JSON | 24 个 Java 类骨架 + 19 个资源文件 |
 | `content-voidcore-1` | C1（内容） | 已结束 | S2 仪式 / S3 接网+AE 能量直出 / S4 投料+九步公式 | `GenesisHandler`、`CoreMath`、`PowerCoreBlockEntity` 主体、`ModCapabilities` |
 | `content-voidcore-2` | C2（内容） | 已结束 | S5 双通道支付+升级树落地 / S6 面板绑定+GUI | `Payments`、`tryUpgrade`、`VoidCorePanelItem`、`PowerCoreScreen`、`PowerCoreMenu.clickMenuButton` |
@@ -70,7 +70,7 @@
 | project-compass 插件 | 用户已安装；对两个参考库产出 `.project-compass/{scan.json, ir.json}` |
 | 参考分析文档 | 技术实现 `参考资料与实现要点/`（8 篇，索引在 `00-索引.md`）；美术与反馈 `美术与表现设计/`（12 篇，索引在 `00-美术索引.md`） |
 | 参考库版本 | Flux-Networks 分支 `1.21` / `ea8b6e0`；AE2-Lightning-Tech-Reborn 分支 `main` / `f1a5844b` |
-| 环境固化 | Gradle 腾讯镜像、JDK21 路径、7890 代理已写进 `gradle.properties`（见 NOTES.md） |
+| 环境固化 | Gradle 腾讯镜像、JDK21 路径、7890 代理已写进 `gradle.properties`（见 docs/archive/NOTES.md） |
 
 ---
 
@@ -83,4 +83,4 @@
 | 补 FE 卡与原理文本 | 一个 C 环做两块，一个 D 环验收 |
 | 改名（mod_id 变更） | ROOT 单独执行（涉及全仓字符串替换，不宜并行） |
 
-**当前不宜开新 Agent**：RISKS.md 的 Q1/Q2 未裁决，此时派发任何编码任务都可能在错误前提下返工。
+**当前不宜开新 Agent**：docs/plan/RISKS.md 的 Q1/Q2 未裁决，此时派发任何编码任务都可能在错误前提下返工。

@@ -378,10 +378,10 @@ tag.putIntArray(NBT_LEVELS, this.levels);   // 按下标存
 
 | 文档 | 关系 |
 |---|---|
-| `UPGRADE_TREE_GRAPH_DESIGN.md` | 定义节点图（谁依赖谁）；本文件定义「拿到图之后怎么调度」 |
-| `ARCH_DECISIONS.md` AD-14 | 时代Ⅱ结构与自动升级节点的定位 |
-| `ARCH_DECISIONS.md` AD-15 | 本文件的十条裁决（本文件是其展开） |
-| `ROADMAP.md` | 依赖链与实施顺序 |
+| `docs/design/UPGRADE_TREE_GRAPH_DESIGN.md` | 定义节点图（谁依赖谁）；本文件定义「拿到图之后怎么调度」 |
+| `docs/design/ARCH_DECISIONS.md` AD-14 | 时代Ⅱ结构与自动升级节点的定位 |
+| `docs/design/ARCH_DECISIONS.md` AD-15 | 本文件的十条裁决（本文件是其展开） |
+| `docs/plan/ROADMAP.md` | 依赖链与实施顺序 |
 | `10-OmniSequence-升级与研究解锁机制.md` | 参考实现（20 tick 心跳、库存指纹缓存、退款闸门） |
 
 ### 参考实现的三处修正

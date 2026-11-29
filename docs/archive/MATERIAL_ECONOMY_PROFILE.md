@@ -71,7 +71,7 @@
 | 4 | 50 | 20 tick | 500 AE | 10,000 AE |
 
 **这个数据为什么保留**：它不是材料价格，而是**AE2 机器的机制参数**，
-在估算「AE 网络负载」时要用（与 `ENERGY_ECONOMY_MODEL.md` 的能源需求建模相关）。
+在估算「AE 网络负载」时要用（与 `docs/design/ENERGY_ECONOMY_MODEL.md` 的能源需求建模相关）。
 
 ### 2.2 Mekanism 冶金灌注机——源码核对全对
 
@@ -101,11 +101,11 @@
 
 | 原内容 | 去处 |
 |---|---|
-| 成本格式（`item` / `tag`） | `UPGRADE_COST_DESIGN.md` |
-| 四条验证规则 | `UPGRADE_COST_DESIGN.md` |
-| 99 上限限制 | `COST_DATAFORM_RESEARCH.md` |
-| 支付原子性缺陷 | `UPGRADE_COST_AUDIT.md` |
-| 时间口径（`T_total`） | `ENERGY_ECONOMY_MODEL.md`（仅 `T_contact` 部分） |
+| 成本格式（`item` / `tag`） | `docs/design/UPGRADE_COST_DESIGN.md` |
+| 四条验证规则 | `docs/design/UPGRADE_COST_DESIGN.md` |
+| 99 上限限制 | `docs/research/COST_DATAFORM_RESEARCH.md` |
+| 支付原子性缺陷 | `docs/reports/UPGRADE_COST_AUDIT.md` |
+| 时间口径（`T_total`） | `docs/design/ENERGY_ECONOMY_MODEL.md`（仅 `T_contact` 部分） |
 
 ---
 

@@ -21,7 +21,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * 虚空升级终端的<b>升级树</b>容器（TERMINAL_ARCHITECTURE.md §4「C. 树 UI」）。
+ * 虚空升级终端的<b>升级树</b>容器（docs/design/TERMINAL_ARCHITECTURE.md §4「C. 树 UI」）。
  *
  * <p>职责只有两件：① 把「终端是否接网 / 核心是否在线 / 每个节点的等级」同步给客户端；
  * ② 持有终端坐标用于 {@link #stillValid}。树的绘制、视图变换、连线全部在
@@ -32,7 +32,7 @@ import net.minecraft.world.phys.Vec3;
  * 而终端本身不收纳任何物品 —— 成本由核心从 ME 网络 / 背包扣除（{@code Payments}），
  * 不经过本菜单。所以 {@link #SLOT_COUNT} = 0。
  *
- * <p>零槽位的直接好处：{@code UI_LAYOUT_CONTRACT.md} §7.2 里最危险的那类 bug
+ * <p>零槽位的直接好处：{@code docs/design/UI_LAYOUT_CONTRACT.md} §7.2 里最危险的那类 bug
  * （客户端与服务端槽位数量不等 → 点击包 {@code IndexOutOfBoundsException}）
  * 在本菜单里<b>不存在</b>，因为两边都确定是 0。{@link #quickMoveStack} 因此只有一个返回值。
  *

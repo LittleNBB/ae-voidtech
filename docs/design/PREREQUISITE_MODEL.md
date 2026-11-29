@@ -182,7 +182,7 @@
 
 | 约束 | 做法 |
 |---|---|
-| 判定要缓存 | 输入指纹变化才重算（参照 `AUTO_UPGRADE_QUEUE_DESIGN.md` §5.5 的库存缓存） |
+| 判定要缓存 | 输入指纹变化才重算（参照 `docs/design/AUTO_UPGRADE_QUEUE_DESIGN.md` §5.5 的库存缓存） |
 | 事件不要每帧广播 | 只在「相关状态变更」时触发 |
 | 客户端不参与判定 | 客户端只显示结果，服务端权威 |
 
@@ -296,11 +296,11 @@ A → B → C → A
 
 | 文档 | 关系 |
 |---|---|
-| `UPGRADE_TREE_GRAPH_DESIGN.md` §5.2 | 条件类型表（`node_level` / `contact` / `era` / …） |
-| `UPGRADE_TREE_GRAPH_DESIGN.md` §5.3 | 加载期校验 15 项 |
-| `DAG_SAMPLE_9NODES.md` | 用现有 9 节点验证模型的样例 |
+| `docs/design/UPGRADE_TREE_GRAPH_DESIGN.md` §5.2 | 条件类型表（`node_level` / `contact` / `era` / …） |
+| `docs/design/UPGRADE_TREE_GRAPH_DESIGN.md` §5.3 | 加载期校验 15 项 |
+| `docs/archive/DAG_SAMPLE_9NODES.md` | 用现有 9 节点验证模型的样例 |
 | `tools/dag_rules.py` | 规则引擎（Python 版，Java 版的对照基准） |
-| `ARCH_DECISIONS.md` AD-16 | 拓扑模型与补充裁决 |
+| `docs/design/ARCH_DECISIONS.md` AD-16 | 拓扑模型与补充裁决 |
 
 ---
 

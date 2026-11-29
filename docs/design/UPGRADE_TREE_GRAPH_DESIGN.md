@@ -415,7 +415,7 @@ D:  Era_I 叶子节点无需连到入口
 
 - `all` 是 `groups: [{nodes: all, min_required: len}]` 的语法糖
 - `any` 是 `groups: [{nodes: any, min_required: 1}]` 的语法糖
-- **判定实现只走 `groups` 一套逻辑**（`PREREQUISITE_MODEL.md` §2.4）
+- **判定实现只走 `groups` 一套逻辑**（`docs/design/PREREQUISITE_MODEL.md` §2.4）
 
 #### 5.0.3 `not` 的限制
 
@@ -614,7 +614,7 @@ D:  Era_I 叶子节点无需连到入口
 | `nodeType` | `system` |
 | `topologyRole` | `leaf_reward` |
 | 前置 | `all`: [时代Ⅱ入口已购，`isStructureFormed`] |
-| 效果 | 允许给升级任务下单排队（详见 `AUTO_UPGRADE_QUEUE_DESIGN.md`） |
+| 效果 | 允许给升级任务下单排队（详见 `docs/design/AUTO_UPGRADE_QUEUE_DESIGN.md`） |
 
 ### 7.3 结构拆除后
 
@@ -693,9 +693,9 @@ D:  Era_I 叶子节点无需连到入口
 
 | 文档 | 提供什么 |
 |---|---|
-| `UPGRADE_CONTENT_API.md` | 作者视角：怎么写节点 JSON、有哪些校验 |
-| `AUTO_UPGRADE_QUEUE_DESIGN.md` | 自动升级队列调度规则 |
+| `docs/design/UPGRADE_CONTENT_API.md` | 作者视角：怎么写节点 JSON、有哪些校验 |
+| `docs/design/AUTO_UPGRADE_QUEUE_DESIGN.md` | 自动升级队列调度规则 |
 | `天赋树设计/08-天赋树ui设计.md` | UI 原则（下往上、四态、形状、滚动） |
 | `天赋树设计/天赋树节点连接逻辑初步设计.md` | 分岔类型、末端奖励、时代汇合 |
 | `天赋树设计/天赋树代码设计初步建议.md` | Datapack Registry、条件系统、效果词汇 |
-| `ARCH_DECISIONS.md` AD-14/AD-15/AD-16 | 裁决原文 |
+| `docs/design/ARCH_DECISIONS.md` AD-14/AD-15/AD-16 | 裁决原文 |

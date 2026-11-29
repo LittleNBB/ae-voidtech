@@ -169,7 +169,7 @@
 
 **为什么现在不做**：它需要给 `UpgradeNode` 加 `effects` 字段（**已于 M2-057 Step 2 完成**）、
 牵动数据包格式、线格式同步、校验器、客户端 tooltip。
-效果规格现已定案，见 **`FACTOR_SPEC.md`**（2026-11-29）——
+效果规格现已定案，见 **`docs/design/FACTOR_SPEC.md`**（2026-11-29）——
 那张表是结构规格，**数值仍是占位**，收敛属本档（B 档）。
 
 > **材料可达性不是风险**（2026-11-29 用户确认）：合成材料在正常游玩中必然拿得到，
@@ -212,7 +212,7 @@
 
 **代码里的 `GenesisHandler` 类名与 `voidcore.msg.genesis.*` 文案键保持不变** ——
 改类名会牵动注册、文案、存档，收益只是措辞一致，属于 C 档。**只在新文档里用正确称呼。**
-历史文档（`PLAN.md`、`PLAN_V2.md`、`PROJECT_AUDIT.md` 等）里的「仪式」是当时的记录，
+历史文档（`docs/archive/PLAN.md`、`docs/plan/PLAN_V2.md`、`docs/reports/PROJECT_AUDIT.md` 等）里的「仪式」是当时的记录，
 **不要再按那个词去理解需求**。
 
 ---
@@ -304,7 +304,7 @@
 
 ### 6.3 文档与代码的偏差（已修正一次）
 
-`STATUS.md` 与旧版本文件曾写「38 个测试」「终端待做」，实际是 **180 个测试、终端已完成**；
+`docs/plan/STATUS.md` 与旧版本文件曾写「38 个测试」「终端待做」，实际是 **180 个测试、终端已完成**；
 后来又写「180 个测试」，实际 **329 个**。
 **读文档前先看日期，日期旧于本周就先去代码里核实。**
 
@@ -357,7 +357,7 @@
 对应 `C_target ≈ 12.5%` —— **漏斗场景永远到不了满联系度**。
 
 这不是 bug，是「输入速度决定联系度」的设计意图；但 `64` 是测试值，
-`CONTACT_MODEL.md` 早已标注「实际游玩供料可达百万级/t，届时 64 以上全部饱和」。
+`docs/design/CONTACT_MODEL.md` 早已标注「实际游玩供料可达百万级/t，届时 64 以上全部饱和」。
 真数值留到内容阶段重定。
 
 **验证 641 / 1601 这类满联系度端点值**时，需要 AE 主动抽取（`ae_extract` 节点）
@@ -371,7 +371,7 @@
 | # | 设计债 | 现状 | 何时处理 |
 |---|---|---|---|
 | 1 | **终端无法选定「哪个核心」** | `VoidTerminalPart.findCore()` 用 `gridNode.getOwner().getClass() == PowerCoreBlockEntity.class` **精确类**匹配，取 `findFirst()`。同一 ME 网络里放多个核心时，终端永远绑定迭代顺序里的第一个（`ImmutableSet` 顺序，既不是「最近放置」也不是「坐标最小」） | 有多个核心需求时（多半在时代Ⅱ/多方块）。改法：把核心坐标存进 Part 的 NBT，或用内存卡指定。**另注意**：给核心加子类（如多方块版）会让 `getClass()` 精确匹配**静默返回空集** —— 那时要改用 `getMachineNodes(...)` 或让子类注册同一个键 |
-| 2 | **升级树节点坐标是临时排布** | `UpgradeTreeScreen` 把同层节点按 `id` 字典序横向排开，因为 `lane` / `order` 两个字段**尚未进数据包**（`UPGRADE_TREE_GRAPH_DESIGN.md` §5.0 有设计，代码未实装） | 内容量产、节点数上来之后（属 C 档）。改法：数据包补字段后只替换算 `worldX` 那一行 |
+| 2 | **升级树节点坐标是临时排布** | `UpgradeTreeScreen` 把同层节点按 `id` 字典序横向排开，因为 `lane` / `order` 两个字段**尚未进数据包**（`docs/design/UPGRADE_TREE_GRAPH_DESIGN.md` §5.0 有设计，代码未实装） | 内容量产、节点数上来之后（属 C 档）。改法：数据包补字段后只替换算 `worldX` 那一行 |
 | 3 | **核心 GUI 的写通道没有幂等保护** | `PowerCoreMenu` 的 `clickMenuButton` 通道无幂等闸门，重复包理论上能多买一级。现在无害，因为**可写页已经摘到终端**，这条路只剩只读仪表盘 | 若将来真把可写页接回核心 GUI。正确做法是让客户端改发带 `expectedLevel` 的包，走 `UpgradePurchaseGate` |
 
 ### 6.8 尚未实施的机制（设计已冻结，代码未做）
@@ -380,10 +380,10 @@
 |---|---|---|
 | **WTLib 无线终端接入**（D2/D5） | ROADMAP §5.1 | 依赖坐标版本号需查 modmaven；要写 `ItemWT`/`WTMenuHost`/`Icon` + `AddTerminalEvent.register`；需新建 `compat/wtlib/` 并纳入隔离检查 |
 | **AE2 合成调度接口** | ROADMAP §5.2 ④ | `extractFromAe` 只会取现货，**不会下合成单**。要「自动升级队列」必须先有提交/查询/取消/退款接口。**这是自动升级的总瓶颈** |
-| **自动升级队列**（D11–D13） | `AUTO_UPGRADE_QUEUE_DESIGN.md` | 依赖上一条 |
+| **自动升级队列**（D11–D13） | `docs/design/AUTO_UPGRADE_QUEUE_DESIGN.md` | 依赖上一条 |
 | **模块化多方块**（D10，时代Ⅱ） | 仅 `era2_entry` 占位 | 需要多方块框架 + 模块系统（`ModifierCollector` 已留好 `module:<id>` 约定） |
 | **三时代 / 白洞形态 / 破坏基岩** | ROADMAP §5.3 | 无设计、无代码 |
-| **`ContactGrowthModel` 策略接口** | `MODIFIER_ARCHITECTURE.md` §2.7 | Step 3a **没做**这个接口，`contactTarget` 直接用公式。若将来要换曲线模型，才需要它 |
+| **`ContactGrowthModel` 策略接口** | `docs/design/MODIFIER_ARCHITECTURE.md` §2.7 | Step 3a **没做**这个接口，`contactTarget` 直接用公式。若将来要换曲线模型，才需要它 |
 
 ### 6.9 已确诊的设计债（审队列时发现，未修）
 
@@ -400,7 +400,7 @@
 对应 `C_target ≈ 12.5%` —— **漏斗场景永远到不了满联系度**。
 
 这不是 bug，是「输入速度决定联系度」的设计意图；但 `64` 是测试值，
-`CONTACT_MODEL.md` 早已标注「实际游玩供料可达百万级/t，届时 64 以上全部饱和」。
+`docs/design/CONTACT_MODEL.md` 早已标注「实际游玩供料可达百万级/t，届时 64 以上全部饱和」。
 真数值留到内容阶段重定。
 
 **验证 641 / 1601 这类满联系度端点值**时，需要 AE 主动抽取（`ae_extract` 节点）

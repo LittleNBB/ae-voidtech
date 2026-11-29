@@ -3,7 +3,7 @@
 
 两套模型并存：
   模型 A —— 逐行复刻现有 CoreMath.tick()（Java 实现），用于【交叉验证】与展示旧模型问题。
-  模型 B —— ENERGY_ECONOMY_MODEL.md 的四层新模型，用于回答 D→C→B→A 四个研究问题。
+  模型 B —— docs/design/ENERGY_ECONOMY_MODEL.md 的四层新模型，用于回答 D→C→B→A 四个研究问题。
 
 关键纪律（用户裁决）：
   不为「让模拟器跑出结果」而给 R_up / G 填一套看似合理的固定数字，

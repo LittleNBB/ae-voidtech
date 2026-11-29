@@ -2,17 +2,17 @@
 升级树 DAG 的规则引擎（纯函数，无 I/O，可单元测试）。
 
 规则来源：
-  - UPGRADE_TREE_GRAPH_DESIGN.md（拓扑、三维正交、向上延伸）
-  - PREREQUISITE_MODEL.md（N of M 统一模型、空前置语义、分级隔离）
-  - ARCH_DECISIONS.md AD-16（含 2026-11-28 全部补充裁决）
+  - docs/design/UPGRADE_TREE_GRAPH_DESIGN.md（拓扑、三维正交、向上延伸）
+  - docs/design/PREREQUISITE_MODEL.md（N of M 统一模型、空前置语义、分级隔离）
+  - docs/design/ARCH_DECISIONS.md AD-16（含 2026-11-28 全部补充裁决）
 
 设计原则：
   1. **每条规则一个函数**，便于构造「只违反一条规则」的最小图做单测。
   2. **错误码稳定**，测试按码断言，不依赖文案。
   3. **无副作用**：不读文件、不碰注册表、不改全局状态。
-     （这条是 PREREQUISITE_MODEL.md §6 的架构约束：规则层不得依赖数据加载层与 GUI。）
+     （这条是 docs/design/PREREQUISITE_MODEL.md §6 的架构约束：规则层不得依赖数据加载层与 GUI。）
 
-隔离（quarantine）模型见 PREREQUISITE_MODEL.md §7：
+隔离（quarantine）模型见 docs/design/PREREQUISITE_MODEL.md §7：
   内置数据出错 → 整体拒载；第三方数据出错 → 隔离该节点及其下游，不删边。
 """
 
@@ -27,7 +27,7 @@ from typing import Optional
 @dataclass
 class PrereqGroup:
     """
-    N of M 条件组（PREREQUISITE_MODEL.md §2）。
+    N of M 条件组（docs/design/PREREQUISITE_MODEL.md §2）。
 
     `all` / `any` 是语法糖，解析后统一成 group：
       all  → min_required = len(nodes)
@@ -64,7 +64,7 @@ class PrereqGroup:
 @dataclass
 class Node:
     """
-    一个升级节点。字段与 UPGRADE_TREE_GRAPH_DESIGN.md §2.1 一一对应。
+    一个升级节点。字段与 docs/design/UPGRADE_TREE_GRAPH_DESIGN.md §2.1 一一对应。
 
     ⚠️ 字段职责边界（2026-11-28 冻结）：
 
@@ -113,7 +113,7 @@ class Node:
         """
         把 all / any 语法糖展开成统一 group 列表。
 
-        **判定实现只走 groups 一套逻辑**（PREREQUISITE_MODEL.md §2.4）——
+        **判定实现只走 groups 一套逻辑**（docs/design/PREREQUISITE_MODEL.md §2.4）——
         否则 all 与 groups 两套路径迟早不一致。
         """
         groups = list(self.groups)
@@ -180,7 +180,7 @@ def warn(res, code, msg):
 
 
 # ---------------------------------------------------------------------------
-# 前置条件专项（PREREQUISITE_MODEL.md §4）
+# 前置条件专项（docs/design/PREREQUISITE_MODEL.md §4）
 # ---------------------------------------------------------------------------
 
 def rule_prereq_shape(res, nodes: dict):
@@ -445,7 +445,7 @@ def rule_disabled_note(res, nodes: dict):
 
 
 # ---------------------------------------------------------------------------
-# 分级隔离（PREREQUISITE_MODEL.md §7）
+# 分级隔离（docs/design/PREREQUISITE_MODEL.md §7）
 # ---------------------------------------------------------------------------
 
 def compute_quarantine(res, nodes: dict):

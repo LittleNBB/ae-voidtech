@@ -10,14 +10,14 @@ import java.util.Set;
  * 升级树节点的**纯数据**定义，行为基准是 {@code tools/dag_rules.py} 的 {@code Node}。
  *
  * <p><b>为什么这里用 {@link String} 而不是 {@code ResourceLocation}：</b>
- * {@code RULE_COMPONENTS_DESIGN.md} §7 要求规则层「能在一个没有 MC 运行时的环境里跑完」，
- * {@code PREREQUISITE_MODEL.md} §6 又禁止规则层依赖数据加载层。
+ * {@code docs/design/RULE_COMPONENTS_DESIGN.md} §7 要求规则层「能在一个没有 MC 运行时的环境里跑完」，
+ * {@code docs/design/PREREQUISITE_MODEL.md} §6 又禁止规则层依赖数据加载层。
  * 一旦这个 record 引用 {@code net.minecraft.resources.ResourceLocation}，
  * 校验器就再也不能在纯 JDK 环境（单测、离线工具）里加载 —— 那时「规则层」就变成了
  * 「只能在游戏里跑的规则层」，正是 §7 要堵的那条依赖方向。
  * id 的合法性（namespace/path 格式）属于数据加载层的职责，不在这里判断。</p>
  *
- * <p><b>字段职责边界（2026-11-28 冻结，见 {@code UPGRADE_TREE_GRAPH_DESIGN.md} §5.0）：</b></p>
+ * <p><b>字段职责边界（2026-11-28 冻结，见 {@code docs/design/UPGRADE_TREE_GRAPH_DESIGN.md} §5.0）：</b></p>
  * <ul>
  *   <li>{@code layer} / {@code era} 是<b>设计数据</b>，由作者填写；
  *       {@link UpgradeTreeValidator} 只检查它们之间的一致性，<b>绝不反推覆盖</b>。</li>
@@ -31,7 +31,7 @@ import java.util.Set;
  * </ul>
  *
  * <p>{@code all} / {@code any} 只是语法糖，判定与校验统一走 {@link #effectiveGroups()}，
- * 避免两条路径迟早不一致（{@code PREREQUISITE_MODEL.md} §2.4）。</p>
+ * 避免两条路径迟早不一致（{@code docs/design/PREREQUISITE_MODEL.md} §2.4）。</p>
  *
  * <h2>⚠ 已登记的架构取舍：{@code costs} 打破了「零 MC 依赖」（2026-11-28）</h2>
  *
@@ -41,7 +41,7 @@ import java.util.Set;
  * 上面那段「为什么这里用 {@link String} 而不是 {@code ResourceLocation}」的理由，
  * <b>对 {@code costs} 已经不再成立</b>——本类现在无法在零 MC classpath 下构造。</p>
  *
- * <p><b>受影响的是哪条约束</b>：{@code RULE_COMPONENTS_DESIGN.md} §7 的验收标准
+ * <p><b>受影响的是哪条约束</b>：{@code docs/design/RULE_COMPONENTS_DESIGN.md} §7 的验收标准
  * 「Java 校验器能在一个没有 MC 运行时的环境里跑完」，以及 {@code build.gradle}
  * 里「test 源集零 Minecraft 依赖」这条纪律（该处注释明确写了不要给 test 加 MC 依赖）。</p>
  *
@@ -61,7 +61,7 @@ import java.util.Set;
  * 也就是说：本类不再「保证」离线可用，只是「离线时暂时没被触发」。后续任何用到成本的
  * 单测都必须自带 MC 类型（或改用下面说的 {@code CostSpec} 拆分），不能再假定零 MC 可用。</p>
  *
- * <p><b>为什么还是这样加了</b>：成本是节点定义的一部分（{@code UPGRADE_COST_DESIGN.md} §1
+ * <p><b>为什么还是这样加了</b>：成本是节点定义的一部分（{@code docs/design/UPGRADE_COST_DESIGN.md} §1
  * 把 {@code costs} 放在节点 JSON 里），而支付与加载期诊断都按节点取成本；
  * 若把成本挂在节点之外，就出现了「同一份节点数据分两处存放」的第二个真相。
  * 用 {@code CostEntry} 而不是这里自定义一个纯 record，是为了让
@@ -81,7 +81,7 @@ import java.util.Set;
  * @param notNodes 否定条件；第一版只允许表达「该节点未达某等级」
  * @param costs    购买成本（{@code item} / {@code tag} + 数量）。
  *                 <b>Phase 3 起只用下标 0</b>：节点是一次性购买，故只有一份价格。
- *                 空表 = 纯前置条件节点，不等于免费（见 {@code UPGRADE_COST_DESIGN.md} §1）
+ *                 空表 = 纯前置条件节点，不等于免费（见 {@code docs/design/UPGRADE_COST_DESIGN.md} §1）
  * @param enabled  是否参与实际游戏
  * @param era      时代编号（严格递增）；root 用 {@code null}
  * @param eraEntry 本节点是哪个时代的入口（值是入口节点自己的 id）；非入口为 {@code null}
@@ -265,7 +265,7 @@ public record UpgradeNode(
      * 让「一条边一条信息」的对照关系失效。</p>
      *
      * <p>刻意<b>不</b>包含 {@code notNodes}：{@code not} 是排除条件，不是出边，
-     * 不参与向上规则、不可达性与时代边界判定（{@code UPGRADE_TREE_GRAPH_DESIGN.md} §5.0.3）。</p>
+     * 不参与向上规则、不可达性与时代边界判定（{@code docs/design/UPGRADE_TREE_GRAPH_DESIGN.md} §5.0.3）。</p>
      */
     public List<String> allPrereqIds() {
         Set<String> ordered = new LinkedHashSet<>();
@@ -281,7 +281,7 @@ public record UpgradeNode(
      * 把 {@code all} / {@code any} 展开成统一的 group 列表。
      * 对应 {@code dag_rules.py: Node.effective_groups}。
      *
-     * <p><b>为什么必须展开：</b>{@code PREREQUISITE_MODEL.md} §2.4 —— 判定实现只走
+     * <p><b>为什么必须展开：</b>{@code docs/design/PREREQUISITE_MODEL.md} §2.4 —— 判定实现只走
      * {@code groups} 一套逻辑。否则 {@code all} 会走出第二条分支，迟早出现
      * 「{@code all} 忘了检查节点是否存在」这类只在一处出现的 bug。</p>
      *
@@ -302,7 +302,7 @@ public record UpgradeNode(
     /**
      * 是否有任何前置条件。对应 {@code dag_rules.py: Node.has_any_prereq}。
      *
-     * <p>空前置 ≠ 节点已完成（{@code PREREQUISITE_MODEL.md} §3.1）：
+     * <p>空前置 ≠ 节点已完成（{@code docs/design/PREREQUISITE_MODEL.md} §3.1）：
      * 空前置只表示「没有解锁门槛，可以购买」，与「已支付并拥有」是两件事。
      * 本方法只回答「有没有门槛」，不回答「能不能买」。</p>
      */
@@ -336,7 +336,7 @@ public record UpgradeNode(
         return eraEntry != null && eraEntry.equals(id);
     }
 
-    /** 节点内容类型（{@code UPGRADE_TREE_GRAPH_DESIGN.md} §5.0 的 {@code kind}）。 */
+    /** 节点内容类型（{@code docs/design/UPGRADE_TREE_GRAPH_DESIGN.md} §5.0 的 {@code kind}）。 */
     public enum Kind {
         ROOT("root"),
         NUMERIC("numeric"),
@@ -372,7 +372,7 @@ public record UpgradeNode(
     }
 
     /**
-     * 拓扑角色（{@code UPGRADE_TREE_GRAPH_DESIGN.md} §5.1 的 {@code topologyRole}）。
+     * 拓扑角色（{@code docs/design/UPGRADE_TREE_GRAPH_DESIGN.md} §5.1 的 {@code topologyRole}）。
      *
      * <p>只影响拓扑表达与 UI 连线形态，<b>不参与效果分类</b>：换角色不该改变节点能做什么。</p>
      */
@@ -474,7 +474,7 @@ public record UpgradeNode(
     }
 
     /**
-     * 机制节奏定位（{@code UPGRADE_TREE_GRAPH_DESIGN.md} §3）。
+     * 机制节奏定位（{@code docs/design/UPGRADE_TREE_GRAPH_DESIGN.md} §3）。
      *
      * <p><b>为什么它必须独立于 {@code kind} / {@code role}：</b>它只影响
      * 「两个 {@code major_mechanism} 之间是否需要 {@code numeric_progression} 缓冲」
@@ -512,7 +512,7 @@ public record UpgradeNode(
     }
 
     /**
-     * N of M 条件组（{@code PREREQUISITE_MODEL.md} §2）。
+     * N of M 条件组（{@code docs/design/PREREQUISITE_MODEL.md} §2）。
      *
      * <p>{@code all} / {@code any} 解析后也变成这个类型：
      * {@code all -> minRequired = nodes.size()}，{@code any -> minRequired = 1}。

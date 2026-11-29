@@ -2,7 +2,7 @@
 
 > M1.5-001 · ROOT 汇总 · 2026-11-27（2026-11-27 晚更新：AD-1/AD-2/AD-4 已由项目负责人裁决）
 > **性质：只列选项与影响，不替负责人裁决。**
-> 来源：`CONFLICTS.md`（产品分析 Agent）、`ARCH_RESEARCH.md`（架构 Agent）、`VERIFICATION.md`、`PROJECT_AUDIT.md` + ROOT 独立核实的原文证据。
+> 来源：`docs/plan/CONFLICTS.md`（产品分析 Agent）、`docs/research/ARCH_RESEARCH.md`（架构 Agent）、`docs/reports/VERIFICATION.md`、`docs/reports/PROJECT_AUDIT.md` + ROOT 独立核实的原文证据。
 
 ---
 
@@ -13,7 +13,7 @@
 | **AD-0** | 冷启动悖论 | ✅ **已确认，待修（1 行）** | 官方源码已核实，bug 成立 |
 | **AD-1** | AE2 依赖级别 | ✅ **已裁决** | **AE2 必须安装**（保持 `required`） |
 | **AD-2** | 无 ME 网络时电力去哪 | ✅ **已裁决** | **核心可独立工作，输出到其他储能** |
-| **AD-2b** | 输出方式 | ✅ **已裁决** | **暴露接口**（实现 `IEnergyStorage` capability 等别人抽），**不主动推送**。详见 `FE_OUTPUT_DESIGN.md` |
+| **AD-2b** | 输出方式 | ✅ **已裁决** | **暴露接口**（实现 `IEnergyStorage` capability 等别人抽），**不主动推送**。详见 `docs/research/FE_OUTPUT_DESIGN.md` |
 | **AD-3** | `pendingUnits` 缓冲 | ✅ **已裁决** | **删除缓冲**（「缓存是外包的」）：核心每 tick 从配置的输入面主动抽取，箱/网络库存实时减少。灌不爆成立 |
 | **AD-4** | FE 兼容卡形态 | ✅ **已裁决（含自我修正）** | **输出类型解锁卡**（非加速卡）：不插卡→AE 输出；插卡→切换为 FE 输出，不再走 AE。不增产能、不依赖 Mekanism |
 | **Q-a** | FE 池形态 | ✅ **已裁决** | **内部缓冲**（复用 `economy.feBufferCapacity`） |
@@ -122,7 +122,7 @@ final double overFlow = energy.injectPower(newPower, Actionable.MODULATE);
 **Flux Networks 官方源码实证**（`参考模组/Flux-Networks`，分支 `1.21` @ `ea8b6e0`）：
 - Flux 用的是**主动推送**模型：`ForgeEnergyConnector.java:48-58` 读取**邻居**的 capability 并调其 `receiveEnergy`。
 - 本项目裁决为**暴露接口**（对方来抽），比推送简单：无需维护 6 面 `SideTransfer` 缓存、无邻居断连问题。
-- 完整对比与实现方案见 **`FE_OUTPUT_DESIGN.md`**。
+- 完整对比与实现方案见 **`docs/research/FE_OUTPUT_DESIGN.md`**。
 
 **注意与 AD-4 的互斥关系**：
 
@@ -194,7 +194,7 @@ consumedThisTick = min(throughput, 管道推入量 + AE抽取量)
 联系度/发电全部基于 consumedThisTick
 ```
 
-详见 `SIDE_CONFIG_DESIGN.md` §2.2。
+详见 `docs/archive/SIDE_CONFIG_DESIGN.md` §2.2。
 
 ---
 
@@ -227,7 +227,7 @@ consumedThisTick = min(throughput, 管道推入量 + AE抽取量)
 
 当前实现 `if (!hasCompatCard() && getMainNode().isActive())` 的**方向是对的**（插卡 → 停 AE 输出），符合「切换」语义。但它缺另一半：**插卡后没有任何 FE 产出**。所以问题是「只有一半」，不是「语义反了」。
 
-> 修正：我此前在 VERIFICATION.md 中判定的「违反加速卡语义」**不成立**——既然卡是「输出类型解锁卡」而非加速卡，「插卡停止 AE 输出」是正确的设计。真正缺的是 FE 输出侧实装。
+> 修正：我此前在 docs/reports/VERIFICATION.md 中判定的「违反加速卡语义」**不成立**——既然卡是「输出类型解锁卡」而非加速卡，「插卡停止 AE 输出」是正确的设计。真正缺的是 FE 输出侧实装。
 
 ---
 
@@ -312,7 +312,7 @@ return converter.convertToAsInt(extracted);
 > 用户原话（当时）：「可配置哪个面输入、哪个面输出电量，闪电科技和 mek 里应该有现成的机器配置代码可以参考」
 >
 > **原结论**：每个面可独立设为「输入物质」/「输出 FE」/「禁用」。用**绝对 `Direction`**。
-> 完整设计见 `SIDE_CONFIG_DESIGN.md`（**该文件亦已废弃**）。
+> 完整设计见 `docs/archive/SIDE_CONFIG_DESIGN.md`（**该文件亦已废弃**）。
 
 ### 废弃原因
 
@@ -434,7 +434,7 @@ public static final MultiTypeCapability<IChemicalHandler> CHEMICAL =
 
 - `ae2wtlib_api` 的**实际发布版本号未知**（资料 §10.5 自述「没联网核对 modmaven」）。
   接入前必须查证，不可硬编码。
-- 终端界面里除升级外还放什么（状态镜像？卡槽？）**未定**，见 `ROADMAP.md` 第四章。
+- 终端界面里除升级外还放什么（状态镜像？卡槽？）**未定**，见 `docs/plan/ROADMAP.md` 第四章。
 - 升级树的具体 UI 形态**未定**，等另一份设计整理的结果。
 
 ### 隔离要求
@@ -493,7 +493,7 @@ public static final MultiTypeCapability<IChemicalHandler> CHEMICAL =
 自动升级**只执行玩家明确指定的升级计划**，不自动替玩家选择升级路线。
 玩家不点，队列为空，系统不动。
 
-完整调度规则见 `AUTO_UPGRADE_QUEUE_DESIGN.md`（AD-15）。
+完整调度规则见 `docs/design/AUTO_UPGRADE_QUEUE_DESIGN.md`（AD-15）。
 
 ---
 
@@ -666,11 +666,11 @@ if (node.pacingRole == major_mechanism):
 
 ### 文档
 
-- `UPGRADE_TREE_GRAPH_DESIGN.md` —— 拓扑模型与结构
-- `UPGRADE_CONTENT_API.md` —— 作者视角的节点 JSON 写法与校验规则
-- `DAG_SAMPLE_9NODES.md` —— 16 节点样例（9 启用 + 7 禁用）
-- `docs/tree-topology.png` —— 拓扑示意
-- `docs/tree-sample-16.png` —— 样例实际拓扑
+- `docs/design/UPGRADE_TREE_GRAPH_DESIGN.md` —— 拓扑模型与结构
+- `docs/design/UPGRADE_CONTENT_API.md` —— 作者视角的节点 JSON 写法与校验规则
+- `docs/archive/DAG_SAMPLE_9NODES.md` —— 16 节点样例（9 启用 + 7 禁用）
+- `docs/images/tree/tree-topology.png` —— 拓扑示意
+- `docs/images/tree/tree-sample-16.png` —— 样例实际拓扑
 - `tools/validate_dag_sample.py` —— 12 项校验器
 
 ---

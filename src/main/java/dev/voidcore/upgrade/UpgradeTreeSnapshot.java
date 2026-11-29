@@ -12,7 +12,7 @@ import java.util.Set;
 /**
  * 升级树的<b>不可变规则快照</b>：经过校验、可供游戏只读消费的那一份数据。
  *
- * <p>对应 {@code RULE_COMPONENTS_DESIGN.md} §5（组件④）。本类是规则层唯一「数据成品」，
+ * <p>对应 {@code docs/design/RULE_COMPONENTS_DESIGN.md} §5（组件④）。本类是规则层唯一「数据成品」，
  * 判定器（②）、外部扩展（③）与后续 GUI 都只读它，不直接读注册表原文。</p>
  *
  * <p><b>为什么要有快照而不是直接用注册表</b>（§5.2）：注册表每次查询都要过一遍全部定义，
@@ -26,7 +26,7 @@ import java.util.Set;
  * <p><b>不可变 = 线程安全</b>（§5.4）：所有容器在构造期一次性冻结，此后没有任何写方法。
  * 服务端构建、客户端读取、GUI 渲染线程同时持有同一个实例也不需要加锁。</p>
  *
- * <p><b>零 Minecraft / NeoForge 依赖</b>：{@code RULE_COMPONENTS_DESIGN.md} §7 要求规则层能在
+ * <p><b>零 Minecraft / NeoForge 依赖</b>：{@code docs/design/RULE_COMPONENTS_DESIGN.md} §7 要求规则层能在
  * 没有 MC 运行时的环境里跑完（像 {@code dag_rules.py} 一样）。节点 id 因此是 {@link String}
  * 而不是 {@code ResourceLocation}（同 {@link UpgradeNode} 的设计前提）。</p>
  */
@@ -70,7 +70,7 @@ public final class UpgradeTreeSnapshot {
      *
      * <p><b>{@code validation.ok() == false} 时仍然构造快照，不抛异常。</b>
      * 理由：校验器（§2.4）刻意把「整体拒载还是继续」的决定权交给调用方，
-     * 而拒载策略是按来源分级的（{@code PREREQUISITE_MODEL.md} §7.2：内置数据出错应拒载，
+     * 而拒载策略是按来源分级的（{@code docs/design/PREREQUISITE_MODEL.md} §7.2：内置数据出错应拒载，
      * 第三方数据出错应隔离）。数据加载器要在<b>拿到快照和错误列表之后</b>才能做出这个判断；
      * 如果这里抛异常，加载器就只能靠 try/catch 去还原「到底哪几条错」，错误码也丢了。
      * 所以这里把 {@link #errors()} 原样存下来，由 {@link #ok()} 暴露给调用方检查：
@@ -232,7 +232,7 @@ public final class UpgradeTreeSnapshot {
     /**
      * 某时代对应的入口节点。
      *
-     * <p>判定条件严格按 {@code UPGRADE_TREE_GRAPH_DESIGN.md} §5.0.1：
+     * <p>判定条件严格按 {@code docs/design/UPGRADE_TREE_GRAPH_DESIGN.md} §5.0.1：
      * {@code eraEntry == 自己的 id}（入口自己声明）+ {@code era == 参数}。
      * 两个条件必须同时成立 —— 只看 {@code eraEntry != null} 会把「声明自己是入口但时代不同」
      * 的节点也捞出来，而这个组合本身是校验错误（{@code ERA_ENTRY_NO_ERA} / 规则 A/B）。</p>

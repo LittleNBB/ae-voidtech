@@ -26,8 +26,8 @@ import net.minecraft.world.entity.player.Inventory;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
- * 虚空升级终端的<b>升级树画布</b>（TERMINAL_ARCHITECTURE.md §3；数据接口按
- * {@code UPGRADE_TREE_GRAPH_DESIGN.md} §8）。
+ * 虚空升级终端的<b>升级树画布</b>（docs/design/TERMINAL_ARCHITECTURE.md §3；数据接口按
+ * {@code docs/design/UPGRADE_TREE_GRAPH_DESIGN.md} §8）。
  *
  * <p>形态参考 FTB Quests 的树视图 + AE 终端的观感：可拖动、可缩放、可平移，
  * 视口外的内容一律裁掉。美术只做毛胚 —— 全部用 {@link GuiGraphics#fill} 画方块/线段/
@@ -53,7 +53,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
  *
  * <h2>坐标从哪来（⚠ 临时方案，等数据包补字段后替换）</h2>
  * <p>{@link UpgradeNode} 只有 {@code layer}，<b>没有</b> {@code lane} / {@code order}
- * （{@code UPGRADE_TREE_GRAPH_DESIGN.md} §5.0 的 {@code layout} 三字段数据包尚未提供）。
+ * （{@code docs/design/UPGRADE_TREE_GRAPH_DESIGN.md} §5.0 的 {@code layout} 三字段数据包尚未提供）。
  * 所以：</p>
  * <ul>
  *   <li><b>纵向</b>：{@code worldY = -layer * }{@value #LAYER_STEP}（层号越大越靠上，
@@ -751,7 +751,7 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
      * 前置是否全部满足：走 {@link UpgradeNode#effectiveGroups()} 的 N-of-M 统一逻辑。
      *
      * <p>只有当该组 {@code satisfied >= minRequired} 时才通过；<b>空前置视为满足</b>
-     * （{@code PREREQUISITE_MODEL.md} §3.1：空前置只表示「没有门槛」，不等于已完成 ——
+     * （{@code docs/design/PREREQUISITE_MODEL.md} §3.1：空前置只表示「没有门槛」，不等于已完成 ——
      * 这里判的是「能不能买」，所以空前置正是可买）。</p>
      */
     private boolean prereqsSatisfied(UpgradeNode node) {

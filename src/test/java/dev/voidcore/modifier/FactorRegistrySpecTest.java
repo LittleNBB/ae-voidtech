@@ -82,7 +82,7 @@ class FactorRegistrySpecTest {
         @DisplayName("output.contact_curve_k 已裁决：默认 2.0 / 范围 [0.01, 20.0]")
         void contactCurveKIsRuled() {
             // k 的默认值 2.0 与范围 [0.01, 20.0] 是用户 2026-11-29 正式裁决值。
-            // 这条测试把裁决值锁进规格测试：改数值必须同步改 FACTOR_SPEC.md。
+            // 这条测试把裁决值锁进规格测试：改数值必须同步改 docs/design/FACTOR_SPEC.md。
             FactorDef def = FactorRegistry.get(FactorRegistry.OUTPUT_CONTACT_CURVE_K);
             assertNotNull(def, "k 应已注册（默认 2.0 / 范围 [0.01, 20.0]，2026-11-29 裁决）");
             assertEquals(2.0D, def.defaultValue(), 1.0E-12D);

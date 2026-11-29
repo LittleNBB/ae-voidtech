@@ -7,7 +7,7 @@
 >
 > 本文提到的**分面 I/O 配置**（SideMode、面按钮、DATA_SIDE_0、六个面的输入/输出切换）
 > **已从代码中删除**。现行设计是固定的「顶面输入、其余五面输出 FE」，
-> 见 `ARCH_DECISIONS.md` 的 **AD-13**。
+> 见 `docs/design/ARCH_DECISIONS.md` 的 **AD-13**。
 >
 > 另外**升级入口**已从核心 GUI 迁往独立的「虚空升级终端」（AD-12）。
 >
@@ -387,7 +387,7 @@ void-core 现在的判定是 `cardHandler.getStackInSlot(0).is(ModItems.VOID_COM
 
 ## 2. void-core 现有 UI 对照 07 规范的偏差清单
 
-审读对象：`src/main/java/dev/voidcore/client/PowerCoreScreen.java`（**当前 540 行**）、`src/main/java/dev/voidcore/menu/PowerCoreMenu.java`（287 行）、`UI_SPEC.md`（134 行，项目自己抄的 07 摘要）。
+审读对象：`src/main/java/dev/voidcore/client/PowerCoreScreen.java`（**当前 540 行**）、`src/main/java/dev/voidcore/menu/PowerCoreMenu.java`（287 行）、`docs/design/UI_SPEC.md`（134 行，项目自己抄的 07 摘要）。
 
 > ⚠️ **行号时效声明**：审读期间 `PowerCoreScreen.java` 由 **514 → 540 行**（`ROW_STEP` 14→12、可见行数 6→7、`SIDE_BTN_Y` 151→149、`CONTACT_LABEL_Y` 155→150）。本文所有 `PowerCoreScreen` 行号**已按 540 行版本重新校准**；若该文件继续变动，请按**常量名**（而不是行号）定位 —— 常量名未变。
 
@@ -417,7 +417,7 @@ void-core 现在的判定是 `cardHandler.getStackInSlot(0).is(ModItems.VOID_COM
 
 ### 2.1 必须点名的三条
 
-1. **#2 + #3 + #4 是同一次返工** —— 边框是 AE 风格 90% 的识别度所在。当前「1px 中灰均匀框 + 无高光 + 无底部阴影」在本质上仍是原版灰箱，**不是 AE 面板**。`UI_SPEC.md:110-120` 其实已经写好了正确伪代码（作者自己抄了 07:156-180），但 `PowerCoreScreen` **没有采用**。这是「文档已对、实现未跟」的典型脱节。
+1. **#2 + #3 + #4 是同一次返工** —— 边框是 AE 风格 90% 的识别度所在。当前「1px 中灰均匀框 + 无高光 + 无底部阴影」在本质上仍是原版灰箱，**不是 AE 面板**。`docs/design/UI_SPEC.md:110-120` 其实已经写好了正确伪代码（作者自己抄了 07:156-180），但 `PowerCoreScreen` **没有采用**。这是「文档已对、实现未跟」的典型脱节。
 2. **#5 高度 166** 不只是「差 2px」—— 它是「这个面板从未打算装物品」的证据。168 = 84（背包）+ 84（内容）的 AE2 最小配比；166 装不下 84px 背包带。
 3. **#7/#12 的颜色条数**（13+ vs 7）说明当前配色是**逐功能随手加的**，没有统一色板。建议把 7 色提成一个 `Palette` 常量类，再逐个把手写色值替换掉。
 
@@ -492,7 +492,7 @@ CARDSLOT_TOP  = 124          // 07 语义：top 指向「内凹行」
 - 槽 1 `top=168`（高光 167、填充 169..183）；槽 2 `left=26, top=168`（横向 18 步进 → 26..43，避开刻度线原位置是指面板加高后竖条不变、刻度仍在 y≤120，故 x=26 处 y=168 无冲突）
 - 底部边框需 `H-4=186` 高光、`H-3..H-2=187..188` 阴影、`H-1=189` 描边 → 填充底 183 与 186 之间留 2px ✅ 不碰撞
 - **7 行升级列表（末行按钮底边 147）与 `SIDE_BTN_Y=149..160` 都不受影响**（它们都在 y<166 区域），加高只是在下方**追加**一条卡槽带 —— 这是方案 B 比方案 A 更稳的地方：**不改任何现有 y 常量**
-- 代价：07:92 要求「高度由内容格数决定」；190 是「内容 + 一个卡槽带」，逻辑上自洽，但**必须同步更新 `UI_SPEC.md:90` 与 07 的面板高度表**，否则文档与实现对不上（`UI_SPEC.md:90` 现在写的还是「176×166」）。
+- 代价：07:92 要求「高度由内容格数决定」；190 是「内容 + 一个卡槽带」，逻辑上自洽，但**必须同步更新 `docs/design/UI_SPEC.md:90` 与 07 的面板高度表**，否则文档与实现对不上（`docs/design/UI_SPEC.md:90` 现在写的还是「176×166」）。
 
 **不推荐方案 C（AE2 原样右侧外挂）**：`BTN_X+BTN_W = 110+56 = 166`，右侧只剩 166..175 共 10px，塞不下 28px 面板；若外挂到 x=175 之外，会压在升级按钮上并盖住「已满级」文案。
 
@@ -592,7 +592,7 @@ if (this.core != null) {
 | 07 的纯色槽位配方是否逐像素验证过？ | **是** | 07:243-251 表格：面板边框 1408 像素 0 差异、槽位 274 像素 0 差异，合计 **1682 像素零差异** |
 | 7 色是否够用？ | **够** | 07:19 「只有 7 种颜色且全是整数坐标矩形，可被程序 100% 精确复现」；07:446-452 给全梯度 |
 | 缺的 `extra_panels.png` / `states.png` 内容能否被 3 行 `fill` 等价替代？ | **能** | 07:236-241 的 `draw_slot` 正是该 16×16 图标的等价分解（高光 18×1 @top-1、内凹 16×1 @top、填充 16×15 @top+1） |
-| 项目约束是否禁止 PNG？ | **是** | `PLAN.md:271` 小节标题「纹理/模型占位策略（**零二进制文件**）」；`PowerCoreScreen.java:22-24` 类注释「不新增贴图（PLAN §4.2 零 PNG）」 |
+| 项目约束是否禁止 PNG？ | **是** | `docs/archive/PLAN.md:271` 小节标题「纹理/模型占位策略（**零二进制文件**）」；`PowerCoreScreen.java:22-24` 类注释「不新增贴图（PLAN §4.2 零 PNG）」 |
 
 **唯一的能力损失**（必须承认，不能糊过去）：
 - AE2 槽位底图有九宫格自适应（`drawSlot` 按四边布尔扩源矩形，L219-246），纯色配方是**定长 18 步进**写法，不支持任意宽高的拉伸。**单个 16×16 槽完全够用，做「可变宽槽」时要另写。**
@@ -652,6 +652,6 @@ if (this.core != null) {
 | `src/main/resources/assets/ae2/textures/guis/extra_panels.png` | 128×128 | §1.2（实读图像） |
 | `src/main/resources/assets/ae2/textures/guis/inscriber.png` | 256×256 | §1.8（实读图像） |
 
-void-core 侧已完整读取：`PowerCoreScreen.java`（**540 行全读**，审读期间由 514→540 变动，已按新版校准全部行号）、`PowerCoreMenu.java`（287 行全读）、`UI_SPEC.md`（134 行全读）、`ModCapabilities.java`（105 行全读）、`PowerCoreBlockEntity.java` 相关段（L185-230、L635-664）、`VoidCompatCardItem.java`（29 行全读）、`ModItems.java` 相关行、`build.gradle`（L35-104）、`PLAN.md`（L271、L855-909）、`lang/zh_cn.json` 与 `en_us.json` 的 `gui.voidcore.*` 段。
+void-core 侧已完整读取：`PowerCoreScreen.java`（**540 行全读**，审读期间由 514→540 变动，已按新版校准全部行号）、`PowerCoreMenu.java`（287 行全读）、`docs/design/UI_SPEC.md`（134 行全读）、`ModCapabilities.java`（105 行全读）、`PowerCoreBlockEntity.java` 相关段（L185-230、L635-664）、`VoidCompatCardItem.java`（29 行全读）、`ModItems.java` 相关行、`build.gradle`（L35-104）、`docs/archive/PLAN.md`（L271、L855-909）、`lang/zh_cn.json` 与 `en_us.json` 的 `gui.voidcore.*` 段。
 
 **变更记录**：审读过程中 `PowerCoreScreen.java` 被原作者并行修改（`ROW_STEP` 14→12、可见行数 6→7、`SIDE_BTN_Y` 151→149、`CONTACT_LABEL_Y` 155→150、新增 `nuclear_input` 节点）。本文 §2 与 §3.2 的**行号与几何已全部按 540 行版重算**；`ROW_STEP` 变更不改变任何偏差结论（那 4 条色值/边框阻断项与行距无关），但使 §3.2 的空位高度从 30px 变为 27px，卡槽坐标 `top=124` 仍成立。

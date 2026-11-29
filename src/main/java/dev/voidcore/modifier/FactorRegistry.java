@@ -53,7 +53,7 @@ import java.util.Set;
  *   output.base_ae           P_base—— 独立保底发电量（不是虚空能）
  * </pre>
  * <p>完整数值规格（默认值 / 范围 / 允许 op）的<b>唯一权威表</b>是
- * {@code FACTOR_SPEC.md}，这里不复述。</p>
+ * {@code docs/design/FACTOR_SPEC.md}，这里不复述。</p>
  *
  * <p><b>{@code output.contact_curve_k} 的默认值 2.0、范围 {@code [0.01, 20.0]} 是用户
  * 2026-11-29 正式裁决值</b>。该因子已注册，不再是「先落地、后补数值」的临时条目。</p>
@@ -291,7 +291,7 @@ public final class FactorRegistry {
         // 而不是静默无效果。
 
         // ---- ④ 输出 ----------------------------------------------------------------------
-        // 完整公式（因子规格唯一权威表见 FACTOR_SPEC.md）：
+        // 完整公式（因子规格唯一权威表见 docs/design/FACTOR_SPEC.md）：
         //   P_AE = P_base + V_max · F(C,k) · M_C · η · M_o
         //   F(C) = (e^{kC} - 1) / (e^k - 1)，M_C = 1 + B_C，M_o = 1 + B_o
         // 六个输出因子职责互不重叠，任何一个都不能被另一个替代。

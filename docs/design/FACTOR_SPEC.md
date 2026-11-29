@@ -4,7 +4,7 @@
 - 状态：**规格已定案 / 实现未启动**（Step 3 本轮不做，见 §5）
 - 进度：**Step A 已执行**（2026-11-29）——原 3 处 `OPEN` 项已由用户正式裁决并回写本文档与代码，当前**无 `OPEN` 项**。
 - 定位：后续**所有**数值因子增删改的**唯一权威表**。代码与本文档冲突时，先改文档、再改代码，或在本文档记下偏离理由。
-- 上级文档：`MODIFIER_ARCHITECTURE.md`（分层与合并规则）、`CONTACT_MODEL.md`（联系度模型现状）、`ROADMAP.md`（A/B/C 判档）
+- 上级文档：`docs/design/MODIFIER_ARCHITECTURE.md`（分层与合并规则）、`docs/design/CONTACT_MODEL.md`（联系度模型现状）、`docs/plan/ROADMAP.md`（A/B/C 判档）
 - 事实依据：本文档所有「现状」结论都来自源码，逐条给出 `path:line`。
 
 ---
@@ -15,13 +15,13 @@
 
 表里的默认值（`1.0`、`256`、`0.005`、`20000`……）**全部只是「让系统可运行」的占位值**，不是平衡结论。它们的作用只有一个：让 `FactorRegistry` 能通过构造期断言、让测试有可断言的黄金值、让实机验证能跑起来。
 
-判断依据来自 `ROADMAP.md:16`：「**当前阶段的判据只有一条：每个系统「能不能跑通」**」，以及 `ROADMAP.md:28` 的判档提问——「不做的后果是『系统跑不通』还是『不够好看/不够丰富』？」。
+判断依据来自 `docs/plan/ROADMAP.md:16`：「**当前阶段的判据只有一条：每个系统「能不能跑通」**」，以及 `docs/plan/ROADMAP.md:28` 的判档提问——「不做的后果是『系统跑不通』还是『不够好看/不够丰富』？」。
 
-因此：**任何以「这个数不合理」为理由改动本表的提案，都属于 B 档，应当先记进 `ROADMAP.md` 第四章，不排队。**
+因此：**任何以「这个数不合理」为理由改动本表的提案，都属于 B 档，应当先记进 `docs/plan/ROADMAP.md` 第四章，不排队。**
 
 ### 声明 2：数值收敛属 B 档
 
-引用 `ROADMAP.md:20-29` 的三档判据：
+引用 `docs/plan/ROADMAP.md:20-29` 的三档判据：
 
 | 档 | 含义（原文） | 本表相关的内容 |
 |---|---|---|
@@ -127,7 +127,7 @@ C_max = min(cap_base + cap_bonus, cap_limit)
 
 | # | 不变式 | 为什么（违反后的可观测后果） |
 |---|---|---|
-| 1 | `C=0` 时仍有基础输出（`P_base`） | 断料即归零等于「核心变成一次性开关」，`SYSTEM_VERIFICATION.md:89` 的 V5 通过标准明确要求「最终稳定在 `baseAePerTick`，不是 0」 |
+| 1 | `C=0` 时仍有基础输出（`P_base`） | 断料即归零等于「核心变成一次性开关」，`docs/plan/SYSTEM_VERIFICATION.md:89` 的 V5 通过标准明确要求「最终稳定在 `baseAePerTick`，不是 0」 |
 | 2 | `C=1` 时，联系度升级仍然有效（靠 `M_C`，不靠 `k`） | 因为 `F(1)=1` 恒成立且与 `k` 无关，若升级只改 `k`，满联系度玩家买升级后数值完全不动（详见 ADR-F1） |
 | 3 | `Q_actual` 不重复进入最终发电公式 | 它已经通过 `C_target` 进入发电；再乘一次等于把供料速度算两遍，收益被平方化（详见 ADR-F2） |
 | 4 | `k_g` 和 `k` 是两个不同的因子 | 一个是「喂多少才满」，一个是「满到什么形状」；合并后两个本应独立的旋钮会联动（详见 ADR-F3） |
@@ -392,7 +392,7 @@ Q_tick   = Q_batch / I              ← 每 tick 吞吐（个/tick）★ 联系�
 
 **理由**：
 
-1. **它保护既有验收行为。** `SYSTEM_VERIFICATION.md:78-94` 的 V5（断料平滑衰减）通过标准明确写着「最终稳定在一个低值（`baseAePerTick`，不是 0）」，「不通过的现象」里有一条是「变成 0 → 保底输出丢了（`contact=0` 时应有 `baseAePerTick`）」。现有实现 `CoreMath.java:299-300` 正是 `base + (max−base)·pow(C,exp)`，`C=0` 时给出 `baseAePerTick`（配置默认 1.0，`VoidCoreConfig.java:118`）。
+1. **它保护既有验收行为。** `docs/plan/SYSTEM_VERIFICATION.md:78-94` 的 V5（断料平滑衰减）通过标准明确写着「最终稳定在一个低值（`baseAePerTick`，不是 0）」，「不通过的现象」里有一条是「变成 0 → 保底输出丢了（`contact=0` 时应有 `baseAePerTick`）」。现有实现 `CoreMath.java:299-300` 正是 `base + (max−base)·pow(C,exp)`，`C=0` 时给出 `baseAePerTick`（配置默认 1.0，`VoidCoreConfig.java:118`）。
 2. **它保护现有 6 项输出曲线测试的断言值。** `CoreMathTest.java` 第 5 组（`:399-459`）与第 6 组（`:466-505`）逐条锁定了 `1.0`、`256.0`、`64.75`、`11.2`、`52.0` 这些数，其中每一个都建立在「`P_base=1.0` 是加性常数」之上。若把 `P_base` 改成 `V_max` 的下限（即 `V_max = max(base, …)`），`C=0.5` 的输出会从 `64.75` 变成另一种值，6 条断言同时失效。
 3. **它是唯一的「退出开关」。** 日后若决定让核心**完全**依赖联系度发电（`C=0 ⇒ P=0`），只需把 `output.base_ae` 的默认值改成 `0`（或由数据包 `OVERRIDE` 成 0），公式一字不改。反过来，若把保底藏进曲线（例如 `F(C,k)+ε`），想关掉它就得去曲线公式里找一个看不见的常数——那正是「静默失效」的温床。
 
@@ -451,7 +451,7 @@ Q_tick   = Q_batch / I              ← 每 tick 吞吐（个/tick）★ 联系�
 1. 新建 `ModifierCollector`：节点等级 → `FactorContribution` 列表 → `CalculationContext`（现在**不存在**，见 §4）。
 2. 删 `UpgradeTree.applyEffects` 的 `Math.pow(1.5, level)` 硬编码（`UpgradeTree.java:374`）。
 3. 删 `CoreMath.State` 的 `bandwidthLevel` / `outputLevel`（`CoreMath.java:87, 96`），改由 Context 提供的因子值承担。
-4. `PowerCoreBlockEntity` 改走 `ModifierCollector` 构建 Context（`MODIFIER_ARCHITECTURE.md:396` 已写明该目标）。
+4. `PowerCoreBlockEntity` 改走 `ModifierCollector` 构建 Context（`docs/design/MODIFIER_ARCHITECTURE.md:396` 已写明该目标）。
 
 **验收**：现有 `upgrade_node/*.json`（尤其是 `output.json:10` 的 `output.multiplier_bonus` ADD 0.5）经新路径算出的数值需与 3a 后的旧路径**逐位一致**——3b 是**换消费路径**，不是改数值。任何数值漂移都说明收集层写错了。
 

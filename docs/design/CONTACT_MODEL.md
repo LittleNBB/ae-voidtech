@@ -2,13 +2,13 @@
 
 - 状态：**已实现并落地**（`CoreMath` + `VoidCoreConfig`）
 - 依据：用户裁决《联系度模型调整：对数型输入映射》+ 一次口头更正（见 §2）
-- 上级文档：`ENERGY_ECONOMY_MODEL.md`（本文件**取代**其中 §2.3 / §2.4 / §3 的联系度部分）
+- 上级文档：`docs/design/ENERGY_ECONOMY_MODEL.md`（本文件**取代**其中 §2.3 / §2.4 / §3 的联系度部分）
 
 ---
 
 ## 〇、这份文件纠正了什么
 
-旧文档（`ENERGY_ECONOMY_MODEL.md`）里关于联系度的三处描述**已经过时或错误**，别照着它们改代码：
+旧文档（`docs/design/ENERGY_ECONOMY_MODEL.md`）里关于联系度的三处描述**已经过时或错误**，别照着它们改代码：
 
 | 旧描述 | 状态 | 正确说法 |
 |---|---|---|
@@ -125,7 +125,7 @@ step = max(0.005, gap / 200)
 ## 四、与输出公式的关系
 
 > ⚠ **本节描述的是当前实现，将于 Step 3a 被取代**（2026-11-29 裁决）。
-> 取代后的目标公式见 `FACTOR_SPEC.md`，本节保留是为了让读代码的人理解**现在**的行为。
+> 取代后的目标公式见 `docs/design/FACTOR_SPEC.md`，本节保留是为了让读代码的人理解**现在**的行为。
 
 **当前实现（Step 3a 之前）**：
 
@@ -145,7 +145,7 @@ M_C = 1 + B_C                             （output.contact_bonus，只允许 AD
 P_AE = P_base + V_max · F(C,k) · M_C · η · M_o
 ```
 
-两点必须记住（用户裁决，`FACTOR_SPEC.md` 的 ADR-F1 / ADR-F4）：
+两点必须记住（用户裁决，`docs/design/FACTOR_SPEC.md` 的 ADR-F1 / ADR-F4）：
 
 1. **保底 `P_base` 是独立的加性项，不是虚空能获取量。** 它不是藏在曲线里的，
    日后要改成「完全依赖联系度发电」，只改这一项即可。
@@ -172,7 +172,7 @@ P_AE = P_base + V_max · F(C,k) · M_C · η · M_o
 | 项 | 状态 |
 |---|---|
 | `qReference` 真数值 | 测试值 64，待内容阶段重定 |
-| 吞吐量升级体系重构（比例/基数节点、频率节点、等级 0/1） | **规格已定案**，见 `FACTOR_SPEC.md`；数值仍占位（B 档） |
+| 吞吐量升级体系重构（比例/基数节点、频率节点、等级 0/1） | **规格已定案**，见 `docs/design/FACTOR_SPEC.md`；数值仍占位（B 档） |
 | 时代上限 `C_cap` 接入 | 未做（`contactMax` 只是输入映射上限） |
 | GUI 显示目标联系度 | 未做（`lastTargetContact` 已在 BE 里备好） |
 | Step 3a 公式替换（`F(C)` 换归一指数 + 插入 `V_max` / `η` / `M_C`） | 未开始，用户裁决暂不启动 |

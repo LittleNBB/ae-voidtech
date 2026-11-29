@@ -5,11 +5,11 @@
 - 当前阶段的目标仍是「验证所有系统可行」，内容与表现优化全部押后。
 
 > **优先级口径（2026-11-29 用户裁决）**：A 系统架构级（系统能不能跑通）> B 内容优化级 > C 表现优化级。
-> 当前唯一工作是 A 档；B / C 档只记录不排队。详见 `ROADMAP.md` 第〇章。
+> 当前唯一工作是 A 档；B / C 档只记录不排队。详见 `docs/plan/ROADMAP.md` 第〇章。
 
 > **⚠ 用户裁决（2026-11-29 晚）：剩余实机验证项（V7/V8/V9/V10/V11/V12）暂时都不用验。**
 > 供给链路（V3/V4/V6）此前已押后。也就是说：**A 档验证工作当前处于「用户主动暂停」状态**，
-> 不是「已完成」。后续若要恢复，从 `SYSTEM_VERIFICATION.md` 的未勾项继续。
+> 不是「已完成」。后续若要恢复，从 `docs/plan/SYSTEM_VERIFICATION.md` 的未勾项继续。
 
 > ⚠️ **本文件的历史滞后记录**：曾写「38 个测试」（实际 180）、又写「180 个测试」（实际 329）。
 > **读本文件前先看日期，日期旧于本周就先去代码里核实。**
@@ -20,7 +20,7 @@
 
 | 项 | 状态 |
 | --- | --- |
-| 阶段 | **系统可行验证（用户已暂停）**；A 档未验项见 `SYSTEM_VERIFICATION.md` |
+| 阶段 | **系统可行验证（用户已暂停）**；A 档未验项见 `docs/plan/SYSTEM_VERIFICATION.md` |
 | 编译 | ✅ `BUILD SUCCESSFUL`（0 error，2 个既有弃用警告） |
 | 自动化测试 | ✅ **329 / 329 PASSED** |
 | 代码规模 | 50+ 主文件；18 个测试文件 |
@@ -127,7 +127,7 @@ M_C = 1 + B_C      M_o = 1 + B_o
 | --- | --- | --- |
 | 升级树（9 节点：3 数值 + 2 锁定 + 4 系统解锁） | 🔧 | **成本全为占位 `flint×1`**；**等级存档已迁到 `Map<ResourceLocation,Integer>`**（M2-006），但节点表仍是硬编码 |
 | 升级树拓扑模型 | 📐 **仅设计** | 非对称 DAG + 三维正交（AD-16），代码零实现 |
-| 数据驱动升级树（Datapack Registry） | 🚧 | 未实现，见 `ROADMAP.md` §5.1 依赖链 |
+| 数据驱动升级树（Datapack Registry） | 🚧 | 未实现，见 `docs/plan/ROADMAP.md` §5.1 依赖链 |
 | 原理文本（每级一段） | 🔧 | `principleKey()` 仅 1 处定义、**0 处调用**，玩家看不到 |
 | 模块系统 / 多方块 | 🚧 | 仅 locked 节点占位 |
 | 三时代演化 | 🚧 | 无时代概念 |
@@ -175,7 +175,7 @@ cd 'X:\AI\AI对话\我的世界模组开发\void-core'
 
 ---
 
-## 六、风险清单现状（对应 `RISKS.md`）
+## 六、风险清单现状（对应 `docs/plan/RISKS.md`）
 
 | 编号 | 主题 | 现状 |
 | --- | --- | --- |
@@ -194,14 +194,14 @@ cd 'X:\AI\AI对话\我的世界模组开发\void-core'
 
 ## 七、下一步
 
-**完整路线见 `ROADMAP.md`。**
+**完整路线见 `docs/plan/ROADMAP.md`。**
 
 ### 7.1 升级树数据驱动改造：进度（2026-11-28 更新）
 
 | 步骤 | 状态 | 交付 |
 |---|---|---|
 | ① 存档迁移 `int[]` → `Map<ResourceLocation,Integer>` | ✅ | `UpgradeLevels` + `UpgradeLevelData`，21 测试 |
-| ② 字段语义冻结 | ✅ | `UPGRADE_TREE_GRAPH_DESIGN.md` §5.0 |
+| ② 字段语义冻结 | ✅ | `docs/design/UPGRADE_TREE_GRAPH_DESIGN.md` §5.0 |
 | ③ 规则引擎（Python 基准） | ✅ | `tools/dag_rules.py`，43 测试 |
 | ④ 规则引擎（Java） | ✅ | `UpgradeTreeValidator`，29 错误码 |
 | ⑤ 树快照 | ✅ | `UpgradeTreeSnapshot`（只能由校验器构造） |
@@ -213,7 +213,7 @@ cd 'X:\AI\AI对话\我的世界模组开发\void-core'
 
 **四个组件都在 `dev.voidcore.upgrade` 包，全部零 Minecraft 依赖**——
 它们和 `CoreMath` 跑在同一个无 MC 的 test 源集里，这是架构约束的可执行证明
-（`RULE_COMPONENTS_DESIGN.md` §7）。
+（`docs/design/RULE_COMPONENTS_DESIGN.md` §7）。
 
 ### 7.2 已踩过的坑（写下来防止重复踩）
 
@@ -245,8 +245,8 @@ cd 'X:\AI\AI对话\我的世界模组开发\void-core'
 
 ## 八、给下一个 agent 的提醒
 
-1. **先读 `ROADMAP.md`**。`规划.txt` **不是需求规格书**（它自述是「把想法转成文档」的工作稿），它的阶段划分与 P0/P1 条款可以过期，不要拿它来约束工作。
-2. **`UI_LAYOUT_CONTRACT.md` 的布局数值全部来自 AE2 源码**（含行号），不要凭感觉「优化」。但它描述的是**旧的核心 GUI**，终端是新东西，需要新契约。
+1. **先读 `docs/plan/ROADMAP.md`**。`规划.txt` **不是需求规格书**（它自述是「把想法转成文档」的工作稿），它的阶段划分与 P0/P1 条款可以过期，不要拿它来约束工作。
+2. **`docs/design/UI_LAYOUT_CONTRACT.md` 的布局数值全部来自 AE2 源码**（含行号），不要凭感觉「优化」。但它描述的是**旧的核心 GUI**，终端是新东西，需要新契约。
 3. **主代码禁止 `import mekanism.*`** —— 已有构建期字节码检查强制，违规即构建失败。接入 WTLib 后 `de.mari_023.*` 也纳入同一规则。
 4. **不要用 `Math.max(0.0, x)` 清洗存档数值** —— `Math.max(0.0, NaN) == NaN`，NaN 会沿 EMA 永久传播。用 `sanitizeNonNegative`。
 5. **吞吐是平衡核心**：任何倍率/加成都不能让 `consumed > throughput`。

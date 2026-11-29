@@ -434,4 +434,4 @@ private static ItemStack stack(String id, int count) {              // :163
 3. **支付流程的 ME 通道设计是扎实的**（SIMULATE 预检 + MODULATE 真扣 + 逆序回滚，`Payments.java:113-164`），AE2 API 用法经源码核验**全部正确**。
 4. **最严重的问题是 P0-1（未知物品 id → 免费升级）与 P0-2（付钱后无退款路径）**；两者都不报错、不打错误日志，只在极端条件下暴露，属于「上线后才炸」的类型。
 5. **`Payments.java:74-76` 的「AE2 安全终端校验」是未经源码验证的假设**，本项目当前**没有** AE 侧权限保护。
-6. 本报告**未改动任何源码**，仅新增 `UPGRADE_COST_AUDIT.md`。
+6. 本报告**未改动任何源码**，仅新增 `docs/reports/UPGRADE_COST_AUDIT.md`。

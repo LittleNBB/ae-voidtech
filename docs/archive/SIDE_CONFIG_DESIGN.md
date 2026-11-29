@@ -7,7 +7,7 @@
 > 用户裁决：「算了，不用配置了，默认从顶部输入，四周输出电量，
 > **原来的配置界面太突兀了**。」
 >
-> **现行设计见 `ARCH_DECISIONS.md` 的 AD-13「面语义固定」**：
+> **现行设计见 `docs/design/ARCH_DECISIONS.md` 的 AD-13「面语义固定」**：
 >
 > | 面 | 作用 |
 > | --- | --- |
@@ -457,7 +457,7 @@ public int extractEnergy(int maxExtract, boolean simulate) {
 }
 ```
 
-`roundTripClamp` 的实现见 `FE_OUTPUT_DESIGN.md` §5.1 与 Mekanism `convertToAndBack` 范式。
+`roundTripClamp` 的实现见 `docs/research/FE_OUTPUT_DESIGN.md` §5.1 与 Mekanism `convertToAndBack` 范式。
 
 ---
 

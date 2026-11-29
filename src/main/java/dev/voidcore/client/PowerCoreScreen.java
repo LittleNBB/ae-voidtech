@@ -20,7 +20,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
 
 /**
- * 发电核心 GUI 的绘制（PLAN §7.5；几何与配色按 {@code UI_LAYOUT_CONTRACT.md} 对齐 AE2 源码）。
+ * 发电核心 GUI 的绘制（PLAN §7.5；几何与配色按 {@code docs/design/UI_LAYOUT_CONTRACT.md} 对齐 AE2 源码）。
  *
  * <p>约束：只用原版 {@link GuiGraphics}（{@code fill}/{@code drawString}），不引入任何 GUI 库，
  * 也不新增贴图（PLAN §4.2 零 PNG）。布局全部是常量 + 相对 {@code leftPos/topPos} 的偏移，

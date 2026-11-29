@@ -117,7 +117,7 @@ public record CalculationContext(
     /**
      * 联系度上限：{@code min(cap_base + cap_bonus, cap_limit)}。
      *
-     * <p>用户裁决的组合式（`FACTOR_SPEC.md` §1.1）。
+     * <p>用户裁决的组合式（`docs/design/FACTOR_SPEC.md` §1.1）。
      * 默认 {@code cap_base=1.0, cap_bonus=0.0, cap_limit=1.0} ⇒ 结果 1.0。</p>
      */
     public double contactMax() {
@@ -125,7 +125,7 @@ public record CalculationContext(
     }
 
     /**
-     * 联系度产出倍率：{@code M_C = 1 + B_C}（`FACTOR_SPEC.md` §2.2）。
+     * 联系度产出倍率：{@code M_C = 1 + B_C}（`docs/design/FACTOR_SPEC.md` §2.2）。
      *
      * <p><b>为什么存 B_C 而不是 M_C</b>：若因子直接存倍率且默认为 0，
      * 「没买升级」的玩家会得到 {@code M_C = 0} ⇒ 输出恒为 0，公式在无升级状态下直接死掉。
@@ -307,7 +307,7 @@ public record CalculationContext(
      * <p><b>输出侧语义</b>：{@code outputMaxVoidEnergy} 取 {@code maxAePerTick}、
      * {@code outputBaseAe} 取 {@code baseAePerTick}、{@code outputContactCurveK} 取
      * 因子的默认值 2.0（<b>不是</b> {@code contactCurveExp}——两者含义不同，
-     * 不能互相映射，见 `FACTOR_SPEC.md` ADR-F3 与 §2.1）。</p>
+     * 不能互相映射，见 `docs/design/FACTOR_SPEC.md` ADR-F3 与 §2.1）。</p>
      */
     public static CalculationContext fromLegacy(VoidCoreConfig.Params p,
                                                 double currentContact, double emaRate,

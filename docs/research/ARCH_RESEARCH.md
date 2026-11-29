@@ -8,7 +8,7 @@
 >
 > 本文提到的**分面 I/O 配置**（SideMode、面按钮、DATA_SIDE_0、六个面的输入/输出切换）
 > **已从代码中删除**。现行设计是固定的「顶面输入、其余五面输出 FE」，
-> 见 `ARCH_DECISIONS.md` 的 **AD-13**。
+> 见 `docs/design/ARCH_DECISIONS.md` 的 **AD-13**。
 >
 > 另外**升级入口**已从核心 GUI 迁往独立的「虚空升级终端」（AD-12）。
 >
@@ -33,7 +33,7 @@
 - **无 ME 网格时，核心可独立工作，输出到其他储能的地方**（对应 AD-2）。
 - **FE 兼容卡 = 输出类型解锁卡**（对应 AD-4，负责人 2026-11-27 修正）：不插卡→AE 输出；插卡→切换为 FE 输出。不增产能、不依赖 Mekanism。能量核算必须做往返取整防造电（AD-4c，参考 Mekanism `convertToAndBack`）。
 
-详见 `ARCH_DECISIONS.md` 的 AD-1 / AD-2 / AD-4。
+详见 `docs/design/ARCH_DECISIONS.md` 的 AD-1 / AD-2 / AD-4。
 
 ---
 
@@ -134,7 +134,7 @@ if (!hasCompatCard() && getMainNode().getGrid() != null) {
 
 ### 对测试清单的影响
 
-`VERIFICATION.md` 的 T-NET-01 / T-AE-01 必须补充前置条件：**先用创造模式能量元件给网络预充电**，否则即使代码正确也可能因 30 tick 判定延迟 + 空网络而短暂"离线"。修复后此约束可去掉。
+`docs/reports/VERIFICATION.md` 的 T-NET-01 / T-AE-01 必须补充前置条件：**先用创造模式能量元件给网络预充电**，否则即使代码正确也可能因 30 tick 判定延迟 + 空网络而短暂"离线"。修复后此约束可去掉。
 
 ---
 
@@ -358,7 +358,7 @@ common/connection/
 
 ### 2.4 「超额供给不产生收益」的形式化 + **现状缺陷**
 
-**规则形式化**（建议写进 `NOTES.md` 的不变式）：
+**规则形式化**（建议写进 `docs/archive/NOTES.md` 的不变式）：
 
 ```
 consumed      = min(pendingUnits, B)                 // 只有 consumed 参与联系/成长/发电
@@ -409,7 +409,7 @@ waste         = 仅统计"已拿到但最终未被消化"的量，且必须单�
 | 升级吞吐：供给充足时输出立即按上限提升 | `B` 是 `CoreMath.bandwidth` 的返回值，升级即时生效（现状已如此） |
 | 手动/容器/AE 三种供给下同吞吐同联系输出一致 | 四条供给源**只产出 `pulled` 一个数字**，全部注入同一条 `pendingUnits → CoreMath` 管道 |
 
-> **这是我建议写进 `NOTES.md` §5 的一条新不变式：任何供给源不得绕过 `pendingUnits` 直接改 `contact`/`aePerTick`。**
+> **这是我建议写进 `docs/archive/NOTES.md` §5 的一条新不变式：任何供给源不得绕过 `pendingUnits` 直接改 `contact`/`aePerTick`。**
 
 ---
 

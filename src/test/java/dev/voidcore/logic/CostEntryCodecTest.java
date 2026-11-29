@@ -29,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * </ul>
  *
  * <p><b>先例</b>：{@code UpgradeNodeCodecTest} 就是因为同一个原因被删除的
- * （理由记录在 {@code UPGRADE_COST_DESIGN.md}）。给 test 加 MC 依赖的两条路
+ * （理由记录在 {@code docs/design/UPGRADE_COST_DESIGN.md}）。给 test 加 MC 依赖的两条路
  * （{@code neoForge.unitTest} / 挂 {@code run/mods} 的 jar）在 build.gradle
  * 第 36–43 行都已试过并失败，其中一条还会连带拖垮原本能跑的 {@code CoreMathTest}。
  * 因此这里<b>不硬写无法编译的测试</b>，那三条规则的保障责任如实落到下游：</p>
@@ -53,7 +53,7 @@ class CostEntryCodecTest {
      * 所以这是唯一能在这里安全断言的东西。
      *
      * <p>它的价值是把「数量上限」这个**对整合包作者的契约**钉住：
-     * 设计文档 {@code UPGRADE_COST_DESIGN.md} §5 第 6 项写的是「建议 ≤ 2304」，
+     * 设计文档 {@code docs/design/UPGRADE_COST_DESIGN.md} §5 第 6 项写的是「建议 ≤ 2304」，
      * 谁要把这个数字改掉（比如放大到 10 万），这条断言会立刻提醒他同步文档与
      * 「超过就换更高级材料」的设计意图。</p>
      */
@@ -61,7 +61,7 @@ class CostEntryCodecTest {
     @DisplayName("MAX_COUNT 锁定为设计文档约定的 2304")
     void maxCountMatchesDesignDocument() {
         assertEquals(2304, CostEntry.MAX_COUNT,
-                "MAX_COUNT 变更必须同步 UPGRADE_COST_DESIGN.md §5 第 6 项");
+                "MAX_COUNT 变更必须同步 docs/design/UPGRADE_COST_DESIGN.md §5 第 6 项");
     }
 
     /**

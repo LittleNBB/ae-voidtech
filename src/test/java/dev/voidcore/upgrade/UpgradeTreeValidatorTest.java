@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@link UpgradeTreeValidator} 的单元测试。
  *
  * <p><b>这是 Java 规则层的验收：它能在一个零 Minecraft 依赖的环境里跑完。</b>
- * 这条本身就是 {@code RULE_COMPONENTS_DESIGN.md} §7 的架构约束 ——
+ * 这条本身就是 {@code docs/design/RULE_COMPONENTS_DESIGN.md} §7 的架构约束 ——
  * 规则层如果被 GUI / 注册表污染，这个测试文件会第一个编译失败。</p>
  *
  * <p><b>与 Python 版的关系</b>：{@code tools/dag_rules.py} 是行为基准，

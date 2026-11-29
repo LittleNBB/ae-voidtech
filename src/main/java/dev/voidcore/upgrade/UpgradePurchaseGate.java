@@ -40,7 +40,7 @@ import org.jetbrains.annotations.Nullable;
  * 两份判定迟早给出两个答案，而玩家看到的是「界面说能买、点了说不能」。
  * 本类只做一件事：把 evaluator 的结论<b>归类</b>成调用方需要区别对待的几种拒绝。</p>
  *
- * <p><b>零 Minecraft 依赖</b>：{@code RULE_COMPONENTS_DESIGN.md} §7 要求规则层能离线跑完，
+ * <p><b>零 Minecraft 依赖</b>：{@code docs/design/RULE_COMPONENTS_DESIGN.md} §7 要求规则层能离线跑完，
  * 因此本类只碰 {@link String} / {@code int} 与三个纯逻辑类型。这也是它自己持有一份
  * {@link #LEVEL_UNSPECIFIED} 常量的原因（见该常量的注释）。</p>
  *
