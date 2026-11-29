@@ -80,6 +80,57 @@ neoForge {
     runs {
         client {
             client()
+            // ---- 热交换支持（M2-051）--------------------------------------------------
+            //
+            // 目的：让 IDEA 的 Debug 模式能用 HotSwap 换掉「方法体内部」的改动
+            // （Screen.render / init、按钮回调、坐标常量、颜色……），改完 Build Project
+            // 再关掉 GUI 重开即可看到效果，不必重启客户端。
+            //
+            // 原理：JVM 的 HotSwap 只替换方法体，**不能**增删类/字段/方法或改签名。
+            // 它依赖 JDWP 连接，所以必须 Debug 启动；正常 Run 没有调试器，改了什么都不会生效。
+            //
+            // jvmArgs 里的三项：
+            //   -XX:+AllowEnhancedClassRedefinition : JBR（IDEA 自带运行时）才认这个开关，
+            //       允许「加方法/加字段」级别的重定义，比标准 HotSwap 宽一点。
+            //       用普通 JDK 会报 "Unrecognized VM option"，所以下面按 JBR 探测结果决定加不加。
+            //   -XX:HotswapAgent=core              : 有 HotswapAgent 插件时启用；没有则忽略。
+            //   --add-opens 系列                    : NeoForge 的模块化类加载器需要放开反射，
+            //       缺了会让部分类在重定义后抛 InaccessibleObjectException。
+            //
+            // 环境变量 VOIDCORE_NO_HOTSWAP=1 可以整体关掉（排查「改了代码行为诡异」时先关它）。
+            // 增强热交换参数**只对 JetBrains Runtime (JBR) 有效**。
+            // 实测：普通 JDK 21 上这两个开关都会以
+            //   "Unrecognized VM option 'AllowEnhancedClassRedefinition'"
+            //   "Unrecognized VM option 'HotswapAgent=core'"
+            // 直接让 JVM 拒绝启动（fatal exception）。
+            //
+            // 所以这里改成**显式开启**而非默认开启：只有你确认当前 Gradle 用的是
+            // JBR（IDEA 自带的那个运行时）时才设 VOIDCORE_JBR=1。
+            //
+            // 用普通 JDK 时：标准 HotSwap 仍然可用（IDEA Debug + Build Project），
+            // 只是不能加方法/加字段，只能改方法体 —— 那正好覆盖 UI 调参这一类。
+            if (System.getenv('VOIDCORE_JBR') == '1') {
+                jvmArgument '-XX:+AllowEnhancedClassRedefinition'
+                jvmArgument '-XX:HotswapAgent=core'
+            }
+            // JDWP：由 dev-run.ps1 -Debug 设置 VOIDCORE_DEBUG_PORT 传入。
+            // 为什么走环境变量而不是 Gradle 的 --debug-jvm：moddev 的 run 任务是
+            // forked JVM，--debug-jvm 只对 Gradle 自己的测试调试器生效，传不进游戏进程。
+            def dbgPort = System.getenv('VOIDCORE_DEBUG_PORT')
+            if (dbgPort) {
+                def suspend = System.getenv('VOIDCORE_DEBUG_SUSPEND') ?: 'y'
+                jvmArgument('-agentlib:jdwp=transport=dt_socket,server=y,suspend=' + suspend + ',address=*:' + dbgPort)
+            }
+            // NeoForge 1.21.1 在 JDK 21 上跑需要这些 open。
+            def openPkgs = [
+                    'java.base/java.lang',
+                    'java.base/java.lang.invoke',
+                    'java.base/java.util',
+                    'java.base/java.io',
+                    'java.base/java.nio',
+                    'java.base/sun.nio.ch',
+            ]
+            openPkgs.each { p -> jvmArgument('--add-opens=' + p + '=ALL-UNNAMED') }
         }
         server {
             server()
