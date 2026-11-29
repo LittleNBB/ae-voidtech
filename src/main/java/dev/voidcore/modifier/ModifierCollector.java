@@ -1,0 +1,280 @@
+package dev.voidcore.modifier;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import org.jetbrains.annotations.Nullable;
+
+import dev.voidcore.VoidCoreConfig;
+
+/**
+ * 收集层：把「玩家买了哪些升级节点、各多少级」折算成一份不可变的
+ * {@link CalculationContext}。
+ *
+ * <h2>为什么需要它</h2>
+ * <p>M2-057 的分层设计里，这一层是唯一知道「哪个节点买了、效果是什么」的地方
+ * （`MODIFIER_ARCHITECTURE.md` §2.1 的「收集层」）。它把</p>
+ * <pre>
+ *   UpgradeLevels（节点 id → 等级）
+ *        ↓ 查节点定义的 effects
+ *   List&lt;FactorContribution&gt;
+ *        ↓ FactorMerger 按每个因子的 allowedOps 合并
+ *   CalculationContext（不可变，CoreMath 的唯一入参）
+ * </pre>
+ * <p>三者的职责严格分开：{@code CoreMath} 不认识节点与等级；本类不做数学;
+ * {@link FactorMerger} 只做合并。</p>
+ *
+ * <h2>来源不限于升级节点</h2>
+ * <p>{@link FactorContribution#sourceId()} 是通用的 String，约定：</p>
+ * <ul>
+ *   <li>升级节点：{@code upgrade:<nodeId>}</li>
+ *   <li>模块（未来）：{@code module:<moduleId>}</li>
+ * </ul>
+ * <p>用户裁决「模块可以向任意多个因子提供贡献，不存在单一全局 moduleMultiplier」。
+ * 本类因此<b>不假设来源只有节点</b>：它接受一个「已收集好的贡献列表」，
+ * 节点收集只是一个便利重载。</p>
+ *
+ * <h2>为什么它不是静态单例状态</h2>
+ * <p>本类<b>没有可变静态字段</b>。所有方法都是纯函数：给定相同的
+ * (levels, snapshot, params, state)，永远返回逐位相同的 Context。
+ * 这是「计算结果确定性」测试的前提。</p>
+ */
+public final class ModifierCollector {
+
+    private ModifierCollector() {
+    }
+
+    /**
+     * 从升级等级收集全部因子贡献。
+     *
+     * <p><b>隔离节点不贡献</b>：{@code snapshot.quarantined()} 里的节点即使有等级
+     * 也不参与——它们的效果在加载期就已被判为非法，让它们生效等于绕过校验。
+     * 这与 {@code UpgradePurchaseGate} 的 fail-closed 口径一致。</p>
+     *
+     * <p><b>未知/禁用节点静默跳过</b>：等级表里可能有历史遗留的 id（节点被删了、
+     * 改名了）。那不该报错——玩家存档里留着一个不存在的节点是正常的，
+     * 只是它不产生贡献。真正的数据错误（未知因子、非法 op）已经在加载期
+     * 被 {@code UpgradeTreeValidator} 隔离掉了。</p>
+     *
+     * @param levels   节点 id → 等级（{@code null} 视为全 0 级）
+     * @param snapshot 当前升级树快照（可为 {@code null}：没有树就没有贡献）
+     * @return 贡献列表（不可变；顺序按节点在快照中的定义顺序，保证确定性）
+     */
+    public static List<FactorContribution> collectContributions(
+            @Nullable dev.voidcore.logic.UpgradeLevels levels,
+            @Nullable dev.voidcore.upgrade.UpgradeTreeSnapshot snapshot) {
+
+        if (levels == null || snapshot == null) {
+            return List.of();
+        }
+        // 委托给纯 JDK 核心（可测的那一份），避免两处各写一遍遍历逻辑。
+        return collectContributionsWith(
+                nodeId -> levelOf(levels, nodeId),
+                snapshot.validNodes(),
+                snapshot.quarantined().keySet());
+    }
+
+    /**
+     * 取某节点在某存档里的等级。
+     *
+     * <p><b>为什么不用 {@code UpgradeTree.levelOf}</b>：那是旧硬编码表路径
+     * （{@code ResourceLocation} 转换 + 裸名/带命名空间两种写法兼容）。
+     * 数据驱动的节点 id 是 {@code snapshot} 里的字符串，直接按字符串查更直接。</p>
+     *
+     * <p><b>注意本方法触碰 MC 类型</b>（{@code ResourceLocation}），所以本类整体
+     * 不能出现在 {@code test} 源集的依赖链上。可测的部分被抽到
+     * {@link #collectContributionsWith(LevelSource, List, java.util.Set)}——
+     * 那里只吃一个 {@code (String) → int} 的函数，纯 JDK。</p>
+     */
+    private static int levelOf(dev.voidcore.logic.UpgradeLevels levels, String nodeId) {
+        if (levels == null || nodeId == null) {
+            return 0;
+        }
+        // 先按 UpgradeTree 的规范化路径查（它处理了裸名 → voidcore: 的转换）
+        int viaTree = dev.voidcore.logic.UpgradeTree.levelOf(levels, nodeId);
+        if (viaTree != 0) {
+            return viaTree;
+        }
+        // 回退：数据包节点的 id 可能带命名空间（"othermod:foo"），
+        // UpgradeTree.levelOf 的 idOf() 只对已知裸名做前缀补全，其余原样旁路。
+        // 所以这里再试一次直接解析。
+        var rl = net.minecraft.resources.ResourceLocation.tryParse(nodeId);
+        if (rl == null) {
+            rl = net.minecraft.resources.ResourceLocation.tryParse(
+                    dev.voidcore.VoidCore.MODID + ":" + nodeId);
+        }
+        return rl == null ? 0 : levels.levelOf(rl);
+    }
+
+    /**
+     * 「节点 id → 等级」的查询函数。
+     *
+     * <p>抽成函数式接口是为了让收集逻辑<b>可以在纯 JUnit 下测试</b>——
+     * 真实的实现要碰 MC 存档类型，而测试只需要一个 Map。</p>
+     */
+    @FunctionalInterface
+    public interface LevelSource {
+        int levelOf(String nodeId);
+    }
+
+    /**
+     * 收集逻辑的<b>纯 JDK 核心</b>：不碰 MC 类型，可在 {@code test} 源集直接测。
+     *
+     * @param levelSource 节点 id → 等级
+     * @param nodes       已验证的节点（{@code snapshot.validNodes()}）
+     * @param quarantined 被隔离的节点 id 集合（这些即使有等级也不贡献）
+     */
+    public static List<FactorContribution> collectContributionsWith(
+            LevelSource levelSource,
+            List<dev.voidcore.upgrade.UpgradeNode> nodes,
+            java.util.Set<String> quarantined) {
+
+        if (levelSource == null || nodes == null) {
+            return List.of();
+        }
+        java.util.Set<String> skip = quarantined == null ? java.util.Set.of() : quarantined;
+
+        List<FactorContribution> out = new ArrayList<>();
+        // 按节点的定义顺序遍历，而不是按等级表的顺序 ——
+        // 等级表的顺序取决于玩家购买历史，用它会让「同样的存档内容、不同的购买顺序」
+        // 产生不同的合并中间态（虽然结果相同，但诊断轨迹会漂移）。
+        for (dev.voidcore.upgrade.UpgradeNode node : nodes) {
+            if (node == null || skip.contains(node.id())) {
+                continue;   // 非隔离节点才贡献
+            }
+            int level = levelSource.levelOf(node.id());
+            if (level <= 0) {
+                continue;
+            }
+            List<NodeEffect> effects = node.effects();
+            if (effects == null || effects.isEmpty()) {
+                continue;
+            }
+            for (NodeEffect effect : effects) {
+                if (effect == null) {
+                    continue;
+                }
+                NodeEffect.Validation v = effect.validate();
+                FactorContribution c = effect.toContribution(level, node.id(), v);
+                if (c != null) {
+                    out.add(c);
+                }
+                // c == null 有两种原因：未购买（这里已排除）或校验失败。
+                // 校验失败的节点在加载期已被隔离，理论上到不了这里；
+                // 若真到了，静默跳过比抛异常更安全（不让一个坏节点崩掉整个核心）。
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    /**
+     * 把贡献合并成最终的因子值表（含诊断轨迹）。
+     *
+     * @param contributions 来自任意来源的贡献
+     * @param collectTraces 是否构建诊断轨迹（正常 tick 传 {@code false} 省分配）
+     */
+    public static FactorMerger.Result merge(List<FactorContribution> contributions,
+                                            boolean collectTraces) {
+        return FactorMerger.merge(contributions == null ? List.of() : contributions,
+                collectTraces);
+    }
+
+    /**
+     * 生产路径的<b>唯一入口</b>：等级 + 快照 + 配置 + 运行期状态 → {@link CalculationContext}。
+     *
+     * <h2>运算顺序（不可调换）</h2>
+     * <ol>
+     *   <li>从 {@code params} 取<b>非输出侧</b>的基线（联系度映射、追随、吞吐）；</li>
+     *   <li>从 {@code FactorMerger} 取<b>输出侧</b>六个因子的已合并值；</li>
+     *   <li>两者合成 Context，再把运行期状态塞进去。</li>
+     * </ol>
+     *
+     * <p><b>为什么输出侧不能也读 params</b>：那会让旧字段（{@code maxAePerTick}、
+     * {@code outputBonusPerLevel}、{@code contactCurveExp}）留在生产路径上，
+     * 形成「新旧两套真相」。用户裁决明确：不保留新旧公式并行或隐式回退。</p>
+     *
+     * @param levels       玩家升级等级表
+     * @param snapshot     当前升级树快照
+     * @param params       配置快照（只取非输出侧字段）
+     * @param currentContact 上一 tick 的联系度
+     * @param emaRate      上一 tick 的平滑吞吐
+     * @param decayStart   下降起始 tick（-1 = 不在下降）
+     * @param decayFrom    下降起点联系度
+     * @param collectTraces 是否构建诊断轨迹
+     */
+    public static CalculationContext collect(
+            @Nullable dev.voidcore.logic.UpgradeLevels levels,
+            @Nullable dev.voidcore.upgrade.UpgradeTreeSnapshot snapshot,
+            VoidCoreConfig.Params params,
+            double currentContact, double emaRate,
+            long decayStart, double decayFrom,
+            boolean collectTraces) {
+
+        java.util.Objects.requireNonNull(params, "params");
+
+        List<FactorContribution> contributions = collectContributions(levels, snapshot);
+        FactorMerger.Result merged = merge(contributions, collectTraces);
+
+        return new CalculationContext(
+                // ---- 联系度目标映射：来自配置（不是因子）----
+                params.contactQReference,
+                params.contactLogBend,
+                0.0D,                       // capBonus：暂无节点声明，默认 0
+                1.0D,                       // capBase：默认 1.0
+                params.contactMax,          // capLimit：旧 contactMax 作为外部限制
+                // ---- 联系度追随：来自配置 ----
+                params.contactRiseMinPerTick,
+                params.contactRiseTicksMax,
+                params.contactDecayTicks,
+                // ---- 吞吐：配置基线 × 等级，在收集层解析成「本 tick 上限」----
+                // 用户裁决：Step 3a 不改变输入吞吐量到联系度的对数映射，
+                // 所以吞吐等级仍按旧的 base + perLevel×level 线性解析，
+                // 只是把「解析」这一步从 CoreMath 移到了这里。
+                Math.max(0.0D, params.bandwidthBase
+                        + params.bandwidthPerLevel * Math.max(0, levelOf(levels,
+                        dev.voidcore.logic.UpgradeTree.BANDWIDTH))),
+                // ---- 输出：六个因子，全部来自 FactorMerger ----
+                merged.get(FactorRegistry.OUTPUT_BASE_AE),
+                merged.get(FactorRegistry.OUTPUT_MAX_VOID_ENERGY),
+                merged.get(FactorRegistry.OUTPUT_CONTACT_BONUS),
+                merged.get(FactorRegistry.OUTPUT_MULTIPLIER_BONUS),
+                merged.get(FactorRegistry.OUTPUT_EFFICIENCY),
+                merged.get(FactorRegistry.OUTPUT_CONTACT_CURVE_K),
+                // ---- 运行期状态 ----
+                params.emaWindowTicks,
+                currentContact,
+                emaRate,
+                decayStart,
+                decayFrom,
+                collectTraces ? merged.traces() : null);
+    }
+
+    /** 便捷：不收集轨迹（正常 tick 路径）。 */
+    public static CalculationContext collect(
+            @Nullable dev.voidcore.logic.UpgradeLevels levels,
+            @Nullable dev.voidcore.upgrade.UpgradeTreeSnapshot snapshot,
+            VoidCoreConfig.Params params,
+            double currentContact, double emaRate,
+            long decayStart, double decayFrom) {
+        return collect(levels, snapshot, params, currentContact, emaRate,
+                decayStart, decayFrom, false);
+    }
+
+    /**
+     * 合并错误（诊断用）。
+     *
+     * <p>{@link FactorMerger} 会把非法贡献丢弃并记录原因。生产路径通常忽略它
+     * （加载期已隔离），但调试命令与测试应当能看到。</p>
+     */
+    public static List<String> collectErrors(
+            @Nullable dev.voidcore.logic.UpgradeLevels levels,
+            @Nullable dev.voidcore.upgrade.UpgradeTreeSnapshot snapshot) {
+        return merge(collectContributions(levels, snapshot), false).errors();
+    }
+
+    /** 便捷：把合并结果转成「因子 id → 值」的只读视图（诊断用）。 */
+    public static Map<String, Double> snapshotValues(FactorMerger.Result merged) {
+        return merged == null ? Map.of() : merged.values();
+    }
+}

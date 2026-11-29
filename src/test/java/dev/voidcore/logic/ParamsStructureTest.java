@@ -22,9 +22,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>改造前 {@code Params} 是 15 个位置参数的 record，加参数要同步改 6 处
  * （字段声明、BUILDER、record 组件、fromConfig、兼容构造器、所有位置调用点）。
- * 它已经酿成过一个真实 bug：{@code UpgradeTree#applyEffects} 用 9 参兼容构造器
+ * 它已经酿成过一个真实 bug：旧的 {@code UpgradeTree.applyEffects} 用 9 参兼容构造器
  * 重建 Params，把 2026-11-29 新增的 6 个联系度参数<b>静默丢成默认值</b>——
  * 编译器不报警，因为那个重载看起来完全合法。</p>
+ *
+ * <p><b>M2-059 Step 3a 后</b>：{@code applyEffects} 已删除（它的唯一职责是折
+ * 已废弃的 {@code contactGainPerUnit}），输出侧改由因子承载。但本测试的价值不变——
+ * {@code Params} 仍是非输出侧的配置载体，加参数仍然只该改三处。</p>
  *
  * <p>现在加参数只需要：① 在 {@code VoidCoreConfig} 的 {@code static{}} 里声明配置项；
  * ② 在 {@code Params} 加字段；③ 在 {@code Params.Mutable} 加同名字段。

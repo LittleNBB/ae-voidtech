@@ -2,6 +2,7 @@
 
 - 更新：**2026-11-29**
 - 状态：**规格已定案 / 实现未启动**（Step 3 本轮不做，见 §5）
+- 进度：**Step A 已执行**（2026-11-29）——原 3 处 `OPEN` 项已由用户正式裁决并回写本文档与代码，当前**无 `OPEN` 项**。
 - 定位：后续**所有**数值因子增删改的**唯一权威表**。代码与本文档冲突时，先改文档、再改代码，或在本文档记下偏离理由。
 - 上级文档：`MODIFIER_ARCHITECTURE.md`（分层与合并规则）、`CONTACT_MODEL.md`（联系度模型现状）、`ROADMAP.md`（A/B/C 判档）
 - 事实依据：本文档所有「现状」结论都来自源码，逐条给出 `path:line`。
@@ -32,7 +33,11 @@
 
 ### 声明 3：标 `OPEN` 的项是**待裁决**，不是已定案数值
 
-本文档出现 `OPEN` 的格子（目前 3 处：`output.contact_curve_k` 的默认值/操作集/范围、`output.efficiency` 的下界 `ε`），代表：
+> **现状更新（Step A，2026-11-29）**：本文档曾经有 3 处 `OPEN`（`output.contact_curve_k` 的默认值/操作集/范围、`output.efficiency` 的下界 `ε`）。这 3 处已由用户于 **2026-11-29 正式裁决**，现已全部回写为裁决值，**当前文档内无 `OPEN` 项**。
+
+下面的规则保留，用于将来新出现的待裁决项：
+
+本文档出现 `OPEN` 的格子，代表：
 
 1. 用户**尚未裁决**该数值；
 2. 任何 agent **不得**自行填入一个「看起来合理」的数字；
@@ -118,15 +123,17 @@ C_max = min(cap_base + cap_bonus, cap_limit)
 | 追随 | `contact.rise_min` | DOUBLE | 0.005 | MULTIPLY/OVERRIDE | [1e-6, 1] | CONTACT_FOLLOW |
 | 追随 | `contact.rise_ticks` | INT | 200 | MIN/OVERRIDE | [1, 20000] | CONTACT_FOLLOW |
 | 追随 | `contact.decay_ticks` | INT | 20000 | MAX/OVERRIDE | [200, 200000] | CONTACT_FOLLOW |
-| **F(C) 形状** | **`output.contact_curve_k`**（= `k`） | DOUBLE | **OPEN** | **OPEN** | **OPEN** | OUTPUT |
+| **F(C) 形状** | **`output.contact_curve_k`**（= `k`） | DOUBLE | **2.0** | **MULTIPLY/OVERRIDE** | **[0.01, 20.0]** | OUTPUT |
 | **M_C** | **`output.contact_bonus`**（= `B_C`） | DOUBLE | 0.0 | **ADD only** | [0, 100] | OUTPUT |
 | **V_max** | **`output.max_void_energy`** | DOUBLE | 256 | MULTIPLY/OVERRIDE | [0, 1e9] | OUTPUT |
-| **η** | **`output.efficiency`** | DOUBLE | 1.0 | ADD/MULTIPLY | `[ε, 4.0]`，**ε 标 OPEN** | OUTPUT |
+| **η** | **`output.efficiency`** | DOUBLE | 1.0 | ADD/MULTIPLY | **[0.01, 4.0]** | OUTPUT |
 | **M_o** | `output.multiplier_bonus`（= `B_o`） | DOUBLE | 0.0 | **ADD only** | [0, 100] | OUTPUT |
 | **P_base** | **`output.base_ae`** | DOUBLE | 1.0 | ADD/OVERRIDE | [0, 1e6] | OUTPUT |
 | ~~曲线指数~~ | ~~`output.contact_exp`~~ | — | — | — | — | **删除，由 `contact_curve_k` 取代** |
 
-**共 16 行，其中 15 个已注册**（现状 13 个 −1 删除 +3 新增；`output.contact_curve_k` 因三项 OPEN **刻意不注册**，见 §2.4 与 §附.1）。粗体行是本次链条定案带来的新增或语义变更项。
+**共 16 个因子，全部已注册**（13 个既有 −1 删除 +4 新增 = 16，改名不改数量）。
+
+> `output.contact_curve_k` 的默认值 `2.0`、允许 op `MULTIPLY/OVERRIDE`、范围 `[0.01, 20.0]`，以及 `output.efficiency` 的下限 `0.01`，均为用户 **2026-11-29 正式裁决值**（原 `OPEN` 项，见 §〇 声明 3 与文末附录）。粗体行是本次链条定案带来的新增或语义变更项。
 
 ### 2.1 命名变更记录
 
@@ -185,7 +192,7 @@ C_max = min(cap_base + cap_bonus, cap_limit)
 
 **重叠检查**：`output.contact_bonus`（联系度升级）与 `output.multiplier_bonus`（输出升级）是两条**不同的升级线**，语义不重叠；`output.max_void_energy`（尺度）与 `output.efficiency`（效率）都是乘子但含义不同（ADR 第 5 条不变式）。`contact.log_bend` 与 `output.contact_curve_k` 分别作用在链条的**输入侧**与**输出侧**，互不相干（ADR-F3）。其余每个位置唯一。
 
-### 2.4 注册期的硬约束（为什么 `OPEN` 会挡住实现）
+### 2.4 注册期的硬约束（当初 `OPEN` 为什么挡住了实现）
 
 `FactorDef` 的紧凑构造器有四条断言，任一不满足就**抛异常、类加载失败**（`FactorDef.java:75-93`）：
 
@@ -194,12 +201,14 @@ C_max = min(cap_base + cap_bonus, cap_limit)
 3. `min <= max`（`:85-88`）；
 4. `defaultValue` 必须在 `[min, max]` 闭区间内（`:89-93`）。
 
-由此得到两条对 `OPEN` 项的直接后果：
+**当年（`OPEN` 时期）这两条结论曾直接挡住实现，现已全部解决**：
 
-- **`output.contact_curve_k` 的默认/操作集/范围全 OPEN ⇒ 这一行现在无法注册。** Step 3a 在裁决前必然卡死，这不是实现难度问题，是拒绝非法数据。
-- **`output.efficiency` 的 `ε` 未定 ⇒ `min` 未知，第 4 条断言无法编译成常量。** 注意这里 `ε` 只能取**严格大于 0** 的量级（如 1e-6 一类的正数），因为该因子参与乘法且是 `η`：`η=0` 会让整条输出归零，且若将来允许 `ADD`，`0` 与 `MULTIPLY` 的 `(1+v)` 语义会产生「写 0 表示 ×1」的荒诞结果。**具体数值仍属 OPEN，此处只说明它的可行域形状。**
+- **`output.contact_curve_k` 的默认/操作集/范围全 `OPEN` ⇒ 那一行当时无法注册。** 没有数值就填不进四条断言中的任何一条，类加载会直接失败。Step 3a 在裁决前必然卡死，这不是实现难度问题，是拒绝非法数据。→ **2026-11-29 已裁决（默认 2.0 / `MULTIPLY, OVERRIDE` / `[0.01, 20.0]`），该因子已注册。**
+- **`output.efficiency` 的 `ε` 未定 ⇒ `min` 未知，第 4 条断言无法编译成常量。** 注意这里 `ε` 只能取**严格大于 0** 的量级，因为该因子参与乘法且是 `η`：`η=0` 会让整条输出归零，且若将来允许 `ADD`，`0` 与 `MULTIPLY` 的 `(1+v)` 语义会产生「写 0 表示 ×1」的荒诞结果。→ **2026-11-29 已裁决 `ε = 0.01`，取代原先「取 1e-6 一类量级」的猜想。**
 
-> 另注：`defaultRule`（合并默认规则）不在本表列内，因为它由「允许 op」+ 语义唯一确定：累加型（`ADD` 为主）取 `ADD`，整体替换型取 `OVERRIDE`，约束型取 `MIN`/`MAX`。但有两个例外需在 Step 3a 显式裁决并回写本文档：`contact_curve_k`（ops 本身 OPEN）与 `output.efficiency`（ADD/MULTIPLY 并存、语义偏「放大」，现有同类 `contact.log_bend` 取 `MULTIPLY` 可作参考，但**本表不代替裁决**）。
+> **教育价值（为什么当初会挡住）**：这两条不是文档洁癖，而是 `FactorDef` 故意立的墙 —— 它宁可让类加载失败，也不允许「一个没有数值的因子」混进注册表，因为那种因子会在数据包引用时才炸，且现象是「某条升级线静默无效」这类最难查的错误。**任何将来新增的 `OPEN` 项都会重新触发同样的墙**，处理方式只有一条：先裁决、再写代码。
+
+> 另注：`defaultRule`（合并默认规则）不在本表列内，因为它由「允许 op」+ 语义唯一确定：累加型（`ADD` 为主）取 `ADD`，整体替换型取 `OVERRIDE`，约束型取 `MIN`/`MAX`。两个历史例外已于 2026-11-29 一并裁决：`contact_curve_k` 取 `MULTIPLY`、`output.efficiency` 取 `MULTIPLY`（`ADD`/`MULTIPLY` 并存、语义偏「放大」）。
 
 ---
 
@@ -270,11 +279,11 @@ C_max = min(cap_base + cap_bonus, cap_limit)
 | 平滑追随（上升快/下降慢） | ③ | 上升：`CoreMath.java:165-171` + `riseStep`（`:275-282`，`max(floor, gap/riseTicks)`）；下降：`:172-188` 按进度线性，`:180-184` 到达时精确贴合 | ✅ **一致** |
 | `Q_actual` 不重复乘 | 不变式 3 / ADR-F2 | `CoreMath.java:203` `speedRatio` 只进 `Result` 给 GUI；`:201-202` 注明不参与联系度计算 | ✅ **一致** |
 | `V = V_max·F(C,k)·M_C·η·M_o`（含 `P_base`） | ⑤ 式 | `CoreMath.java:299-300` 实为 `base + (max−base)·pow(c, contactCurveExp)`——**无 `M_C`**、**无 `η`**、`F` 用的是 `C^exp` 而非归一化指数；`M_o` 由 `maxAe = max·(1+outputBonusPerLevel·level)`（`:296-297`）以旧路径提供 | ❌ **不符**，待 **Step 3a** |
-| 旧因子语义（`output.base` / `contact_exp`） | §2 表（改名 / 删除） | `FactorRegistry.java:188-192`（`output.base` 默 256，MULTIPLY/OVERRIDE）、`:201-205`（`contact_exp` 默 2.0，范围 [1,6]） | ❌ **不符**，待 **Step 3a** |
+| 旧因子语义（`output.base` / `contact_exp`） | §2 表（改名 / 删除） | ✅ 两者均已从 `FactorRegistry` 移除：`output.base` 改名为 `output.max_void_energy`（默 256，MULTIPLY/OVERRIDE），`output.contact_exp` 已删除 | ✅ **一致**（Step A 已完成） |
 | 模块向多因子贡献 | 因子表可被任意来源填充 | `ModifierCollector` **不存在**：全仓只有 `MODIFIER_ARCHITECTURE.md:75`、`:396` 两处文档提到它，`FactorContribution.java:14` 也只是注释里的引用 | ⚠️ **未实现**，待 **Step 3b** |
 | 升级等级 → 因子贡献 | `applyEffects` 改为贡献 | `UpgradeTree.java:374` 仍是 `gain = base.contactGainPerUnit * Math.pow(1.5, contactLevel)`，只折 `contact` 一个字段（`:359-376`） | ⚠️ **未实现**，待 **Step 3b** |
 | 旧等级字段是否可删 | 不再需要 | `CoreMath.State` 仍带 `bandwidthLevel` / `outputLevel`（`CoreMath.java:87`、`:96`），`:199` 用 `outputLevel` 算输出、`:135` 用 `bandwidthLevel` 算带宽 | ⚠️ **未实现**，待 **Step 3b** |
-| 因子注册表可承载新表 | 16 行注册 | 现 13 行（`FactorRegistry.java:114-206`），`contactCurveExp` 仍以 `output.contact_exp` 存在 | ⚠️ 差 4 增 1 删，待 Step 3a |
+| 因子注册表可承载新表 | 16 行注册 | ✅ 现 **16 个全部已注册**（`output.contact_curve_k` 已按 2026-11-29 裁决值注册，范围 `[0.01, 20.0]`；`output.contact_exp` 已删除） | ✅ **一致**（Step A 已完成注册侧） |
 
 **一句话总结**：**链条的前三段（① 吞吐封顶、② 对数映射、③ 追随）已经是文档要求的样子；链条的第四、五段（④ `M_C`、⑤ `V_max·η·M_o`）仍是旧公式，且「谁能往因子里写值」这条通路的中间件（`ModifierCollector`）根本没建。**
 
@@ -288,7 +297,7 @@ C_max = min(cap_base + cap_bonus, cap_limit)
 
 **范围**：
 
-1. `FactorRegistry`：删 `output.contact_exp`，加 `output.contact_curve_k` / `output.contact_bonus` / `output.efficiency` / `output.base_ae`，改 `output.base` → `output.max_void_energy`（共 16 行）。
+1. `FactorRegistry`：删 `output.contact_exp`，加 `output.contact_curve_k` / `output.contact_bonus` / `output.efficiency` / `output.base_ae`，改 `output.base` → `output.max_void_energy`（共 16 行）。**→ 这一步已于 Step A（2026-11-29）完成，16 个因子全部注册。**
 2. `CalculationContext`：字段与 `outputMaxAe()`/`aePerTick()` 同步（`CalculationContext.java:50-52, 96-98`）。
 3. `CoreMath.aePerTick`：`base + (max−base)·pow(c,exp)` → `P_base + V_max·F(C,k)·M_C·η·M_o`，`F` 为归一化指数（`CoreMath.java:295-301`）。
 4. 同步 §2.1 列出的 7 处引用（含 `NodeEffectTest.java:134` 的硬编码字符串）。
@@ -316,22 +325,24 @@ C_max = min(cap_base + cap_bonus, cap_limit)
 
 ## 附：待裁决清单（本表唯一的「未定项」出口）
 
-| # | 项目 | 当前状态 | 阻塞什么 |
-|---|---|---|---|
-| 1 | `output.contact_curve_k` 的默认值 | `OPEN` | Step 3a 无法注册该因子 |
-| 2 | `output.contact_curve_k` 的允许 op 集 | `OPEN` | 同上（`allowedOps` 非空断言） |
-| 3 | `output.contact_curve_k` 的范围 `[min,max]` | `OPEN` | 同上（`min<=max`、`default∈[min,max]` 断言） |
-| 4 | `output.efficiency` 的下界 `ε` | `OPEN`（仅知须 > 0） | Step 3a 无法写出 `min` 常量 |
-| 5 | `output.efficiency` 与 `output.base_ae` 的 `defaultRule` | 未在牌面规定（见 §2.4 注） | 注册时须显式取 `allowedOps` 内一项 |
+> **2026-11-29 全部 5 项已由用户正式裁决，当前无待裁决项。** 下表保留裁决结果作为历史记录；将来新增待裁决项请追加行并把状态改回 `OPEN`。
 
-> 上表任一项未裁决时，**唯一正确的动作是回到本文档把它改成裁决值**，而不是在代码里挑一个「先能跑」的数——那会让占位值伪装成设计结论。
+| # | 项目 | 当前状态 | 裁决值（2026-11-29） | 原阻塞什么 |
+|---|---|---|---|---|
+| 1 | `output.contact_curve_k` 的默认值 | ✅ **已裁决** | `2.0` | Step 3a 无法注册该因子 |
+| 2 | `output.contact_curve_k` 的允许 op 集 | ✅ **已裁决** | `MULTIPLY, OVERRIDE` | 同上（`allowedOps` 非空断言） |
+| 3 | `output.contact_curve_k` 的范围 `[min,max]` | ✅ **已裁决** | `[0.01, 20.0]`（原占位值 `[1, 20]` 作废） | 同上（`min<=max`、`default∈[min,max]` 断言） |
+| 4 | `output.efficiency` 的下界 `ε` | ✅ **已裁决** | `0.01`（η=0 会让产出归零且除零风险高） | Step 3a 无法写出 `min` 常量 |
+| 5 | `output.efficiency` 与 `output.base_ae` 的 `defaultRule` | ✅ **已裁决** | `output.efficiency = MULTIPLY`、`output.base_ae = ADD` | 注册时须显式取 `allowedOps` 内一项 |
 
-### 附.1 代码当前如何对待每一项（Phase C 落地实况，2026-11-29）
+> 表内仍有 `OPEN` 行时，**唯一正确的动作是回到本文档把它改成裁决值**，而不是在代码里挑一个「先能跑」的数——那会让占位值伪装成设计结论。
+
+### 附.1 代码当前如何对待每一项（Phase C 落地实况，2026-11-29；Step A 已回写裁决值）
 
 | # | 代码里的处理 | 是否替用户裁决 |
 |---|---|---|
-| 1–3 | `output.contact_curve_k` **整条不注册**。常量保留在 `FactorRegistry` 备 Step 3a 解封；`get()` 对它返回 `null`，数据包引用它会被校验器隔离（预期行为）。`FactorRegistrySpecTest.contactCurveKIsDeliberatelyUnregistered` 锁住这一点。 | ❌ 没有裁决。**这是正确做法**：`FactorDef` 的四条硬断言本来就是为拦住非法数据而存在，不该绕过。 |
-| 4 | `output.efficiency` 已注册，`min = 0.01`。 | ⚠ **部分代裁**：0.01 是「技术性下限」而非设计裁决，仅用于满足「闭区间且 η>0」的可用性要求。若最终裁决值不同，改 `min` 并同步本节。 |
-| 5 | `efficiency.defaultRule = MULTIPLY`、`base_ae.defaultRule = ADD`。 | ⚠ **部分代裁**：取值依据是同语义既有因子（`contact.log_bend` 取 `MULTIPLY`；保底类取 `ADD`）。二者都在各自 `allowedOps` 内，不违反断言。 |
+| 1–3 | `output.contact_curve_k` **已注册**：默认 `2.0`、`MULTIPLY/OVERRIDE`、范围 `[0.01, 20.0]`。常量与注册同时存在，`get()` 正常返回该因子，数据包可引用。`FactorRegistrySpecTest.contactCurveKIsRuled` 锁住裁决值。 | ✅ **已裁决**（2026-11-29），非 agent 代裁。 |
+| 4 | `output.efficiency` 已注册，`min = 0.01`。 | ✅ **已裁决**（2026-11-29）：0.01 是设计下限，不再是「技术性下限」。 |
+| 5 | `efficiency.defaultRule = MULTIPLY`、`base_ae.defaultRule = ADD`。 | ✅ **已裁决**（2026-11-29）：`MULTIPLY` / `ADD` 均为用户确认值，二者都在各自 `allowedOps` 内。 |
 
-**结论**：阻塞 Step 3a 的只有第 1–3 项（`contact_curve_k` 完全无法注册）；第 4、5 项已有可运行的临时取值，但都是**占位**，不属于设计结论。Step 3a 启动前必须把 1–5 全部裁决并回写本文档。
+**结论**：Step 3a 的注册期阻塞**已全部解除** —— 16 个因子全部注册成功，无 `OPEN` 项残留。剩余工作只是 §5 的公式替换与消费路径切换（3a / 3b）。

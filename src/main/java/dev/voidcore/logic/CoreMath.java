@@ -1,6 +1,6 @@
 package dev.voidcore.logic;
 
-import dev.voidcore.VoidCoreConfig;
+import dev.voidcore.modifier.CalculationContext;
 
 /**
  * 投料 → 联系度 → 发电量的纯函数核心（PLAN §5.3）。
@@ -57,9 +57,10 @@ import dev.voidcore.VoidCoreConfig;
  *       <td>只乘一次（在 target 的对数里），无平方</td></tr>
  * </table>
  *
- * <p><b>本类**不接受**等级之外的任何可变状态</b>，也不做任何 I/O：{@code Params} 由调用方每 tick
- * 从 config 快照（{@link VoidCoreConfig.Params#fromConfig()}）并经
- * {@link UpgradeTree#applyEffects(UpgradeLevels, VoidCoreConfig.Params)} 折算得到。</p>
+ * <p><b>本类不接受任何可变状态</b>（含等级），也不做任何 I/O：唯一入参是
+ * {@link dev.voidcore.modifier.CalculationContext}，它由
+ * {@code dev.voidcore.modifier.ModifierCollector#collect} 从「节点等级 + 配置快照」
+ * 折算而成（M2-059 Step 3a）。本类因此<b>不认识节点、不认识等级、不认识存档</b>。</p>
  */
 public final class CoreMath {
 
@@ -76,25 +77,28 @@ public final class CoreMath {
      * 下降要「从当前值重启完整 1000 秒」，所以必须记住<b>什么时候开始的</b>和<b>从多少开始的</b>。
      * 这两个字段在上升/稳定时为 {@code -1} / {@code 0}（无下降进行中）。</p>
      *
+     * <h2>M2-059 Step 3a：等级字段已删除</h2>
+     * <p>{@code bandwidthLevel} / {@code outputLevel} <b>不再存在</b>。它们曾让本类
+     * 认识「等级」这个概念，每加一个按等级增长的因子就要改本 record、{@code tick}、
+     * 和 BE 三处。现在等级信息由 {@code ModifierCollector} 折算成因子值，
+     * 填进 {@link dev.voidcore.modifier.CalculationContext}。</p>
+     *
      * @param contact            当前联系度 [0,1]
      * @param emaRate            平滑后的吞吐（个/tick）
-     * @param bandwidthLevel     带宽等级（仅用于算带宽上限）
-     * @param outputLevel        输出等级（仅用于算 AE 上限）
      * @param decayStartTick     本次下降的起始 tick；{@code -1} = 不在下降
      * @param decayFromContact   本次下降的起始联系度
      */
     public record State(double contact, double emaRate,
-                        int bandwidthLevel, int outputLevel,
                         long decayStartTick, double decayFromContact) {
 
         /** 全新核心。 */
         public static State initial() {
-            return new State(0.0D, 0.0D, 0, 0, -1L, 0.0D);
+            return new State(0.0D, 0.0D, -1L, 0.0D);
         }
 
-        /** 兼容旧 4 参调用点（无下降进度）。 */
-        public State(double contact, double emaRate, int bandwidthLevel, int outputLevel) {
-            this(contact, emaRate, bandwidthLevel, outputLevel, -1L, 0.0D);
+        /** 兼容 2 参调用点（无下降进度）。 */
+        public State(double contact, double emaRate) {
+            this(contact, emaRate, -1L, 0.0D);
         }
     }
 
@@ -124,15 +128,19 @@ public final class CoreMath {
     /**
      * 每 server tick 推进一次。
      *
-     * @param in               上一 tick 的状态快照
+     * <h2>M2-059 Step 3a：入参改为 {@link CalculationContext}</h2>
+     * <p>本方法<b>不再接受</b> {@code VoidCoreConfig.Params}，也<b>不再看等级</b>。
+     * 它是纯数学：给定一份已合并的因子值 + 运行期状态，算出下一 tick 的状态。
+     * 「等级 → 因子值」的折算发生在 {@code ModifierCollector} 里。</p>
+     *
+     * @param ctx              本 tick 的计算上下文（含因子值、吞吐上限、运行期状态）
      * @param consumedThisTick 本 tick 真正吞噬的物品数（调用方已按吞吐上限与槽内数量夹取）
-     * @param params           本 tick 的配置快照
      * @param currentTick      当前世界 tick（用于下降进度计时）
      */
-    public static Result tick(State in, double consumedThisTick,
-                              VoidCoreConfig.Params params, long currentTick) {
+    public static Result tick(CalculationContext ctx, double consumedThisTick,
+                              long currentTick) {
         // ---- 1. 吞吐上限与本 tick 有效输入 -------------------------------------------------
-        double bandwidthPerTick = bandwidth(params, in.bandwidthLevel());
+        double bandwidthPerTick = ctx.bandwidth();
         // 用 double 而不是 int：后期吞吐可到百万级，int 会溢出（用户已说明实际游玩量级）。
         double consumed = Math.max(0.0D, consumedThisTick);
 
@@ -145,9 +153,9 @@ public final class CoreMath {
         //   先 EMA 后夹：ema = 5×0.8 + 3×0.2      = 4.6   ← 对：ema 描述的是**实际喂料速度**
         // ema 的职责是「平滑观测到的供料速度」，供料速度与带宽上限是两件事；
         // 带宽只在后面把「有效输入」封顶。
-        int window = Math.max(1, params.emaWindowTicks);
+        int window = Math.max(1, ctx.emaWindowTicks());
         double k = 1.0D / (double) window;
-        double emaRate = Math.max(0.0D, in.emaRate()) * (1.0D - k) + consumed * k;
+        double emaRate = Math.max(0.0D, ctx.emaRate()) * (1.0D - k) + consumed * k;
 
         // ---- 3. 有效输入 = min(平滑后的供料速度, 带宽上限) -----------------------------------
         // 带宽在这里封顶，之后才进联系度映射。这样「带宽是处理能力」这条语义是干净的：
@@ -155,30 +163,30 @@ public final class CoreMath {
         double effectiveQ = Math.min(emaRate, bandwidthPerTick);
 
         // ---- 4. 阶段①：输入吞吐 → 目标联系度（对数映射）------------------------------------
-        double targetContact = contactTarget(effectiveQ, params);
+        double targetContact = contactTarget(effectiveQ, ctx);
 
         // ---- 5. 阶段②：当前联系度追随目标 --------------------------------------------------
         double contact;
-        long decayStart = in.decayStartTick();
-        double decayFrom = in.decayFromContact();
+        long decayStart = ctx.decayStartTick();
+        double decayFrom = ctx.decayFromContact();
 
-        if (targetContact > in.contact()) {
+        if (targetContact > ctx.currentContact()) {
             // 上升：至少 RISE_MIN，且保证 RISE_TICKS_MAX 内到位，速率上不封顶。
-            double gap = targetContact - in.contact();
-            double step = riseStep(gap, params);
-            contact = Math.min(targetContact, in.contact() + step);
+            double gap = targetContact - ctx.currentContact();
+            double step = riseStep(gap, ctx);
+            contact = Math.min(targetContact, ctx.currentContact() + step);
             decayStart = -1L;          // 上升会打断进行中的下降
             decayFrom = 0.0D;
-        } else if (targetContact < in.contact()) {
+        } else if (targetContact < ctx.currentContact()) {
             // 下降：从当前值重启完整 DECAY_TICKS 的线性下降。
             if (decayStart < 0L) {
                 decayStart = currentTick;
-                decayFrom = in.contact();
+                decayFrom = ctx.currentContact();
             }
             long elapsed = currentTick - decayStart;
-            int decayTicks = Math.max(1, params.contactDecayTicks);
+            int decayTicks = Math.max(1, ctx.contactDecayTicks());
             if (elapsed >= decayTicks) {
-                // 精确到达：不允许浮点误差留下永远消不掉的残留。
+                // 精确到达：不允许浮点误差留下永远消不掉的残则。
                 contact = targetContact;
                 decayStart = -1L;
                 decayFrom = 0.0D;
@@ -188,15 +196,17 @@ public final class CoreMath {
             }
         } else {
             // 相等：保持（并清掉过期的下降进度）。
-            contact = in.contact();
+            contact = ctx.currentContact();
             decayStart = -1L;
             decayFrom = 0.0D;
         }
 
         contact = clamp01(contact);
 
-        // ---- 5. 输出公式（本次裁决明确不修改）----------------------------------------------
-        double aePerTick = aePerTick(contact, in.outputLevel(), params);
+        // ---- 6. 输出公式（M2-059 Step 3a：新公式）------------------------------------------
+        // P_AE = P_base + V_max · F(C,k) · M_C · η · M_o
+        // 全部因子值已在 Context 里合并好；本方法只做纯算术，不认识等级与节点。
+        double aePerTick = ctx.aePerTick(contact);
 
         // speedRatio 只留给 GUI 显示，不参与联系度计算（消除旧的平方关系）。
         // 用 effectiveQ（已封顶）算，这样 GUI 上的「速度比」与「吃满没有」一致。
@@ -207,13 +217,13 @@ public final class CoreMath {
     }
 
     /**
-     * 兼容旧 3 参签名（无当前 tick）：用 {@code 0} 作为 tick 基准。
+     * 兼容 2 参签名（无当前 tick）：用 {@code 0} 作为 tick 基准。
      *
      * <p><b>只供不该出现的旧调用点</b>：下降进度需要真实 tick 才能计时，
-     * 传 0 会让每次调用的 elapsed 都从 0 算起。生产路径必须用 4 参版本。</p>
+     * 传 0 会让每次调用的 elapsed 都从 0 算起。生产路径必须用 3 参版本。</p>
      */
-    public static Result tick(State in, int consumedThisTick, VoidCoreConfig.Params params) {
-        return tick(in, consumedThisTick, params, 0L);
+    public static Result tick(CalculationContext ctx, double consumedThisTick) {
+        return tick(ctx, consumedThisTick, 0L);
     }
 
     // -------------------------------------------------------------------------------------
@@ -234,24 +244,25 @@ public final class CoreMath {
      * <p>旧模型的双曲饱和 {@code E/(E+E_ref)} 是渐近线，永远到不了 1.0；对数型能在有限
      * {@code Q_ref} 处真正达到上限，这是本次改用对数的原因之一（用户裁决）。</p>
      */
-    public static double contactTarget(double qPerTick, VoidCoreConfig.Params params) {
+    public static double contactTarget(double qPerTick, CalculationContext ctx) {
         if (!(qPerTick > 0.0D)) {
             return 0.0D;    // NaN 与 ≤0 都归 0
         }
-        double k = Math.max(params.contactLogBend, EPS);
-        double qRef = Math.max(params.contactQReference, EPS);
+        double k = Math.max(ctx.contactLogBend(), EPS);
+        double qRef = Math.max(ctx.contactQReference(), EPS);
         double numerator = Math.log(1.0D + k * qPerTick);
         double denominator = Math.log(1.0D + k * qRef);
+        double cMax = ctx.contactMax();
         if (!(denominator > 0.0D)) {
             // qRef 或 k 被配成 0/负数：映射无意义，退回「有输入就满联系」。
-            return params.contactMax;
+            return cMax;
         }
         double ratio = numerator / denominator;
         if (Double.isNaN(ratio)) {
             return 0.0D;
         }
         // 夹到 [0, C_max]：对数比值在 Q > Q_ref 时会 > 1。
-        return Math.min(params.contactMax, Math.max(0.0D, params.contactMax * ratio));
+        return Math.min(cMax, Math.max(0.0D, cMax * ratio));
     }
 
     // -------------------------------------------------------------------------------------
@@ -272,46 +283,30 @@ public final class CoreMath {
      * <p>速率上不封顶：{@code gap} 越大，第二项越大，步长随之变大。
      * 例：{@code RISE_TICKS_MAX = 200} 时，{@code gap = 5.0} 的步长是 0.025（不是 0.005）。</p>
      */
-    public static double riseStep(double gap, VoidCoreConfig.Params params) {
+    public static double riseStep(double gap, CalculationContext ctx) {
         if (!(gap > 0.0D)) {
             return 0.0D;
         }
-        double floor = Math.max(params.contactRiseMinPerTick, 0.0D);
-        int riseTicks = Math.max(1, params.contactRiseTicksMax);
+        double floor = Math.max(ctx.contactRiseMin(), 0.0D);
+        int riseTicks = Math.max(1, ctx.contactRiseTicks());
         return Math.max(floor, gap / (double) riseTicks);
     }
 
     // -------------------------------------------------------------------------------------
-    // 输出公式（本次裁决：不修改）
+    // 输出公式（M2-059 Step 3a：已搬到 CalculationContext）
     // -------------------------------------------------------------------------------------
 
     /**
-     * 输出曲线（PLAN §5.3 第 8–9 步）：{@code base + (maxAe - base) * contact^exp}。
+     * 输出公式的便捷入口：{@code P_AE = P_base + V_max·F(C,k)·M_C·η·M_o}。
      *
-     * <p>本次裁决明确「AE 输出公式和基础常量不改」，所以这里保持原样。
-     * {@code contact = 0} 时给出 {@code baseAePerTick} 的保底输出 —— 这就是实机看到
-     * {@code ae/t = 1.00} 的来源：它证明公式正确，而不是输出坏了。</p>
+     * <p><b>实现已搬到 {@link CalculationContext#aePerTick(double)}</b>——公式属于
+     * 「怎么读因子值」，而因子值在 Context 里；留在这里会让同一个公式有两个家。</p>
+     *
+     * <p>本方法只是转发，供 {@code CoreMathTest} 与调试命令在只有一个 contact 值时
+     * 不必先构造完整 tick 流程。</p>
      */
-    public static double aePerTick(double contact, int outputLevel, VoidCoreConfig.Params params) {
-        double maxAe = params.maxAePerTick * (1.0D + params.outputBonusPerLevel
-                * Math.max(0, outputLevel));
-        double c = clamp01(contact);
-        return params.baseAePerTick
-                + (maxAe - params.baseAePerTick) * Math.pow(c, params.contactCurveExp);
-    }
-
-    /**
-     * 当前带宽（个/tick）。
-     *
-     * <p>等级项只在这里出现一次：{@code UpgradeTree.applyEffects} <b>不</b>折带宽（见其注释）。</p>
-     *
-     * <p><b>注意 {@code floor} 不在本方法里</b>：旧的 {@code PowerCoreBlockEntity} 用
-     * {@code (int) Math.floor(bandwidth)} 把吞吐取整，导致 {@code bandwidthBase < 1} 时核心
-     * 一粒料都不吃。本方法返回 double，取整策略由调用方决定（改造后不再取整）。</p>
-     */
-    public static double bandwidth(VoidCoreConfig.Params params, int bandwidthLevel) {
-        double level = Math.max(0, bandwidthLevel);
-        return Math.max(0.0D, params.bandwidthBase + params.bandwidthPerLevel * level);
+    public static double aePerTick(double contact, CalculationContext ctx) {
+        return ctx.aePerTick(contact);
     }
 
     /** 把值夹到 [0,1]；{@code NaN} 视为 0（防止损坏存档把 NaN 带进公式）。 */

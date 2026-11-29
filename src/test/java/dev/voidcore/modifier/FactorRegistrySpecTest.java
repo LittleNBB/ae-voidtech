@@ -79,20 +79,16 @@ class FactorRegistrySpecTest {
         }
 
         @Test
-        @DisplayName("output.contact_curve_k 已注册，且默认值/范围标 OPEN（占位值）")
-        void contactCurveKIsRegisteredButOpen() {
-            // k 的默认值 2.0 与范围 [1, 20] 在本轮是**占位值**（用户尚未裁决基数与范围）。
-            // 注册它是为了让 Step 3a 的消费路径与数据包结构可以先落地。
-            // 这条测试锁住「已注册」，并在失败消息里提醒：改数值时同步 FACTOR_SPEC.md。
+        @DisplayName("output.contact_curve_k 已裁决：默认 2.0 / 范围 [0.01, 20.0]")
+        void contactCurveKIsRuled() {
+            // k 的默认值 2.0 与范围 [0.01, 20.0] 是用户 2026-11-29 正式裁决值。
+            // 这条测试把裁决值锁进规格测试：改数值必须同步改 FACTOR_SPEC.md。
             FactorDef def = FactorRegistry.get(FactorRegistry.OUTPUT_CONTACT_CURVE_K);
-            assertNotNull(def, "k 应已注册（默认 2.0 / 范围 [1,20] 为 OPEN 占位值）。"
-                    + "若用户裁决了 k 的基数与范围，请同步更新 FactorRegistry 与本测试");
+            assertNotNull(def, "k 应已注册（默认 2.0 / 范围 [0.01, 20.0]，2026-11-29 裁决）");
             assertEquals(2.0D, def.defaultValue(), 1.0E-12D);
-            assertEquals(1.0D, def.min(), 1.0E-12D);
+            assertEquals(0.01D, def.min(), 1.0E-12D);
             assertEquals(20.0D, def.max(), 1.0E-12D);
             assertEquals(MergeRule.MULTIPLY, def.defaultRule());
-            assertTrue(def.doc().contains("OPEN"),
-                    "doc 必须显式写出 OPEN，提醒读者这是占位值而非裁决值");
         }
 
         @Test
@@ -243,12 +239,12 @@ class FactorRegistrySpecTest {
         }
 
         @Test
-        @DisplayName("efficiency 的下界是 0.01 而不是 0（η=0 会让产出归零且除零风险）")
+        @DisplayName("efficiency 的已裁决下限是 0.01 而不是 0（η=0 会让产出归零且除零风险）")
         void efficiencyLowerBoundIsNotZero() {
             FactorDef def = FactorRegistry.get(FactorRegistry.OUTPUT_EFFICIENCY);
             assertNotNull(def);
             assertEquals(0.01D, def.min(), 1.0E-12D,
-                    "FactorDef 只支持闭区间，η 的下界只能用技术性下限 0.01 表达");
+                    "下限 0.01 为用户 2026-11-29 正式裁决值（闭区间下 η 必须 > 0）");
             assertTrue(def.min() > 0.0D, "下界必须严格大于 0");
         }
 

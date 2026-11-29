@@ -1,7 +1,6 @@
 package dev.voidcore.logic;
 
 import dev.voidcore.VoidCore;
-import dev.voidcore.VoidCoreConfig;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -340,40 +339,20 @@ public final class UpgradeTree {
         return isLocked(byId(id));
     }
 
-    /**
-     * 把等级折算进 {@link VoidCoreConfig.Params}（PLAN §5.5 的 {@code applyEffects}）。
-     *
-     * <p>只折 {@code contact}（{@code contactGainPerUnit *= 1.5^lvl.contact}）：带宽与输出加成
-     * 在 {@link CoreMath} 的公式里已经自带等级项（§5.3 第 1 / 8 步），在这里再折一次会翻倍。
-     * 所以本方法与 {@code CoreMath} 的职责分工必须保持不变。</p>
-     *
-     * <p>M2-006：存档迁移，{@code int[] → UpgradeLevels}。行为与旧数组版<b>逐字节等价</b>：
-     * 旧版 {@code levels[idx]} 在数组为 {@code null} / 下标越界时取 0，新版 {@code levelOf} 在表为
-     * {@code null} 或表里没有该 ID 时同样取 0——都是「查不到 = 0 级」，
-     * 所以缺档、旧档迁移漏项、未知节点都不会让折算结果发生变化。</p>
-     *
-     * @param levels BE 的等级表（缺项即 0 级，可传 {@code null}）
-     * @param base   原始 config 快照
-     * @return 折算后的新 Params（不可变）
-     */
-    public static VoidCoreConfig.Params applyEffects(UpgradeLevels levels, VoidCoreConfig.Params base) {
-        if (levels == null || base == null) {
-            return base;
-        }
-        int contactLevel = levelOf(levels, CONTACT);
-        if (contactLevel == 0) {
-            // 没有 contact 等级：原样返回，连对象都不用新建。
-            return base;
-        }
-        // ⚠ 这里曾经是「用 9 参兼容构造器逐字段重建 Params」，于是 2026-11-29 新增的
-        // 6 个联系度参数（qReference / logBend / contactMax / riseMin / riseTicks / decayTicks）
-        // 在买了 contact 升级之后【静默退回默认值】——编译器不报警，因为那个重载看起来完全合法。
-        //
-        // 现在用 derive：只写要改的那一个字段，其余自动带过去。
-        // 「漏传」在结构上不可能再发生，以后加任何新参数也不用动本方法。
-        final double gain = base.contactGainPerUnit * Math.pow(1.5D, contactLevel);
-        return VoidCoreConfig.Params.derive(base, p -> p.contactGainPerUnit = gain);
-    }
+    // ---- applyEffects 已删除（M2-059 Step 3a）-------------------------------------------
+    //
+    // 原方法 {@code applyEffects(UpgradeLevels, VoidCoreConfig.Params)} 的唯一职责是把
+    // {@code contact} 等级折进 {@code Params#contactGainPerUnit}（× 1.5^lvl）。对数模型
+    // （2026-11-29）之后 {@link CoreMath} 全文已<b>零读取</b>该字段，所以这个方法等同于空操作：
+    // 玩家买满 3 级 contact，任何数值都不变。
+    //
+    // 用户裁决（M2-059）：contact 节点语义从「联系度增速」改为「联系度产出倍率」，
+    // 效果由 {@code output.contact_bonus} 因子承载（数据包 {@code contact.json} 声明
+    // ADD +0.5/级），经 {@code ModifierCollector} 进入 {@code CalculationContext}，
+    // 不再经过本类。因此这里不再保留任何「等级 → Params」的折算入口。
+    //
+    // 本类其余职责不变：节点表（{@link #createNodes}）、{@link #levelOf}、
+    // {@link #costAt}、{@link #idOf} 等查询照旧，等级存档仍按 ID 存在 {@link UpgradeLevels}。
 
     /**
      * 取某节点的当前等级；表里没有该 ID（或 ID 非法 / 未知节点）返回 0。

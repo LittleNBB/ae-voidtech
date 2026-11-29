@@ -55,10 +55,8 @@ import java.util.Set;
  * <p>完整数值规格（默认值 / 范围 / 允许 op）的<b>唯一权威表</b>是
  * {@code FACTOR_SPEC.md}，这里不复述。</p>
  *
- * <p><b>{@code output.contact_curve_k} 的默认值 2.0 与范围 {@code [1, 20]} 是占位值，
- * 标 {@code OPEN}</b>：k 的基数与范围用户尚未裁决。注册它是为了让 Step 3a 的消费路径
- * 与数据包结构可以先落地；一旦用户裁决，只需改这一个 {@code reg(...)} 的数值，
- * 不需要动任何调用点。<b>不得</b>把占位值当作已裁决的数值对外宣称。</p>
+ * <p><b>{@code output.contact_curve_k} 的默认值 2.0、范围 {@code [0.01, 20.0]} 是用户
+ * 2026-11-29 正式裁决值</b>。该因子已注册，不再是「先落地、后补数值」的临时条目。</p>
  *
  * <p>注意两个容易混的同名概念：{@code output.contact_curve_k}（k，F(C) 的形状）
  * 与 {@code contact.log_bend}（k_g，G(Q) 的弯曲度）是<b>不同</b>参数；
@@ -89,10 +87,9 @@ public final class FactorRegistry {
     /**
      * {@code output.contact_curve_k}（k）的 id 常量。
      *
-     * <p><b>默认值 2.0 与范围 {@code [1, 20]} 是占位值，标 {@code OPEN}</b> ——
-     * 用户尚未裁决 k 的基数与范围。注册它是为了让 Step 3a 的消费路径与数据包结构
-     * 可以先落地；裁决后只需改 {@code REGISTRY} 里那一行 {@code reg(...)} 的数值，
-     * 不影响任何调用点。占位值不得对外宣称是已裁决数值。</p>
+     * <p><b>默认值 2.0、范围 {@code [0.01, 20.0]} 为用户 2026-11-29 正式裁决值</b>
+     * （此前的 {@code [1, 20]} 已作废）。该常量已注册，见 {@code REGISTRY}
+     * 里对应的 {@code reg(...)} 调用；数值改动只需改那一行，不影响任何调用点。</p>
      */
     public static final String OUTPUT_CONTACT_CURVE_K = id("output.contact_curve_k");
     public static final String OUTPUT_CONTACT_BONUS = id("output.contact_bonus");
@@ -238,17 +235,15 @@ public final class FactorRegistry {
         // ⚠⚠ contact_curve_k 与 contact.log_bend（k_g）是**两个不同参数**。
         // 前者决定 F(C) 的曲线形状，后者决定 G(Q) 的弯曲度，禁止混用。
         //
-        // 默认值 2.0 与范围 [1, 20] 是**占位值，标 OPEN** ——
-        // 用户尚未裁决 k 的基数与范围。注册它是为了让 Step 3a 的消费路径
-        // 与数据包结构可以先落地；裁决后只需改这一行的数值。
-        // 不得把这些占位值当作已裁决数值对外宣称。
+        // 默认值 2.0、范围 [0.01, 20.0] 为用户 2026-11-29 正式裁决值。
+        // 允许 MULTIPLY / OVERRIDE（不允许 ADD：k 是形状参数不是增量）。
         reg(OUTPUT_CONTACT_CURVE_K, FactorDef.FactorType.DOUBLE, 2.0D,
                 MergeRule.MULTIPLY, Set.of(MergeRule.MULTIPLY, MergeRule.OVERRIDE),
-                1.0D, 20.0D, Stage.OUTPUT,
+                0.01D, 20.0D, Stage.OUTPUT,
                 "dimensionless",
                 "F(C) 的曲线形状参数 k：F(C)=(e^{kC}-1)/(e^k-1)。"
                         + "与 contact.log_bend（k_g，G(Q) 的弯曲度）是不同参数，禁止混用。"
-                        + "默认值 2.0 与范围 [1,20] 为占位值，OPEN：k 的基数与范围待裁决。");
+                        + "默认值 2.0、范围 [0.01, 20.0] 为用户 2026-11-29 正式裁决值。");
 
         // ⚠ contact_bonus 只允许 ADD —— 用户裁决：第一版避免合并歧义，
         // 将来确认需要乘法叠加再扩展 allowedOps。
@@ -263,13 +258,14 @@ public final class FactorRegistry {
                         + "仍然有效的唯一途径。");
 
         // 范围下界用 0.01 而不是 0：FactorDef 只支持闭区间，
-        // 而 η=0 会让整条产出归零且除零风险高。真实下界 OPEN。
+        // 而 η=0 会让整条产出归零且除零风险高。
+        // 下限 0.01 为用户 2026-11-29 正式裁决值。
         reg(OUTPUT_EFFICIENCY, FactorDef.FactorType.DOUBLE, 1.0D,
                 MergeRule.MULTIPLY, Set.of(MergeRule.ADD, MergeRule.MULTIPLY),
                 0.01D, 4.0D, Stage.OUTPUT,
                 "ratio",
-                "η：虚空能转化为 AE/FE 的效率。下界 0.01 是技术性下限（η=0 会让产出归零"
-                        + "且除零风险高），真实下界 OPEN。");
+                "η：虚空能转化为 AE/FE 的效率。下限 0.01 为用户 2026-11-29 正式裁决值"
+                        + "（η=0 会让产出归零且除零风险高）。");
 
         // ⚠ P_base 不是虚空能获取量 —— 与 max_void_energy 职责完全不同。
         // 保留它是为了维持已验收行为 V5：断料后最终稳定在基础输出而非归零。

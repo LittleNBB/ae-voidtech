@@ -312,22 +312,30 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     }
 
     private void tickServer() {
-        // 每 tick 取一次 config 快照；contact 升级等级在这里折进 contactGainPerUnit（§5.5 分工）。
-        VoidCoreConfig.Params params =
-                UpgradeTree.applyEffects(this.levels, VoidCoreConfig.Params.fromConfig());
+        // 每 tick 取一次 config 快照（只取非输出侧字段：联系度映射、追随、吞吐基线）。
+        // M2-059 Step 3a：不再经 applyEffects 折算——输出侧全部由因子承载。
+        VoidCoreConfig.Params params = VoidCoreConfig.Params.fromConfig();
 
-        int bandwidthLevel = UpgradeTree.levelOf(this.levels, UpgradeTree.BANDWIDTH);
-        int outputLevel = UpgradeTree.levelOf(this.levels, UpgradeTree.OUTPUT);
+        // ---- 收集层：玩家等级 + 当前升级树 → CalculationContext ----
+        // 这是「等级 → 因子值」的唯一折算点。CoreMath 只吃 Context，不认识等级。
+        // snapshot 为 null（没有可用升级树）时，所有因子取默认值 = 无升级基线。
+        dev.voidcore.upgrade.UpgradeTreeSnapshot snapshot =
+                dev.voidcore.upgrade.UpgradeTreeHolder.current();
+        dev.voidcore.modifier.CalculationContext ctx = dev.voidcore.modifier.ModifierCollector.collect(
+                this.levels, snapshot, params,
+                this.contact, this.emaRate,
+                this.contactDecayStartTick, this.contactDecayFrom);
 
         // ---- 统一吞噬结算（防双倍消耗）：所有供给通道共用**同一个**吞吐额度。----
         //
-        // ① 本 tick 吞吐额度（个/tick）。
+        // ① 本 tick 吞吐额度（个/tick）。来源是 Context 里已解析好的 throughput
+        //    （收集层按 `bandwidthBase + bandwidthPerLevel × 带宽等级` 算的）。
         //    ⚠ 旧实现是 `(int) Math.floor(bandwidth)` —— 带宽 < 1 时吞吐变成 0，
         //    核心一粒料都不吃，玩家看到的是「料塞进槽里永远不动」。而且 floor 让
         //    带宽的小数部分被无条件丢弃，与「带宽是连续量」的设计冲突。
         //    现在保留 double，四个通道按 double 额度分配，各自向下取整到整数物品
         //    （物品不能吃半个），多出来的小数额度留给后面的通道 —— 总额度仍然不超。
-        double throughput = CoreMath.bandwidth(params, bandwidthLevel);
+        double throughput = ctx.bandwidth();
         // ② 先从输入槽吞噬（外部管道推送 + 玩家右键进来的）。
         int fromInput = consumeFromInputSlot((int) Math.floor(throughput));
         // ③ M2-001-C2：流体与化学品各自排队领取**剩余**额度，按固定优先级串行扣减：
@@ -342,12 +350,8 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         //    所以 consumed <= throughput 恒成立（递推，无需再夹一次）。
         double consumed = fromInput + fromFluid + fromChemical + fromAe;
 
-        CoreMath.Result out = CoreMath.tick(
-                new CoreMath.State(this.contact, this.emaRate, bandwidthLevel, outputLevel,
-                        this.contactDecayStartTick, this.contactDecayFrom),
-                consumed,
-                params,
-                this.level.getGameTime());
+        // Context 已带运行期状态（contact / ema / decay 进度），直接用。
+        CoreMath.Result out = CoreMath.tick(ctx, consumed, this.level.getGameTime());
 
         double prevContact = this.contact;
 
@@ -356,7 +360,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         this.wasteAccum += out.waste();
         this.lastAePerTick = out.aePerTick();
         this.lastSpeedRatio = out.speedRatio();
-        this.lastBandwidth = CoreMath.bandwidth(params, bandwidthLevel);
+        this.lastBandwidth = throughput;
         // 下降进度必须跟着状态走，否则每次 tick 都会「重启 1000 秒」，永远降不完。
         this.contactDecayStartTick = out.decayStartTick();
         this.contactDecayFrom = out.decayFromContact();
@@ -715,11 +719,28 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         return Math.min(extracted, remainingBudget);
     }
 
-    /** 当前吞吐上限（个/tick），供输入槽容量与吞噬量共用。 */
+    /**
+     * 当前吞吐上限（个/tick），供输入槽容量与吞噬量共用。
+     *
+     * <p><b>M2-059 Step 3a：与主路径同源</b>。旧实现这里自己造一份
+     * {@code Params.fromConfig()} 而不经 {@code applyEffects}，与 {@code tickServer}
+     * 不同源——当时唯一被折的字段无人读取所以无害，但接通因子消费后会变成
+     * 「槽容量按 A 算、实际吞噬按 B 算」（症状：槽能装 N 个却每 tick 只吃 M 个）。
+     * 现在两者都走 {@code ModifierCollector}，结构上不可能再分叉。</p>
+     *
+     * <p><b>成本</b>：本方法只在「槽容量 / GUI 显示 / 额度查询」这些非热路径被调用
+     * （每 tick 的吞噬额度由 {@code tickServer} 里的 Context 提供，不调它）。
+     * 因此这里重新收集一次是可以接受的；若将来它进了热路径，应当在 tick 开头
+     * 复用同一份 Context。</p>
+     */
     private double throughputPerTick() {
-        return CoreMath.bandwidth(
+        dev.voidcore.modifier.CalculationContext ctx = dev.voidcore.modifier.ModifierCollector.collect(
+                this.levels,
+                dev.voidcore.upgrade.UpgradeTreeHolder.current(),
                 VoidCoreConfig.Params.fromConfig(),
-                UpgradeTree.levelOf(this.levels, UpgradeTree.BANDWIDTH));
+                this.contact, this.emaRate,
+                this.contactDecayStartTick, this.contactDecayFrom);
+        return ctx.bandwidth();
     }
 
     private static String fmt(double v) {

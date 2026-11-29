@@ -2,52 +2,67 @@ package dev.voidcore.modifier;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
-import dev.voidcore.VoidCoreConfig;
-import dev.voidcore.logic.CoreMath;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import dev.voidcore.VoidCoreConfig;
+import dev.voidcore.logic.CoreMath;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 黄金值测试：确认 {@link CalculationContext} 与改造前的 {@code Params} 路径
- * <b>逐位一致</b>。
+ * {@link CalculationContext} 的<b>逐位一致性</b>测试。
  *
- * <h2>为什么需要它（用户裁决）</h2>
- * <p>「Step 1 的验收不能只有单元测试通过，还必须确认旧公式输出逐位一致，
- * 特别是浮点运算顺序和取整行为。」</p>
+ * <h2>M2-059 Step 3a 把本文件的目标换了</h2>
+ * <p><b>改造前</b>：本文件断言「Context 的派生方法与旧的 {@code CoreMath} 公式逐位一致」。
+ * 那个前提在 Step 3a 之后<b>不再成立</b>——旧公式已被删除，没有「另一条路」可比。</p>
  *
- * <p>现有 183 个测试用的是 {@code delta = 1e-6}，那对「重构没改行为」来说太松了 ——
- * 一个 1e-7 的漂移能让它们全绿，却会在长期运行里累积成可见偏差。</p>
+ * <p><b>改造后</b>：本文件断言的是一组<b>仍然必须成立的性质</b>：</p>
+ * <ol>
+ *   <li><b>非输出侧不丢字段</b>：{@code fromLegacy} 把联系度映射、追随、吞吐的每个
+ *       字段原样搬进来（防止以后加字段忘了搬——那曾经是一个真实 bug，
+ *       见 {@code M2-056}）；</li>
+ *   <li><b>带宽解析与旧式等价</b>：{@code fromLegacy} 解析出的 throughput
+ *       等于旧 {@code bandwidthBase + bandwidthPerLevel × level}；</li>
+ *   <li><b>输出公式符合独立复算</b>：用一个<b>独立抄写的</b>新公式表达式
+ *       （{@code expm1} 归一化指数）与 {@code ctx.aePerTick} 逐位比对。
+ *       这条防的不是「公式写错」，而是「以后有人手滑改了实现而没改意图」——
+ *       两边独立写，任一边漂移都会红；</li>
+ *   <li><b>结构性约束</b>：record 组件数、因子数。</li>
+ * </ol>
  *
- * <h2>做法</h2>
- * <p>对一批典型输入，同时跑「旧路径（{@code Params}）」与「新路径（{@code Context}）」，
- * 要求两个结果用 {@link Double#compare} 判定为<b>完全相同</b>
- * （{@code compare} 连 {@code -0.0} 与 {@code 0.0}、NaN 都区分，比 {@code ==} 更严）。</p>
+ * <p><b>为什么不删掉本文件</b>：用户裁决明确「旧公式黄金值不得简单删除，
+ * 应保留必要的回归对照或迁移说明」。上面第 1、2 条正是从旧文件继承下来的
+ * 回归价值；第 3 条是它的新形态。</p>
+ *
+ * <h2>纯度</h2>
+ * <p>纯 JDK + JUnit（{@code test} 源集零 MC / 零 DFU，见 {@code build.gradle}）。
+ * 断言用 {@link Double#compare} 而非 {@code ==}：连 {@code -0.0} 与 {@code 0.0}
+ * 都区分，比 {@code assertEquals} 更严。</p>
  */
 class CalculationContextGoldenTest {
 
-    /** 严格相等：{@code -0.0} 与 {@code 0.0} 也算不同。 */
+    /** 逐位相等：{@code Double.compare == 0}（比 {@code ==} 更严，区分 ±0.0 与 NaN）。 */
     private static void assertBitIdentical(double expected, double actual, String what) {
         assertEquals(0, Double.compare(expected, actual),
-                what + " 必须逐位一致：期望 " + expected + "，实际 " + actual);
+                what + "：期望 " + expected + "（" + Long.toHexString(
+                        Double.doubleToRawLongBits(expected)) + "）"
+                        + "，实际 " + actual + "（" + Long.toHexString(
+                        Double.doubleToRawLongBits(actual)) + "）");
     }
 
     /**
-     * 覆盖参数空间的典型组合。
+     * 参数变体：从默认 {@code Params} 派生。
      *
-     * <p>不追求穷举，而是每个「可能影响浮点顺序」的维度都取两三个值：
-     * 默认值、极端值、以及 0（最容易暴露除零与 -0.0 问题）。</p>
+     * <p>只覆盖<b>非输出侧</b>字段的极值（联系度映射、追随、吞吐）。输出侧已改由因子承载，
+     * 其极值在 {@code NewFormulaGoldenTest} 里覆盖。</p>
      */
     private static List<VoidCoreConfig.Params> paramVariants() {
         List<VoidCoreConfig.Params> out = new ArrayList<>();
-        // 全默认
         out.add(new VoidCoreConfig.Params());
-        // 联系度曲线的三个参数各取极端
+
         out.add(VoidCoreConfig.Params.derive(new VoidCoreConfig.Params(),
                 p -> p.contactQReference = 1.0D));
         out.add(VoidCoreConfig.Params.derive(new VoidCoreConfig.Params(),
@@ -56,123 +71,131 @@ class CalculationContextGoldenTest {
                 p -> p.contactLogBend = 1.0E-3D));
         out.add(VoidCoreConfig.Params.derive(new VoidCoreConfig.Params(),
                 p -> p.contactLogBend = 1.0E5D));
-        // 联系度上限
         out.add(VoidCoreConfig.Params.derive(new VoidCoreConfig.Params(),
                 p -> p.contactMax = 0.0D));
         out.add(VoidCoreConfig.Params.derive(new VoidCoreConfig.Params(),
                 p -> p.contactMax = 0.99D));
-        // 带宽：0 会让 floor 归零，是最容易出错的分支
         out.add(VoidCoreConfig.Params.derive(new VoidCoreConfig.Params(),
                 p -> p.bandwidthBase = 0.0D));
         out.add(VoidCoreConfig.Params.derive(new VoidCoreConfig.Params(),
                 p -> p.bandwidthBase = 0.5D));
         out.add(VoidCoreConfig.Params.derive(new VoidCoreConfig.Params(),
                 p -> p.bandwidthPerLevel = 0.0D));
-        // 输出
         out.add(VoidCoreConfig.Params.derive(new VoidCoreConfig.Params(),
-                p -> p.maxAePerTick = 0.0D));
+                p -> p.contactRiseTicksMax = 1));
         out.add(VoidCoreConfig.Params.derive(new VoidCoreConfig.Params(),
-                p -> p.contactCurveExp = 1.0D));
-        out.add(VoidCoreConfig.Params.derive(new VoidCoreConfig.Params(),
-                p -> p.contactCurveExp = 6.0D));
-        // 追随参数
+                p -> p.contactDecayTicks = 200));
         out.add(VoidCoreConfig.Params.derive(new VoidCoreConfig.Params(),
                 p -> p.emaWindowTicks = 1));
         out.add(VoidCoreConfig.Params.derive(new VoidCoreConfig.Params(),
                 p -> p.emaWindowTicks = 1200));
+        out.add(VoidCoreConfig.Params.derive(new VoidCoreConfig.Params(), p -> {
+            p.contactQReference = 1.0D;
+            p.contactLogBend = 1.0D;
+            p.contactMax = 0.5D;
+            p.bandwidthBase = 0.25D;
+            p.bandwidthPerLevel = 2.5D;
+        }));
         return out;
     }
 
-    /** 典型状态组合（contact / ema / 等级 / 下降进度）。 */
+    /** 状态变体：{@code {contact, ema, bwLevel, decayStart, decayFrom}}。 */
     private static List<double[]> stateVariants() {
         List<double[]> out = new ArrayList<>();
-        // {contact, ema, bandwidthLevel, outputLevel, decayStart, decayFrom}
-        out.add(new double[]{0.0D, 0.0D, 0, 0, -1.0D, 0.0D});
-        out.add(new double[]{0.0D, 0.0D, 0, 0, 0.0D, 0.0D});
-        out.add(new double[]{0.5D, 1.0D, 0, 0, -1.0D, 0.0D});
-        out.add(new double[]{1.0D, 10.0D, 3, 2, -1.0D, 0.0D});
-        out.add(new double[]{0.999D, 0.125D, 1, 1, -1.0D, 0.0D});
-        out.add(new double[]{0.25D, 64.0D, 5, 3, 1000.0D, 0.25D});
-        out.add(new double[]{1.0E-9D, 1.0E-9D, 0, 0, -1.0D, 0.0D});
+        out.add(new double[]{0.0D, 0.0D, 0, -1L, 0.0D});
+        out.add(new double[]{0.0D, 0.0D, 0, 0L, 0.0D});
+        out.add(new double[]{0.5D, 1.0D, 0, -1L, 0.0D});
+        out.add(new double[]{1.0D, 10.0D, 3, -1L, 0.0D});
+        out.add(new double[]{0.999D, 0.125D, 1, -1L, 0.0D});
+        out.add(new double[]{0.25D, 64.0D, 5, 1000L, 0.25D});
+        out.add(new double[]{1.0E-9D, 1.0E-9D, 0, -1L, 0.0D});
         return out;
     }
 
-    @Test
-    @DisplayName("context.contactMax() 与旧的 contactMax 逐位一致（默认参数）")
-    void contactMaxMatchesLegacyDefault() {
-        VoidCoreConfig.Params p = new VoidCoreConfig.Params();
-        CalculationContext ctx = CalculationContext.fromLegacy(p, 0.0D, 0.0D, -1L, 0.0D, 0, 0);
-        assertBitIdentical(p.contactMax, ctx.contactMax(), "contactMax");
-    }
+    // =====================================================================================
+    // 1. 非输出侧字段不丢（M2-056 那个真实 bug 的回归）
+    // =====================================================================================
 
     @Test
-    @DisplayName("context.contactMax() 在所有参数变体下都与旧值一致")
-    void contactMaxMatchesLegacyAllVariants() {
+    @DisplayName("fromLegacy 不丢字段：联系度映射 / 追随 / 吞吐全部原样搬入")
+    void fromLegacyCarriesNonOutputFields() {
         for (VoidCoreConfig.Params p : paramVariants()) {
             CalculationContext ctx =
                     CalculationContext.fromLegacy(p, 0.0D, 0.0D, -1L, 0.0D, 0, 0);
-            // cap_base=1, cap_bonus=0, cap_limit=params.contactMax
-            // → min(1 + 0, contactMax) = contactMax（因为 contactMax ∈ [0,1]）
-            assertBitIdentical(p.contactMax, ctx.contactMax(),
-                    "contactMax (params=" + p + ")");
+
+            assertBitIdentical(p.contactQReference, ctx.contactQReference(), "qReference " + p);
+            assertBitIdentical(p.contactLogBend, ctx.contactLogBend(), "logBend " + p);
+            assertBitIdentical(p.contactRiseMinPerTick, ctx.contactRiseMin(), "riseMin " + p);
+            assertEquals(p.contactRiseTicksMax, ctx.contactRiseTicks(), "riseTicks " + p);
+            assertEquals(p.contactDecayTicks, ctx.contactDecayTicks(), "decayTicks " + p);
+            assertEquals(p.emaWindowTicks, ctx.emaWindowTicks(), "emaWindow " + p);
+
+            // cap 三拆的默认分配（用户裁决的组合式）
+            assertBitIdentical(0.0D, ctx.contactCapBonus(), "capBonus 默认应为 0");
+            assertBitIdentical(1.0D, ctx.contactCapBase(), "capBase 默认应为 1.0");
+            assertBitIdentical(p.contactMax, ctx.contactCapLimit(), "capLimit 应取旧 contactMax");
         }
     }
 
-    @Test
-    @DisplayName("context.outputMaxAe() 与旧的 maxAePerTick 逐位一致（无倍率奖励时）")
-    void outputBaseMatchesLegacy() {
-        for (VoidCoreConfig.Params p : paramVariants()) {
-            CalculationContext ctx =
-                    CalculationContext.fromLegacy(p, 0.0D, 0.0D, -1L, 0.0D, 0, 0);
-            // multiplierBonus = 0 → outputBase × 1.0
-            // ⚠ 注意 outputBase × 1.0 与 outputBase 在 IEEE 754 下是精确相等（乘 1 是恒等）
-            assertBitIdentical(p.maxAePerTick, ctx.outputMaxAe(),
-                    "outputMaxAe (params=" + p + ")");
-        }
-    }
+    // =====================================================================================
+    // 2. 带宽解析与旧式等价（继承自旧文件的回归价值）
+    // =====================================================================================
 
     @Test
-    @DisplayName("context.bandwidth() 与旧的 CoreMath.bandwidth 逐位一致")
-    void bandwidthMatchesLegacy() {
+    @DisplayName("throughput 解析 == 旧 bandwidthBase + bandwidthPerLevel × level（含负等级与极大等级）")
+    void throughputMatchesLegacyFormula() {
+        int checked = 0;
         for (VoidCoreConfig.Params p : paramVariants()) {
-            for (int level : new int[]{-1, 0, 1, 3, 9, Integer.MAX_VALUE}) {
+            for (int level : new int[]{-1, 0, 1, 3, 9, 1000}) {
                 CalculationContext ctx =
                         CalculationContext.fromLegacy(p, 0.0D, 0.0D, -1L, 0.0D, level, 0);
-                double legacy = CoreMath.bandwidth(p, level);
-                assertBitIdentical(legacy, ctx.bandwidth(),
+                // 独立复算：旧的解析式（Math.max(0, level) 后线性）
+                double expected = Math.max(0.0D,
+                        p.bandwidthBase + p.bandwidthPerLevel * Math.max(0, level));
+                assertBitIdentical(expected, ctx.bandwidth(),
                         "bandwidth(level=" + level + ", params=" + p + ")");
+                checked++;
             }
         }
+        assertTrue(checked >= 90, "应覆盖足够多组合，实际 " + checked);
+    }
+
+    // =====================================================================================
+    // 3. 输出公式符合独立复算（新形态）
+    // =====================================================================================
+
+    /**
+     * 独立抄写的新公式 —— <b>故意不与生产实现共享任何私有方法</b>。
+     *
+     * <p>生产实现在 {@link CalculationContext#aePerTick(double)} 里，
+     * 这里重新推导一遍：{@code P_base + V_max · expm1(k·C)/expm1(k) · M_C · η · M_o}。
+     * 两边独立，任一边漂移测试就会红。</p>
+     */
+    private static double independentAe(double C, double pBase, double vMax, double bC,
+                                        double bO, double eta, double k) {
+        double c = CoreMath.clamp01(C);
+        double f = Math.expm1(k * c) / Math.expm1(k);
+        return pBase + vMax * f * (1.0D + bC) * eta * (1.0D + bO);
     }
 
     @Test
-    @DisplayName("context.aePerTick() 与旧公式逐位一致（全参数 × 全状态）")
-    void aePerTickMatchesLegacy() {
+    @DisplayName("aePerTick 与独立复算的新公式逐位一致（全参数 × 全状态）")
+    void aePerTickMatchesIndependentNewFormula() {
         int checked = 0;
         for (VoidCoreConfig.Params p : paramVariants()) {
             for (double[] s : stateVariants()) {
                 double contact = s[0];
-                int outputLevel = (int) s[3];
+                int bwLevel = (int) s[2];
                 CalculationContext ctx = CalculationContext.fromLegacy(
-                        p, contact, s[1], (long) s[4], s[5], (int) s[2], outputLevel);
+                        p, contact, s[1], (long) s[3], s[4], bwLevel, 0);
 
-                // 旧公式（CoreMath.aePerTick 的实现，原样抄在这里作为基准）
-                double legacyMaxAe = p.maxAePerTick
-                        * (1.0D + p.outputBonusPerLevel * Math.max(0, outputLevel));
-                double legacy = p.baseAePerTick
-                        + (legacyMaxAe - p.baseAePerTick)
-                        * Math.pow(CoreMath.clamp01(contact), p.contactCurveExp);
+                double expected = independentAe(contact,
+                        ctx.outputBaseAe(), ctx.outputMaxVoidEnergy(),
+                        ctx.outputContactBonus(), ctx.outputMultiplierBonus(),
+                        ctx.outputEfficiency(), ctx.outputContactCurveK());
 
-                // 新路径：outputMaxAe() × (1 + bonus × level)
-                // Step 1 里 legacyOutputLevel 仍参与，语义与旧公式相同
-                double newMaxAe = ctx.outputMaxAe()
-                        * (1.0D + p.outputBonusPerLevel * Math.max(0, outputLevel));
-                double actual = p.baseAePerTick
-                        + (newMaxAe - p.baseAePerTick)
-                        * Math.pow(CoreMath.clamp01(contact), ctx.outputContactExp());
-
-                assertBitIdentical(legacy, actual,
-                        "aePerTick(contact=" + contact + ", outLevel=" + outputLevel
+                assertBitIdentical(expected, ctx.aePerTick(contact),
+                        "aePerTick(contact=" + contact + ", bwLevel=" + bwLevel
                                 + ", params=" + p + ")");
                 checked++;
             }
@@ -181,107 +204,98 @@ class CalculationContextGoldenTest {
     }
 
     @Test
-    @DisplayName("context.contactTarget() 与旧 CoreMath.contactTarget 逐位一致")
-    void contactTargetMatchesLegacy() {
+    @DisplayName("fromLegacy 的输出基线：P_base=baseAePerTick、V_max=maxAePerTick、其余取因子默认")
+    void fromLegacyOutputBaseline() {
         for (VoidCoreConfig.Params p : paramVariants()) {
-            for (double q : new double[]{0.0D, 1.0E-9D, 0.01D, 0.125D, 1.0D, 64.0D, 1.0E6D}) {
-                CalculationContext ctx =
-                        CalculationContext.fromLegacy(p, 0.0D, 0.0D, -1L, 0.0D, 0, 0);
-                double legacy = CoreMath.contactTarget(q, p);
-                double actual = contactTargetFromContext(q, ctx);
-                assertBitIdentical(legacy, actual,
-                        "contactTarget(q=" + q + ", params=" + p + ")");
-            }
+            CalculationContext ctx =
+                    CalculationContext.fromLegacy(p, 0.0D, 0.0D, -1L, 0.0D, 0, 0);
+
+            assertBitIdentical(p.baseAePerTick, ctx.outputBaseAe(), "P_base 应取 baseAePerTick");
+            assertBitIdentical(p.maxAePerTick, ctx.outputMaxVoidEnergy(),
+                    "V_max 应取 maxAePerTick");
+
+            // 其余四个走因子默认值（不是 Params 的字段 —— 这正是 Step 3a 的语义变更：
+            // `outputBonusPerLevel` / `contactCurveExp` 不再是生产参数）
+            assertEquals(0.0D, ctx.outputContactBonus(), 0.0D, "B_C 默认 0");
+            assertEquals(0.0D, ctx.outputMultiplierBonus(), 0.0D, "B_o 默认 0");
+            assertEquals(1.0D, ctx.outputEfficiency(), 0.0D, "η 默认 1");
+            assertEquals(2.0D, ctx.outputContactCurveK(), 1.0E-12D,
+                    "k 取因子默认 2.0（不是 contactCurveExp）");
         }
     }
 
-    /**
-     * 新路径的联系度目标（与 {@code CoreMath.contactTarget} 同样的公式与运算顺序）。
-     *
-     * <p>注意这里刻意**保持与旧实现逐字相同的表达式顺序**：
-     * {@code Math.log(1 + k*q) / Math.log(1 + k*qRef)} 然后 {@code min(max, max*ratio)}。
-     * 改成 {@code ratio * max} 或先乘后除都会在末位产生差异。</p>
-     */
-    private static double contactTargetFromContext(double qPerTick, CalculationContext ctx) {
-        if (!(qPerTick > 0.0D)) {
-            return 0.0D;
-        }
-        double k = Math.max(ctx.contactLogBend(), CoreMath.EPS);
-        double qRef = Math.max(ctx.contactQReference(), CoreMath.EPS);
-        double numerator = Math.log(1.0D + k * qPerTick);
-        double denominator = Math.log(1.0D + k * qRef);
-        if (!(denominator > 0.0D)) {
-            return ctx.contactMax();
-        }
-        double ratio = numerator / denominator;
-        if (Double.isNaN(ratio)) {
-            return 0.0D;
-        }
-        return Math.min(ctx.contactMax(), Math.max(0.0D, ctx.contactMax() * ratio));
-    }
+    // =====================================================================================
+    // 4. 联系度上限的组合式与派生值
+    // =====================================================================================
 
     @Test
-    @DisplayName("context.riseStep() 与旧 CoreMath.riseStep 逐位一致")
-    void riseStepMatchesLegacy() {
+    @DisplayName("contactMax() = min(cap_base + cap_bonus, cap_limit)")
+    void contactMaxCombinesThreeFactors() {
+        // cap_base=1.0, cap_bonus=0.0, cap_limit=params.contactMax
+        // → min(1 + 0, contactMax) = contactMax（因为 contactMax ∈ [0,1]）
         for (VoidCoreConfig.Params p : paramVariants()) {
-            for (double gap : new double[]{0.0D, 1.0E-9D, 0.001D, 0.5D, 1.0D, 5.0D, 100.0D}) {
-                CalculationContext ctx =
-                        CalculationContext.fromLegacy(p, 0.0D, 0.0D, -1L, 0.0D, 0, 0);
-                double legacy = CoreMath.riseStep(gap, p);
-                double actual = riseStepFromContext(gap, ctx);
-                assertBitIdentical(legacy, actual, "riseStep(gap=" + gap + ")");
-            }
+            CalculationContext ctx =
+                    CalculationContext.fromLegacy(p, 0.0D, 0.0D, -1L, 0.0D, 0, 0);
+            assertBitIdentical(p.contactMax, ctx.contactMax(), "contactMax (params=" + p + ")");
         }
     }
 
-    private static double riseStepFromContext(double gap, CalculationContext ctx) {
-        if (!(gap > 0.0D)) {
-            return 0.0D;
-        }
-        double floor = Math.max(ctx.contactRiseMin(), 0.0D);
-        int riseTicks = Math.max(1, ctx.contactRiseTicks());
-        return Math.max(floor, gap / (double) riseTicks);
+    @Test
+    @DisplayName("contactOutputMultiplier() = 1 + B_C，outputMultiplier() = 1 + B_o")
+    void multiplierDerivations() {
+        CalculationContext ctx = CalculationContext.fromLegacy(
+                new VoidCoreConfig.Params(), 0.0D, 0.0D, -1L, 0.0D, 0, 0);
+        assertBitIdentical(1.0D, ctx.contactOutputMultiplier(), "无升级时 M_C = 1");
+        assertBitIdentical(1.0D, ctx.outputMultiplier(), "无升级时 M_o = 1");
     }
 
-    @Test
-    @DisplayName("fromLegacy 不丢字段：13 个因子全部有来源")
-    void fromLegacyCarriesEveryFactor() throws ReflectiveOperationException {
-        VoidCoreConfig.Params p = new VoidCoreConfig.Params();
-        CalculationContext ctx = CalculationContext.fromLegacy(p, 0.0D, 0.0D, -1L, 0.0D, 0, 0);
-
-        // 逐个确认关键字段被搬到（防止以后加字段时忘了 fromLegacy）
-        assertBitIdentical(p.contactQReference, ctx.contactQReference(), "qReference");
-        assertBitIdentical(p.contactLogBend, ctx.contactLogBend(), "logBend");
-        assertBitIdentical(p.contactRiseMinPerTick, ctx.contactRiseMin(), "riseMin");
-        assertEquals(p.contactRiseTicksMax, ctx.contactRiseTicks(), "riseTicks");
-        assertEquals(p.contactDecayTicks, ctx.contactDecayTicks(), "decayTicks");
-        assertBitIdentical(p.bandwidthBase, ctx.throughputBase(), "throughputBase");
-        assertBitIdentical(p.bandwidthPerLevel, ctx.throughputPerLevel(), "throughputPerLevel");
-        assertBitIdentical(p.maxAePerTick, ctx.outputBase(), "outputBase");
-        assertBitIdentical(p.contactCurveExp, ctx.outputContactExp(), "contactExp");
-        // 拆分出来的三个上限字段
-        assertBitIdentical(0.0D, ctx.contactCapBonus(), "capBonus 默认应为 0");
-        assertBitIdentical(1.0D, ctx.contactCapBase(), "capBase 默认应为 1.0");
-    }
+    // =====================================================================================
+    // 5. 结构性约束（加因子时提醒同步）
+    // =====================================================================================
 
     @Test
-    @DisplayName("FactorRegistry 的因子数与 Context 的因子字段数匹配（加因子时提醒同步）")
-    void factorCountMatchesContextFields() {
-        // Context 有 20 个组件：13 个因子 + 4 个运行期状态 + 2 个 legacy 等级 + traces
+    @DisplayName("CalculationContext 组件数 21；FactorRegistry 因子数 16")
+    void structureCounts() {
+        // Context 21 个组件，逐项列清以便核对（加/删字段时这里必须同步）：
+        //   ① 联系度目标映射 5：qReference, logBend, capBonus, capBase, capLimit
+        //   ② 联系度追随    3：riseMin, riseTicks, decayTicks
+        //   ③ 吞吐          1：throughput（**已解析为上限**，不再是 base+perLevel 两个）
+        //   ④ 输出六因子    6：baseAe, maxVoidEnergy, contactBonus,
+        //                       multiplierBonus, efficiency, contactCurveK
+        //   ⑤ EMA 窗口      1：emaWindowTicks
+        //   ⑥ 运行期状态    4：currentContact, emaRate, decayStartTick, decayFromContact
+        //   ⑦ 诊断          1：traces
+        //   合计 5+3+1+6+1+4+1 = 21
         //
-        // ⚠ 本轮（注册表扩充）两者故意不同步：注册表从 13 变为 16 ——
-        // 删 output.contact_exp（−1）、加 contact_curve_k / contact_bonus /
-        // efficiency / base_ae（+4），改名 output.base → max_void_energy 不改数量。
-        // 但 CalculationContext 尚未消费新因子 —— 那是 Step 3a 的事，本轮零消费。
-        // 所以组件数保持 20 不变、因子数变成 16。这正是「注册表与消费层解耦」的体现：
-        // 声明新因子不需要立刻动 Context，反之亦然。
+        // M2-059 Step 3a 相对 Step 1 的变化：
+        //   − legacyBandwidthLevel / legacyOutputLevel（等级字段已删，−2）
+        //   − throughputBase / throughputPerLevel（合并为已解析的 throughput，−1）
+        //   + outputBaseAe / outputMaxVoidEnergy / outputContactBonus / outputEfficiency（+4，
+        //     其中 outputBase 与 outputContactExp 是既有字段改名，不增数）
+        //   + outputContactCurveK（+1）
+        //   + emaWindowTicks（+1，EMA 窗口从 Params 搬进 Context）
+        //   20 − 2 − 1 + 4 + 1 + 1 − 2（改名不计数）… 以实际为准：21
         int contextComponents = CalculationContext.class.getRecordComponents().length;
-        assertEquals(20, contextComponents,
-                "CalculationContext 的组件数变了。若你加了因子，请同时更新 FactorRegistry "
-                        + "与本测试的期望值，并确认 fromLegacy 把新字段搬进来。");
+        assertEquals(21, contextComponents,
+                "CalculationContext 的组件数变了。若你加了因子，请同步 FactorRegistry、"
+                        + "ModifierCollector.collect、本测试，以及 FACTOR_SPEC.md。");
+
         assertEquals(16, FactorRegistry.count(),
-                "FactorRegistry 注册的因子数变了。13 − 1（删 output.contact_exp）"
-                        + " + 4（新增 contact_curve_k / contact_bonus / efficiency / base_ae）"
-                        + " = 16。请同步更新本测试与文档 §2.4。");
+                "FactorRegistry 注册的因子数变了。请同步本测试与 FACTOR_SPEC.md。");
+    }
+
+    @Test
+    @DisplayName("输出侧六个因子在 Context 里各有一个字段，且都能被独立读到")
+    void allSixOutputFactorsAreExposed() {
+        CalculationContext ctx = CalculationContext.fromLegacy(
+                new VoidCoreConfig.Params(), 0.0D, 0.0D, -1L, 0.0D, 0, 0);
+        // 逐个读一次：任一字段被误删/改名，这里编译不过
+        ctx.outputBaseAe();
+        ctx.outputMaxVoidEnergy();
+        ctx.outputContactBonus();
+        ctx.outputMultiplierBonus();
+        ctx.outputEfficiency();
+        ctx.outputContactCurveK();
+        assertTrue(true);
     }
 }

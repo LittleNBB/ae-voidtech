@@ -1,6 +1,7 @@
 package dev.voidcore.logic;
 
 import dev.voidcore.VoidCoreConfig;
+import dev.voidcore.modifier.CalculationContext;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -9,11 +10,22 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * {@link CoreMath} 的单元测试（M2-001-D）。
+ * {@link CoreMath} 的单元测试（M2-001-D，M2-059 Step 3a 迁移后）。
  *
  * <p><b>这是全模组唯一的手感公式，所以断言写的是"具体数值"而不是"大概对"</b>：
- * 每条断言的期望值都由 {@code CoreMath} 类注释里的第 1–9 步公式手算得出，
+ * 每条断言的期望值都由 {@code CoreMath} / {@code CalculationContext} 类注释里的公式手算得出，
  * 而不是把当前实现的实际输出抄回来——抄输出等于让测试给 bug 背书。</p>
+ *
+ * <h2>M2-059 Step 3a 的 API 变化（本类随之迁移）</h2>
+ * <ul>
+ *   <li>{@code CoreMath.State} 不再有 {@code bandwidthLevel} / {@code outputLevel}；</li>
+ *   <li>{@code CoreMath.tick} 的唯一入参是 {@link CalculationContext}（本类通过
+ *       {@link CalculationContext#fromLegacy} 或直接构造获得）；</li>
+ *   <li>{@code CoreMath.bandwidth(params, level)} 已删除 → {@code ctx.bandwidth()}；</li>
+ *   <li>输出侧改为 {@code P_AE = P_base + V_max·F(C,k)·M_C·η·M_o}，
+ *       {@code F(C,k) = expm1(k·C)/expm1(k)}，{@code M_C = 1+B_C}，{@code M_o = 1+B_o}。
+ *       旧公式 {@code base + (max-base)·C^exp} 与 {@code (1 + bonus×outputLevel)} 均已删除。</li>
+ * </ul>
  *
  * <p>测试<b>不碰</b>任何 Minecraft / NeoForge 类：{@code Params} 直接用 record 构造器拼装，
  * 不走 {@code Params.fromConfig()}（那条路需要配置加载完成，且会把测试绑到 ModConfigSpec 上）。
@@ -37,7 +49,20 @@ class CoreMathTest {
                 1.0D, 1.0D, 0.0025D, 0.0002D, 100);
     }
 
-    /** 衰减为 0 的参数集：{@code tick()} 会把传入的 {@code contact} 原样透传，便于单独验证输出曲线。 */
+    /**
+     * 输出侧用例的参数集：{@code contactDecayPerTick=0}。
+     *
+     * <p><b>新模型下这个字段已不参与计算</b>（衰减只由 {@code contact.decay_ticks} 因子驱动），
+     * 所以本 helper 在数值上与 {@link #defaults()} 等价；保留它是为了守住调用点语义：
+     * "输出侧用例不该依赖任何衰减行为"。</p>
+     *
+     * <p><b>"contact 原样透传"的实现机制</b>：输出用例一律传 {@code consumed=0} 且用
+     * {@code tick(ctx, 0)}（{@code currentTick=0}）。此时 {@code target=0 < contact}，
+     * 走下降分支，但 {@code decayStart} 首次被设为 {@code 0} ⇒
+     * {@code elapsed = 0 - 0 = 0} ⇒ {@code progress = 0} ⇒
+     * {@code contact = decayFrom - (decayFrom-target)×0 = decayFrom}，即原值。
+     * 等价地，直接用 {@code ctx.aePerTick(contact)} 也能得到同值（见第 5 组）。</p>
+     */
     private static VoidCoreConfig.Params noDecay() {
         return params(1.0D, 256.0D, 2.0D, 0.5D,
                 1.0D, 1.0D, 0.0025D, 0.0D, 100);
@@ -60,7 +85,14 @@ class CoreMathTest {
     /** 纯默认参数（不触达配置系统）。 */
     private static final VoidCoreConfig.Params DEFAULT_PARAMS = new VoidCoreConfig.Params();
 
-    /** 旧式 9 参构造的等价物（只为让既有用例少改）。 */
+    /**
+     * 旧式 9 参构造的等价物（只为让既有用例少改）。
+     *
+     * <p><b>注意</b>：其中 {@code contactCurveExp} 与 {@code outputBonusPerLevel} 仍是
+     * {@code VoidCoreConfig} 里存在的配置项（因此这里继续写），但<b>已不参与任何计算</b>：
+     * 前者被因子 {@code output.contact_curve_k}（k）取代，后者被 {@code output.multiplier_bonus}（B_o）
+     * 取代。保留它们是为了不重写全部调用点的参数列表。</p>
+     */
     private static VoidCoreConfig.Params params(double baseAePerTick, double maxAePerTick,
                                                 double contactCurveExp, double outputBonusPerLevel,
                                                 double bandwidthBase, double bandwidthPerLevel,
@@ -79,28 +111,112 @@ class CoreMathTest {
         });
     }
 
+    // ---- Context 构造 helper（M2-059 Step 3a 新增）------------------------------------
+
+    /**
+     * 由参数集 + 运行期状态构造 {@link CalculationContext}。
+     *
+     * <p>走 {@link CalculationContext#fromLegacy}：输出侧取<b>因子默认值</b>
+     * （{@code P_base=1.0}、{@code V_max=256.0}、{@code B_C=B_o=0}、{@code η=1.0}、{@code k=2.0}），
+     * 因此它等价于"无任何输出升级"的基线。联系度映射 / 追随 / 吞吐都按 {@code p} 原样搬入，
+     * 吞吐 = {@code bandwidthBase + bandwidthPerLevel × bwLevel}。</p>
+     *
+     * <p>{@code fromLegacy} 的最后一个参数 {@code outputLevel} 现在<b>被忽略</b>
+     * （输出侧走因子，不走路等级），所以这里统一传 0。</p>
+     */
+    private static CalculationContext ctx(VoidCoreConfig.Params p, double contact, double ema,
+                                         long decayStart, double decayFrom, int bwLevel) {
+        return CalculationContext.fromLegacy(p, contact, ema, decayStart, decayFrom, bwLevel, 0);
+    }
+
+    /** 无下降进度的快捷版本：{@code decayStart=-1, decayFrom=0}。 */
+    private static CalculationContext ctx(VoidCoreConfig.Params p, double contact, int bwLevel) {
+        return ctx(p, contact, 0.0D, -1L, 0.0D, bwLevel);
+    }
+
+    /** 由 {@link CoreMath.State} 构造 Context（把 State 的四个字段原样搬进 Context）。 */
+    private static CalculationContext ctxOf(VoidCoreConfig.Params p, CoreMath.State s, int bwLevel) {
+        return ctx(p, s.contact(), s.emaRate(), s.decayStartTick(), s.decayFromContact(), bwLevel);
+    }
+
+    /**
+     * 精确控制输出六因子的 Context（不走 {@code fromLegacy}，因为它会忽略自定义的输出值）。
+     *
+     * <p>{@link CalculationContext} 的 20 个组件顺序见其构造器；这里用较短的形参名
+     * （{@code P_base / V_max / B_C / B_o / η / k}）对应公式里的符号，避免位置错读。</p>
+     *
+     * <p>联系度映射与追随取默认值（qReference=64、logBend=10、cap=1.0、riseMin=0.005、
+     * riseTicks=200、decayTicks=20000），吞吐取 1.0，emaWindow 取 100 ——
+     * 这些用例只关心输出公式，与联系度曲线无关。</p>
+     *
+     * @param pBase    {@code P_base}，独立保底发电量（不乘任何倍率，ADR-F4）
+     * @param vMax     {@code V_max}，虚空能获取基数
+     * @param bC       {@code B_C}，{@code M_C = 1 + B_C}
+     * @param bO       {@code B_o}，{@code M_o = 1 + B_o}
+     * @param eta      {@code η}，虚空能 → AE 转化效率
+     * @param k        {@code k}，{@code F(C,k)} 的形状参数
+     * @param contact  当前联系度
+     */
+    private static CalculationContext outCtx(double pBase, double vMax, double bC, double bO,
+                                            double eta, double k, double contact) {
+        return new CalculationContext(
+                /* contactQReference   */ 64.0D,
+                /* contactLogBend      */ 10.0D,
+                /* contactCapBonus     */ 0.0D,
+                /* contactCapBase      */ 1.0D,
+                /* contactCapLimit     */ 1.0D,
+                /* contactRiseMin      */ 0.005D,
+                /* contactRiseTicks    */ 200,
+                /* contactDecayTicks   */ 20_000,
+                /* throughput          */ 1.0D,
+                /* outputBaseAe        */ pBase,
+                /* outputMaxVoidEnergy */ vMax,
+                /* outputContactBonus  */ bC,
+                /* outputMultiplierBonus */ bO,
+                /* outputEfficiency    */ eta,
+                /* outputContactCurveK */ k,
+                /* emaWindowTicks      */ 100,
+                /* currentContact      */ contact,
+                /* emaRate             */ 0.0D,
+                /* decayStartTick      */ -1L,
+                /* decayFromContact    */ 0.0D,
+                /* traces              */ null);
+    }
+
+    /**
+     * 带宽（个/tick）。
+     *
+     * <p>{@code CoreMath.bandwidth(params, level)} 已删除：解析后的吞吐在
+     * {@link CalculationContext#bandwidth()} 里，而解析发生在收集层
+     * （{@code ModifierCollector}）。测试用 {@code fromLegacy} 复现同一公式：
+     * {@code base + perLevel × max(0, level)}，再夹到 ≥0。</p>
+     */
+    private static double bandwidth(VoidCoreConfig.Params p, int level) {
+        return ctx(p, 0.0D, 0.0D, -1L, 0.0D, level).bandwidth();
+    }
+
     // ---- 1. bandwidth() -------------------------------------------------------------
 
     @Nested
-    @DisplayName("1. bandwidth() 带宽计算")
+    @DisplayName("1. CalculationContext.bandwidth() 带宽计算")
     class Bandwidth {
 
         @Test
         @DisplayName("base=1, perLevel=1：等级 0 → 1.0，等级 1 → 2.0，等级 3 → 4.0")
         void bandwidthIsLinearInLevel() {
             VoidCoreConfig.Params p = defaults();
-            assertEquals(1.0D, CoreMath.bandwidth(p, 0), D, "0 级带宽应为 base=1.0");
-            assertEquals(2.0D, CoreMath.bandwidth(p, 1), D, "1 级带宽应为 1.0 + 1.0×1");
-            assertEquals(3.0D, CoreMath.bandwidth(p, 2), D, "2 级带宽应为 1.0 + 1.0×2");
-            assertEquals(4.0D, CoreMath.bandwidth(p, 3), D, "3 级带宽应为 1.0 + 1.0×3");
+            assertEquals(1.0D, bandwidth(p, 0), D, "0 级带宽应为 base=1.0");
+            assertEquals(2.0D, bandwidth(p, 1), D, "1 级带宽应为 1.0 + 1.0×1");
+            assertEquals(3.0D, bandwidth(p, 2), D, "2 级带宽应为 1.0 + 1.0×2");
+            assertEquals(4.0D, bandwidth(p, 3), D, "3 级带宽应为 1.0 + 1.0×3");
         }
 
         @Test
         @DisplayName("负等级等同 0 级（防御：升级数组被写坏时不产生负带宽）")
         void negativeLevelClampsToZero() {
             VoidCoreConfig.Params p = defaults();
-            assertEquals(1.0D, CoreMath.bandwidth(p, -1), D, "-1 级应等同 0 级");
-            assertEquals(1.0D, CoreMath.bandwidth(p, Integer.MIN_VALUE), D,
+            assertEquals(1.0D, bandwidth(p, -1), D, "-1 级应等同 0 级");
+            assertEquals(1.0D, bandwidth(p, Integer.MIN_VALUE), D,
                     "Integer.MIN_VALUE 级也不得下溢成负数");
         }
 
@@ -109,7 +225,7 @@ class CoreMathTest {
         void perLevelGainIsHonoured() {
             VoidCoreConfig.Params p = params(1.0D, 256.0D, 2.0D, 0.5D,
                     1.0D, 2.5D, 0.0025D, 0.0002D, 100);
-            assertEquals(8.5D, CoreMath.bandwidth(p, 3), D, "1.0 + 2.5×3 = 8.5");
+            assertEquals(8.5D, bandwidth(p, 3), D, "1.0 + 2.5×3 = 8.5");
         }
 
         @Test
@@ -117,7 +233,7 @@ class CoreMathTest {
         void bandwidthNeverNegative() {
             VoidCoreConfig.Params p = params(1.0D, 256.0D, 2.0D, 0.5D,
                     0.0D, 0.0D, 0.0025D, 0.0002D, 100);
-            assertEquals(0.0D, CoreMath.bandwidth(p, 5), D, "0 + 0×5 应被夹到 0");
+            assertEquals(0.0D, bandwidth(p, 5), D, "0 + 0×5 应被夹到 0");
         }
     }
 
@@ -190,7 +306,7 @@ class CoreMathTest {
             // ⚠ 起点必须是 0：若从 0.5 开始而 target 只有 0.347（qReference=100 时喂 1/tick），
             // 那就变成「下降」而不是「上升」，测的东西完全不同。
             VoidCoreConfig.Params p = logParams(100.0D, 0.0D, 100);
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 0.0D, 0, 0), 1, p, 1L);
+            CoreMath.Result r = CoreMath.tick(ctx(p, 0.0D, 0), 1, 1L);
             assertTrue(r.targetContact() > 0.0D,
                     "任何 Q>0 都应给出正的目标联系度，实际=" + r.targetContact());
             assertTrue(r.contact() > 0.0D,
@@ -203,7 +319,7 @@ class CoreMathTest {
         @DisplayName("无输入 → target=0（C=0 ⇒ P=0 的要求）")
         void zeroInputGivesZeroTarget() {
             VoidCoreConfig.Params p = logParams(1.0D, 1.0D, 100);
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 0.0D, 0, 0), 0, p, 1L);
+            CoreMath.Result r = CoreMath.tick(ctx(p, 0.0D, 0), 0, 1L);
             assertEquals(0.0D, r.targetContact(), D, "无输入时目标联系度必须是 0");
         }
 
@@ -212,7 +328,7 @@ class CoreMathTest {
         void reachesMaxAtReference() {
             VoidCoreConfig.Params p = logParams(64.0D, 0.0D, 1);
             // emaWindow=1 → ema 立即等于本 tick 输入；喂 64/tick 正好是 qReference
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 0.0D, 0, 0), 64, p, 1L);
+            CoreMath.Result r = CoreMath.tick(ctx(p, 0.0D, 0), 64, 1L);
             assertEquals(1.0D, r.targetContact(), D,
                     "喂到 qReference 时对数曲线应饱和到 C_max");
         }
@@ -222,8 +338,7 @@ class CoreMathTest {
         void clampsAboveReference() {
             // 带宽必须足够大，否则 effectiveQ 被压到 bandwidth，测不到「超过 qReference」。
             VoidCoreConfig.Params p = logParams(1.0E9D, 0.0D, 1);
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 0.0D, 0, 0),
-                    1_000_000, p, 1L);
+            CoreMath.Result r = CoreMath.tick(ctx(p, 0.0D, 0), 1_000_000, 1L);
             assertEquals(1.0D, r.targetContact(), D, "天文级输入也只能到 C_max");
             assertTrue(r.contact() <= 1.0D, "contact 不得越过上界");
         }
@@ -233,7 +348,7 @@ class CoreMathTest {
         void riseUsesFloorForSmallGaps() {
             VoidCoreConfig.Params p = logParams(1.0D, 1.0D, 100);
             // gap 很小 ⇒ gap/200 < 0.005 ⇒ 用下限 0.005
-            double step = CoreMath.riseStep(0.001D, p);
+            double step = CoreMath.riseStep(0.001D, ctx(p, 0.0D, 0));
             assertEquals(0.005D, step, D, "小差距时必须用最低速率 0.005");
         }
 
@@ -242,12 +357,12 @@ class CoreMathTest {
         void riseAcceleratesForLargeGaps() {
             VoidCoreConfig.Params p = logParams(1.0D, 1.0D, 100);
             // gap = 5.0 ⇒ step = max(0.005, 5/200) = 0.025（是下限的 5 倍）
-            double step = CoreMath.riseStep(5.0D, p);
+            double step = CoreMath.riseStep(5.0D, ctx(p, 0.0D, 0));
             assertEquals(0.025D, step, D,
                     "大差距必须加速：gap=5 时步长应为 0.025 而不是 0.005");
             // 无论 gap 多大，所需 tick 恒 ≤ 200
             for (double gap : new double[]{0.01D, 1.0D, 5.0D, 100.0D}) {
-                double s = CoreMath.riseStep(gap, p);
+                double s = CoreMath.riseStep(gap, ctx(p, 0.0D, 0));
                 assertTrue(gap / s <= 200.0D + 1.0E-9D,
                         "gap=" + gap + " 的上升时间必须 ≤ 200 tick，实际=" + (gap / s));
             }
@@ -259,12 +374,12 @@ class CoreMathTest {
             VoidCoreConfig.Params p = logParams(1.0D, 1.0D, 1);
             // 从 0.5 开始断料，走 half of decayTicks → 应降到约一半
             CoreMath.Result half = CoreMath.tick(
-                    new CoreMath.State(0.5D, 0.0D, 0, 0, 0L, 0.5D), 0, p, 10_000L);
+                    ctx(p, 0.5D, 0.0D, 0L, 0.5D, 0), 0, 10_000L);
             assertEquals(0.25D, half.contact(), 1.0E-4D,
                     "走了 10000/20000 = 一半，应从 0.5 降到 0.25");
             // 走满 decayTicks → 精确到达 0
             CoreMath.Result done = CoreMath.tick(
-                    new CoreMath.State(0.5D, 0.0D, 0, 0, 0L, 0.5D), 0, p, 20_000L);
+                    ctx(p, 0.5D, 0.0D, 0L, 0.5D, 0), 0, 20_000L);
             assertEquals(0.0D, done.contact(), D, "走满 decayTicks 必须精确到达目标");
         }
 
@@ -274,7 +389,7 @@ class CoreMathTest {
             VoidCoreConfig.Params p = logParams(64.0D, 0.0D, 1);
             // 若持续断料会降到 0.25 左右，但这里给了满速输入
             CoreMath.Result r = CoreMath.tick(
-                    new CoreMath.State(0.5D, 64.0D, 0, 0, 0L, 0.5D), 64, p, 10_000L);
+                    ctx(p, 0.5D, 64.0D, 0L, 0.5D, 0), 64, 10_000L);
             assertTrue(r.contact() > 0.5D,
                     "恢复供料后应立即上升，实际=" + r.contact());
             assertEquals(-1L, r.decayStartTick(), "上升时必须清掉下降进度");
@@ -288,11 +403,11 @@ class CoreMathTest {
             double prevContact = -1.0D;
             long t = 0L;
             for (int i = 0; i < 2000; i++) {
-                CoreMath.Result r = CoreMath.tick(state, 64, p, ++t);
+                CoreMath.Result r = CoreMath.tick(ctxOf(p, state, 0), 64, ++t);
                 assertTrue(r.contact() >= prevContact,
                         "持续满速投料时联系度必须单调不减，tick=" + i);
                 prevContact = r.contact();
-                state = new CoreMath.State(r.contact(), r.emaRate(), 0, 0,
+                state = new CoreMath.State(r.contact(), r.emaRate(),
                         r.decayStartTick(), r.decayFromContact());
             }
             assertEquals(1.0D, prevContact, 1.0E-3D,
@@ -304,7 +419,7 @@ class CoreMathTest {
         void emaWindowIsClampedToOne() {
             VoidCoreConfig.Params p = logParams(1.0D, 1.0D, 0);
             // window = max(1, 0) = 1 → k = 1.0 → ema = 5×0 + 3×1 = 3
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 5.0D, 0, 0), 3, p, 1L);
+            CoreMath.Result r = CoreMath.tick(ctx(p, 0.0D, 5.0D, -1L, 0.0D, 0), 3, 1L);
             assertEquals(3.0D, r.emaRate(), D,
                     "窗口为 0 时不得出现除零，应退化为「完全跟随本 tick」");
         }
@@ -315,7 +430,7 @@ class CoreMathTest {
             VoidCoreConfig.Params p = logParams(1.0D, 1.0D, 5);
             // 这里故意让 consumed(3) > bandwidth(1)：
             // EMA 描述的是「观测到的喂料速度」，不该被带宽压低；带宽只在后面封顶有效输入。
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 5.0D, 0, 0), 3, p, 1L);
+            CoreMath.Result r = CoreMath.tick(ctx(p, 0.0D, 5.0D, -1L, 0.0D, 0), 3, 1L);
             assertEquals(4.6D, r.emaRate(), D,
                     "ema = 5×0.8 + 3×0.2 = 4.6；若先夹带宽会得到 4.2（错）");
         }
@@ -324,12 +439,12 @@ class CoreMathTest {
         @DisplayName("负投料被当作 0（调用方传错也不得让 ema 变负）")
         void negativeConsumedTreatedAsZero() {
             VoidCoreConfig.Params p = logParams(1.0D, 1.0D, 100);
-            // bandwidthLevel=9 → bandwidth=10
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.5D, 5.0D, 9, 0), -5, p, 1L);
+            // bwLevel=9 → bandwidth=10
+            CoreMath.Result r = CoreMath.tick(ctx(p, 0.5D, 5.0D, -1L, 0.0D, 9), -5, 1L);
             assertEquals(4.95D, r.emaRate(), D, "ema = 5×0.99 + 0×0.01 = 4.95");
             assertTrue(r.emaRate() >= 0.0D, "ema 不得为负");
             // 与「投 0」逐位等价：负数是被 max(0, ·) 吃掉，不是被特殊处理
-            CoreMath.Result zero = CoreMath.tick(new CoreMath.State(0.5D, 5.0D, 9, 0), 0, p, 1L);
+            CoreMath.Result zero = CoreMath.tick(ctx(p, 0.5D, 5.0D, -1L, 0.0D, 9), 0, 1L);
             assertEquals(zero, r, "负投料必须与零投料完全等价");
         }
     }
@@ -350,7 +465,7 @@ class CoreMathTest {
                 m.bandwidthPerLevel = 0.0D;
                 m.emaWindowTicks = 1;
             });
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 0.0D, 0, 0), 1_000_000, p, 1L);
+            CoreMath.Result r = CoreMath.tick(ctx(p, 0.0D, 0), 1_000_000, 1L);
             assertEquals(1.0D, r.targetContact(), D, "天文级输入的目标也只能到 C_max");
             assertTrue(r.contact() <= 1.0D, "contact 不得越过上界，实际=" + r.contact());
         }
@@ -358,21 +473,27 @@ class CoreMathTest {
         @Test
         @DisplayName("已满联系度继续猛投仍为 1（M4 判 contact == 1.0 依赖此不变式）")
         void saturatedContactStaysOne() {
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(1.0D, 10.0D, 9, 0), 10, defaults());
-            assertEquals(1.0D, r.contact(), D);
+            // ⚠ 投料量必须真的「够满」：新模型下 target 由 effectiveQ 决定，
+            // 若 Q < qReference(64)，target 会低于 1.0，contact 反而开始下降，
+            // 那测的就不是「饱和保持不变」了。
+            // defaults()：bandwidth = 1 + 1×bwLevel；bwLevel=63 ⇒ bandwidth=64=qReference；
+            // 再让 ema 起点足够高（1000），保证 effectiveQ = min(ema, 64) = 64。
+            CoreMath.Result r = CoreMath.tick(ctx(defaults(), 1.0D, 1000.0D, -1L, 0.0D, 63), 64);
+            assertEquals(1.0D, r.targetContact(), D, "Q=64=qReference ⇒ target=C_max");
+            assertEquals(1.0D, r.contact(), D, "target 与当前相等 ⇒ 保持 1.0");
         }
 
         @Test
         @DisplayName("contact 不得下穿 0：断料且初始为 0 时仍为 0")
         void contactNeverGoesNegative() {
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 0.0D, 0, 0), 0, defaults());
+            CoreMath.Result r = CoreMath.tick(ctx(defaults(), 0.0D, 0), 0);
             assertEquals(0.0D, r.contact(), D, "目标为 0 且当前为 0 时必须保持 0");
         }
 
         @Test
         @DisplayName("损坏存档给出负 contact：按 0 处理")
         void negativeInputContactTreatedAsZero() {
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(-0.5D, 0.0D, 0, 0), 0, defaults());
+            CoreMath.Result r = CoreMath.tick(ctx(defaults(), -0.5D, 0), 0);
             assertEquals(0.0D, r.contact(), D, "负的入参 contact 不得漏进公式");
         }
 
@@ -381,11 +502,11 @@ class CoreMathTest {
         void prolongedIdleDrivesContactToZero() {
             // 新模型：从 0.5 断料，按 decayTicks=20000 线性下降 → 20001 tick 后精确到 0。
             VoidCoreConfig.Params p = tuned(m -> { });
-            CoreMath.State state = new CoreMath.State(0.5D, 0.0D, 0, 0);
+            CoreMath.State state = new CoreMath.State(0.5D, 0.0D);
             long t = 0L;
             for (int i = 0; i < 21_000; i++) {
-                CoreMath.Result r = CoreMath.tick(state, 0, p, ++t);
-                state = new CoreMath.State(r.contact(), r.emaRate(), 0, 0,
+                CoreMath.Result r = CoreMath.tick(ctxOf(p, state, 0), 0, ++t);
+                state = new CoreMath.State(r.contact(), r.emaRate(),
                         r.decayStartTick(), r.decayFromContact());
             }
             assertEquals(0.0D, state.contact(), D,
@@ -396,113 +517,158 @@ class CoreMathTest {
     // ---- 5. tick() AE 输出曲线 ------------------------------------------------------
 
     @Nested
-    @DisplayName("5. tick() AE 输出曲线 base + (max - base) × contact^exp")
+    @DisplayName("5. 输出曲线 P_base + V_max·F(C,k)·M_C·η·M_o（F = expm1(kC)/expm1(k)）")
     class OutputCurve {
 
         @Test
-        @DisplayName("contact=0 时 aePerTick = baseAePerTick（无联系也有保底输出）")
+        @DisplayName("contact=0 时 aePerTick = P_base（无联系也有保底输出）")
         void zeroContactGivesBaseOutput() {
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 0.0D, 0, 0), 0, noDecay());
-            assertEquals(0.0D, r.contact(), D, "decay=0 时 contact 原样透传");
-            assertEquals(1.0D, r.aePerTick(), D, "contact=0 → base=1.0");
+            CoreMath.Result r = CoreMath.tick(ctx(noDecay(), 0.0D, 0), 0);
+            assertEquals(0.0D, r.contact(), D, "contact 原样透传（elapsed=0 ⇒ 下降进度为 0）");
+            assertEquals(1.0D, r.aePerTick(), D, "F(0,k)=0 → P = P_base = 1.0");
         }
 
         @Test
-        @DisplayName("contact=1 时 aePerTick = maxAePerTick（0 级输出）")
+        @DisplayName("contact=1 时 aePerTick = P_base + V_max = 257（F(1,k)=1，与 k 无关）")
         void fullContactGivesMaxOutput() {
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(1.0D, 0.0D, 0, 0), 0, noDecay());
+            CoreMath.Result r = CoreMath.tick(ctx(noDecay(), 1.0D, 0), 0);
             assertEquals(1.0D, r.contact(), D);
-            assertEquals(256.0D, r.aePerTick(), D, "contact=1 → max=256.0");
+            assertEquals(257.0D, r.aePerTick(), D, "1 + 256·F(1,2)·1·1·1 = 1 + 256 = 257.0");
         }
 
         @Test
-        @DisplayName("中间值符合 contact^exp：contact=0.5, exp=2 → 1 + 255×0.25 = 64.75")
-        void midpointFollowsPowerCurve() {
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.5D, 0.0D, 0, 0), 0, noDecay());
-            assertEquals(64.75D, r.aePerTick(), D, "1 + (256-1)×0.5² = 64.75");
+        @DisplayName("中间值符合指数曲线：contact=0.5, k=2 → 1 + 256×expm1(1)/expm1(2) = 69.849")
+        void midpointFollowsExpm1Curve() {
+            CoreMath.Result r = CoreMath.tick(ctx(noDecay(), 0.5D, 0), 0);
+            // expm1(2×0.5)=expm1(1)=1.718281828…，expm1(2)=6.389056099…
+            // F = 0.268941421…，256×F = 68.849003871，+P_base 1.0 = 69.849003871
+            assertEquals(69.8490038707D, r.aePerTick(), D,
+                    "1 + 256×expm1(1)/expm1(2) = 69.8490038707");
         }
 
         @Test
-        @DisplayName("曲线指数可配：exp=2.5 时 contact=0.5 → 1 + 255×0.5^2.5")
-        void curveExponentIsHonoured() {
-            VoidCoreConfig.Params p = params(1.0D, 256.0D, 2.5D, 0.5D,
-                    1.0D, 1.0D, 0.0025D, 0.0D, 100);
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.5D, 0.0D, 0, 0), 0, p);
-            double expected = 1.0D + (256.0D - 1.0D) * Math.pow(0.5D, 2.5D);
+        @DisplayName("曲线形状 k 可配：k=2.5 时 contact=0.5 → 1 + 256·expm1(1.25)/expm1(2.5)")
+        void curveShapeKIsHonoured() {
+            // 旧参数 contactCurveExp 已不是生产参数，由因子 output.contact_curve_k（k）取代：
+            // k 越大曲线越「后段陡」，k→0 退化为线性 F=C。
+            CalculationContext c = outCtx(1.0D, 256.0D, 0.0D, 0.0D, 1.0D, 2.5D, 0.5D);
+            CoreMath.Result r = CoreMath.tick(c, 0);
+            double expected = 1.0D + 256.0D * Math.expm1(2.5D * 0.5D) / Math.expm1(2.5D);
             assertEquals(expected, r.aePerTick(), D,
-                    "1 + 255×0.5^2.5 = " + expected);
+                    "1 + 256·expm1(1.25)/expm1(2.5) = " + expected);
+            // 与 k=2 相比：k 更大 ⇒ 同样的联系度产出更低（曲线更「后段陡」）
+            assertTrue(r.aePerTick() < CoreMath.tick(ctx(noDecay(), 0.5D, 0), 0).aePerTick(),
+                    "k=2.5 在 C=0.5 处必须低于 k=2，否则「k 是形状参数」不成立");
         }
 
         @Test
-        @DisplayName("曲线陡峭性：exp=2 时 contact=0.2 的收益远低于线性（低联系度收益极低）")
+        @DisplayName("曲线陡峭性：k=2 时 contact=0.2 的收益远低于 k=1（低联系度收益极低）")
         void lowContactYieldIsLow() {
-            VoidCoreConfig.Params p = noDecay();
-            CoreMath.Result low = CoreMath.tick(new CoreMath.State(0.2D, 0.0D, 0, 0), 0, p);
-            CoreMath.Result lin = CoreMath.tick(new CoreMath.State(0.2D, 0.0D, 0, 0), 0,
-                    params(1.0D, 256.0D, 1.0D, 0.5D, 1.0D, 1.0D, 0.0025D, 0.0D, 100));
-            // 二次曲线：1 + 255×0.04 = 11.2；线性：1 + 255×0.2 = 52.0
-            assertEquals(11.2D, low.aePerTick(), D, "exp=2 → 1 + 255×0.04 = 11.2");
-            assertEquals(52.0D, lin.aePerTick(), D, "exp=1 → 1 + 255×0.2 = 52.0");
+            CalculationContext curved = ctx(noDecay(), 0.2D, 0);       // k=2（因子默认）
+            CalculationContext linear = outCtx(1.0D, 256.0D, 0.0D, 0.0D, 1.0D, 1.0D, 0.2D);
+            CoreMath.Result low = CoreMath.tick(curved, 0);
+            CoreMath.Result lin = CoreMath.tick(linear, 0);
+            // k=2：1 + 256×expm1(0.4)/expm1(2) = 20.7066860341
+            // k=1：1 + 256×expm1(0.2)/expm1(1)
+            assertEquals(20.7066860341D, low.aePerTick(), D,
+                    "k=2 → 1 + 256×0.0769793… = 20.7066860341");
+            assertEquals(1.0D + 256.0D * Math.expm1(0.2D) / Math.expm1(1.0D),
+                    lin.aePerTick(), D,
+                    "k=1 → 1 + 256×expm1(0.2)/expm1(1)");
             assertTrue(low.aePerTick() < lin.aePerTick(),
                     "指数曲线在低联系度必须低于线性，否则「逐步建立联系」的叙事不成立");
         }
 
         @Test
-        @DisplayName("aePerTick 不为负：maxAePerTick 被改成负数时输出被夹到 0")
+        @DisplayName("aePerTick 不为负：V_max 被改成负数时输出被 Math.max(0,·) 夹到 0")
         void outputNeverNegative() {
-            // 正常配置下 base 与 max 都 ≥ 0，曲线最小值为 min(base, max) ≥ 0，
-            // 所以真正能触发末位 Math.max(0, ...) 的只有被改坏的 max。
-            // contact=1, exp=2 → 10 + (-100 - 10)×1 = -100 → 必须夹到 0。
-            VoidCoreConfig.Params p = params(10.0D, -100.0D, 2.0D, 0.5D,
-                    1.0D, 1.0D, 0.0025D, 0.0D, 100);
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(1.0D, 0.0D, 0, 0), 0, p);
-            assertEquals(0.0D, r.aePerTick(), D, "负输出必须被 Math.max(0, ·) 夹住，实际=" + r.aePerTick());
+            // 新公式 P = P_base + V_max·F。P_base 是加性首项，不随 V_max 变号：
+            //   C=1, P_base=10, V_max=-100 ⇒ 10 + (-100)×1 = -90 → 末位 max(0,·) 夹成 0。
+            //   C=0（F=0）⇒ 10 + 0 = 10 → 保底输出仍保留，不会被夹。
+            CalculationContext bad = outCtx(10.0D, -100.0D, 0.0D, 0.0D, 1.0D, 2.0D, 1.0D);
+            CoreMath.Result r = CoreMath.tick(bad, 0);
+            assertEquals(0.0D, r.aePerTick(), D,
+                    "负输出必须被 Math.max(0, ·) 夹住，实际=" + r.aePerTick());
+            // 同一份损坏配置在 C=0 处仍给出 P_base：夹取只作用于「负的那一段」
+            assertEquals(10.0D, bad.aePerTick(0.0D), D,
+                    "C=0 ⇒ F=0 ⇒ P = P_base = 10，仍然为正");
+            // 便捷转发方法必须与 Context 同值（CoreMath.aePerTick(contact, ctx) 只是转发）
+            assertEquals(bad.aePerTick(1.0D), CoreMath.aePerTick(1.0D, bad), D);
         }
     }
 
-    // ---- 6. tick() 输出升级倍率 -----------------------------------------------------
+    // ---- 6. tick() 输出加成倍率 -----------------------------------------------------
 
     @Nested
-    @DisplayName("6. tick() 输出升级倍率 (1 + bonus × outputLevel)")
+    @DisplayName("6. 输出加成倍率 M_o = 1 + B_o（不再有 outputLevel）")
     class OutputUpgrade {
 
         @Test
-        @DisplayName("contact=1：0 级 → 256，1 级 → 384（1.5 倍）")
-        void outputUpgradeMultipliesMax() {
-            VoidCoreConfig.Params p = noDecay();
-            CoreMath.Result lv0 = CoreMath.tick(new CoreMath.State(1.0D, 0.0D, 0, 0), 0, p);
-            CoreMath.Result lv1 = CoreMath.tick(new CoreMath.State(1.0D, 0.0D, 0, 1), 0, p);
-            assertEquals(256.0D, lv0.aePerTick(), D, "256 × (1 + 0.5×0) = 256");
-            assertEquals(384.0D, lv1.aePerTick(), D, "256 × (1 + 0.5×1) = 384");
-            assertEquals(1.5D, lv1.aePerTick() / lv0.aePerTick(), D,
-                    "(1 + 0.5×1) / (1 + 0.5×0) = 1.5 倍");
+        @DisplayName("contact=1：B_o=0 → 257，B_o=0.5 → 385（虚空能部分 ×1.5，P_base 不变）")
+        void outputMultiplierBonusScalesVoidEnergy() {
+            CalculationContext base = outCtx(1.0D, 256.0D, 0.0D, 0.0D, 1.0D, 2.0D, 1.0D);
+            CalculationContext boost = outCtx(1.0D, 256.0D, 0.0D, 0.5D, 1.0D, 2.0D, 1.0D);
+            CoreMath.Result plain = CoreMath.tick(base, 0);
+            CoreMath.Result boosted = CoreMath.tick(boost, 0);
+            // P_base 不被 M_o 放大（ADR-F4）：1 + 256×1×1×1×1 = 257；1 + 256×1×1×1×1.5 = 385
+            assertEquals(257.0D, plain.aePerTick(), D, "1 + 256×1 = 257");
+            assertEquals(385.0D, boosted.aePerTick(), D, "1 + 256×1.5 = 385");
+            // ⚠ 总比值不再是 1.5：P_base 是加性首项，不随倍率走
+            assertEquals(385.0D / 257.0D, boosted.aePerTick() / plain.aePerTick(), D,
+                    "(1 + 256×1.5)/(1 + 256×1) = 385/257 ≈ 1.49805，小于 1.5");
+            // 只有虚空能那一段精确 ×1.5
+            assertEquals(1.5D, boost.voidEnergyOutput(1.0D) / base.voidEnergyOutput(1.0D), D,
+                    "V 段 = 256×F×M_C×η×M_o，B_o 只放大这一段 → 精确 1.5 倍");
         }
 
         @Test
-        @DisplayName("contact=1：2 级 → 512（对 0 级为 2.0 倍）")
-        void secondLevelDoubles() {
-            VoidCoreConfig.Params p = noDecay();
-            CoreMath.Result lv2 = CoreMath.tick(new CoreMath.State(1.0D, 0.0D, 0, 2), 0, p);
-            CoreMath.Result lv0 = CoreMath.tick(new CoreMath.State(1.0D, 0.0D, 0, 0), 0, p);
-            assertEquals(512.0D, lv2.aePerTick(), D, "256 × (1 + 0.5×2) = 512");
-            assertEquals(2.0D, lv2.aePerTick() / lv0.aePerTick(), D);
+        @DisplayName("contact=1：B_o=1.0 → 513（虚空能部分翻倍，P_base 仍是 1）")
+        void doublingBonusDoublesVoidEnergyOnly() {
+            CalculationContext base = outCtx(1.0D, 256.0D, 0.0D, 0.0D, 1.0D, 2.0D, 1.0D);
+            CalculationContext boost = outCtx(1.0D, 256.0D, 0.0D, 1.0D, 1.0D, 2.0D, 1.0D);
+            CoreMath.Result plain = CoreMath.tick(base, 0);
+            CoreMath.Result boosted = CoreMath.tick(boost, 0);
+            assertEquals(513.0D, boosted.aePerTick(), D, "1 + 256×2 = 513");
+            assertEquals(2.0D, boost.voidEnergyOutput(1.0D) / base.voidEnergyOutput(1.0D), D,
+                    "虚空能段 256 → 512，精确翻倍");
+            // 全额比值略小于 2：P_base 没跟着翻倍（这正是加性首项的定义）
+            assertEquals(513.0D / 257.0D, boosted.aePerTick() / plain.aePerTick(), D);
         }
 
         @Test
-        @DisplayName("升级只放大上限：contact=0 时各等级输出都是 base（保底输出不随升级变）")
-        void outputUpgradeDoesNotAffectBaseOutput() {
-            VoidCoreConfig.Params p = noDecay();
-            assertEquals(1.0D, CoreMath.tick(new CoreMath.State(0.0D, 0.0D, 0, 0), 0, p).aePerTick(), D);
-            assertEquals(1.0D, CoreMath.tick(new CoreMath.State(0.0D, 0.0D, 0, 5), 0, p).aePerTick(), D,
-                    "contact=0 → pow(0, exp)=0 → 只剩 base，与 outputLevel 无关");
+        @DisplayName("contact=0：B_C / B_o / η 三者都不改变输出（P = P_base，ADR-F4 核心断言）")
+        void bonusesDoNotAffectBaseOutput() {
+            // C=0 ⇒ F(0,k)=0 ⇒ 整个 V_max 项乘 0 消失，P 恒等于 P_base。
+            // 这条在新公式下比旧公式更重要：它是「保底发电与所有升级解耦」的唯一定式。
+            assertEquals(1.0D, CoreMath.tick(outCtx(1.0D, 256.0D, 0.0D, 0.0D,
+                    1.0D, 2.0D, 0.0D), 0).aePerTick(), D, "无加成基线：P = P_base = 1.0");
+            assertEquals(1.0D, CoreMath.tick(outCtx(1.0D, 256.0D, 5.0D, 0.0D,
+                    1.0D, 2.0D, 0.0D), 0).aePerTick(), D,
+                    "B_C=+5.0（M_C=6）在 C=0 处不得改变输出");
+            assertEquals(1.0D, CoreMath.tick(outCtx(1.0D, 256.0D, 0.0D, 5.0D,
+                    1.0D, 2.0D, 0.0D), 0).aePerTick(), D,
+                    "B_o=+5.0（M_o=6）在 C=0 处不得改变输出");
+            assertEquals(1.0D, CoreMath.tick(outCtx(1.0D, 256.0D, 0.0D, 0.0D,
+                    3.0D, 2.0D, 0.0D), 0).aePerTick(), D,
+                    "η=3.0 在 C=0 处不得改变输出（保底输出不是虚空能）");
         }
 
         @Test
-        @DisplayName("负输出等级等同 0 级（升级数组被写坏时不至于把输出打成负上限）")
-        void negativeOutputLevelClampsToZero() {
-            VoidCoreConfig.Params p = noDecay();
-            CoreMath.Result neg = CoreMath.tick(new CoreMath.State(1.0D, 0.0D, 0, -3), 0, p);
-            assertEquals(256.0D, neg.aePerTick(), D, "负面等级走 max(0, level) → 等效 0 级");
+        @DisplayName("B_o 为负（损坏数据）时输出不高于无加成，且不会打出负值")
+        void negativeBonusDoesNotInflateOutput() {
+            // outputLevel 已不存在；这里用「负的 B_o」表达同一类损坏数据：
+            // 旧测试担心的是「升级数组被写坏 → 输出被打成异常值」，语义保留。
+            CalculationContext base = outCtx(1.0D, 256.0D, 0.0D, 0.0D, 1.0D, 2.0D, 1.0D);
+            CalculationContext negative = outCtx(1.0D, 256.0D, 0.0D, -0.5D, 1.0D, 2.0D, 1.0D);
+            CoreMath.Result plain = CoreMath.tick(base, 0);
+            CoreMath.Result neg = CoreMath.tick(negative, 0);
+            assertEquals(129.0D, neg.aePerTick(), D, "M_o = 1 + (-0.5) = 0.5 ⇒ 1 + 128 = 129");
+            assertTrue(neg.aePerTick() <= plain.aePerTick(),
+                    "负 B_o 只能让输出更低，绝不能放大");
+            // 更坏的损坏：M_o 变负 → 整个 V 段为负 → 末位 max(0, ·) 兜住
+            CalculationContext broken = outCtx(1.0D, 256.0D, 0.0D, -1.5D, 1.0D, 2.0D, 1.0D);
+            assertEquals(0.0D, CoreMath.tick(broken, 0).aePerTick(), 0.0D,
+                    "M_o=-0.5 ⇒ 1 + (-128) = -127 → 必须被夹到 0，不得产出负电");
         }
     }
 
@@ -516,9 +682,9 @@ class CoreMathTest {
         @DisplayName("相同输入调用两次，5 个字段完全相同")
         void sameInputSameOutput() {
             VoidCoreConfig.Params p = defaults();
-            CoreMath.State in = new CoreMath.State(0.376D, 3.4D, 2, 1);
-            CoreMath.Result a = CoreMath.tick(in, 7, p);
-            CoreMath.Result b = CoreMath.tick(in, 7, p);
+            CalculationContext in = ctx(p, 0.376D, 3.4D, -1L, 0.0D, 2);
+            CoreMath.Result a = CoreMath.tick(in, 7);
+            CoreMath.Result b = CoreMath.tick(in, 7);
 
             assertEquals(a.contact(), b.contact(), 0.0D);
             assertEquals(a.emaRate(), b.emaRate(), 0.0D);
@@ -531,12 +697,13 @@ class CoreMathTest {
         @Test
         @DisplayName("输入 State 不会被 tick 改写（不可变快照）")
         void stateIsNotMutated() {
-            CoreMath.State in = new CoreMath.State(0.376D, 3.4D, 2, 1);
-            CoreMath.tick(in, 7, defaults());
+            CoreMath.State in = new CoreMath.State(0.376D, 3.4D, 0L, 0.376D);
+            CoreMath.tick(ctxOf(defaults(), in, 2), 7);
             assertEquals(0.376D, in.contact(), 0.0D);
             assertEquals(3.4D, in.emaRate(), 0.0D);
-            assertEquals(2, in.bandwidthLevel());
-            assertEquals(1, in.outputLevel());
+            // 等级字段已删除（M2-059 Step 3a）；改为校验下降进度字段未被改写
+            assertEquals(0L, in.decayStartTick(), "decayStartTick 不得被 tick 改写");
+            assertEquals(0.376D, in.decayFromContact(), 0.0D, "decayFromContact 不得被 tick 改写");
         }
 
         @Test
@@ -548,8 +715,8 @@ class CoreMathTest {
             double c2 = 0.0D;
             double e2 = 0.0D;
             for (int i = 0; i < 200; i++) {
-                CoreMath.Result r1 = CoreMath.tick(new CoreMath.State(c1, e1, 3, 1), 2, p);
-                CoreMath.Result r2 = CoreMath.tick(new CoreMath.State(c2, e2, 3, 1), 2, p);
+                CoreMath.Result r1 = CoreMath.tick(ctx(p, c1, e1, -1L, 0.0D, 3), 2);
+                CoreMath.Result r2 = CoreMath.tick(ctx(p, c2, e2, -1L, 0.0D, 3), 2);
                 // 两条轨迹按定义必须同步收敛，容差用 0（逐位相同）
                 assertEquals(r1, r2, "第 " + i + " tick 的两条轨迹必须逐位相同");
                 c1 = r1.contact();
@@ -562,9 +729,11 @@ class CoreMathTest {
         @Test
         @DisplayName("CoreMath 自身不记账 waste：waste 恒为 0（浪费统计属于 BE 的职责）")
         void wasteIsAlwaysZeroHere() {
-            assertEquals(0.0D, CoreMath.tick(new CoreMath.State(0.0D, 0.0D, 0, 0), 0, defaults()).waste(), 0.0D);
-            assertEquals(0.0D, CoreMath.tick(new CoreMath.State(0.5D, 1.0D, 2, 1), 5, defaults()).waste(), 0.0D);
-            assertEquals(0.0D, CoreMath.tick(new CoreMath.State(1.0D, 10.0D, 9, 3), 10, defaults()).waste(), 0.0D);
+            assertEquals(0.0D, CoreMath.tick(ctx(defaults(), 0.0D, 0), 0).waste(), 0.0D);
+            assertEquals(0.0D,
+                    CoreMath.tick(ctx(defaults(), 0.5D, 1.0D, -1L, 0.0D, 2), 5).waste(), 0.0D);
+            assertEquals(0.0D,
+                    CoreMath.tick(ctx(defaults(), 1.0D, 10.0D, -1L, 0.0D, 9), 10).waste(), 0.0D);
         }
     }
 
@@ -600,11 +769,11 @@ class CoreMathTest {
             assertTrue(Double.isNaN(naive), "Math.max(0.0, NaN) 是 NaN —— 这正是旧清洗失效的原因");
 
             // ② 若不清洗直接进 tick，NaN 会沿 EMA 永久传播。
-            CoreMath.State poisoned = new CoreMath.State(0.0D, naive, 0, 0);
+            CoreMath.State poisoned = new CoreMath.State(0.0D, naive);
             long t = 0L;
             for (int i = 0; i < 500; i++) {
-                CoreMath.Result r = CoreMath.tick(poisoned, 1, p, ++t);
-                poisoned = new CoreMath.State(r.contact(), r.emaRate(), 0, 0,
+                CoreMath.Result r = CoreMath.tick(ctxOf(p, poisoned, 0), 1, ++t);
+                poisoned = new CoreMath.State(r.contact(), r.emaRate(),
                         r.decayStartTick(), r.decayFromContact());
             }
             assertTrue(Double.isNaN(poisoned.emaRate()),
@@ -612,11 +781,11 @@ class CoreMathTest {
             assertEquals(0.0D, poisoned.contact(), D, "被污染的 ema 让 contact 永久停在 0");
 
             // ③ 对照：健康状态同样投料 500 tick 能涨到接近 1。
-            CoreMath.State healthy = new CoreMath.State(0.0D, 0.0D, 0, 0);
+            CoreMath.State healthy = new CoreMath.State(0.0D, 0.0D);
             t = 0L;
             for (int i = 0; i < 500; i++) {
-                CoreMath.Result r = CoreMath.tick(healthy, 1, p, ++t);
-                healthy = new CoreMath.State(r.contact(), r.emaRate(), 0, 0,
+                CoreMath.Result r = CoreMath.tick(ctxOf(p, healthy, 0), 1, ++t);
+                healthy = new CoreMath.State(r.contact(), r.emaRate(),
                         r.decayStartTick(), r.decayFromContact());
             }
             assertTrue(healthy.contact() > 0.9D,
