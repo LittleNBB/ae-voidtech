@@ -124,7 +124,10 @@ step = max(0.005, gap / 200)
 
 ## 四、与输出公式的关系
 
-**输出公式本次不改**（用户裁决明确）：
+> ⚠ **本节描述的是当前实现，将于 Step 3a 被取代**（2026-11-29 裁决）。
+> 取代后的目标公式见 `FACTOR_SPEC.md`，本节保留是为了让读代码的人理解**现在**的行为。
+
+**当前实现（Step 3a 之前）**：
 
 ```
 maxAe     = maxAePerTick × (1 + outputBonusPerLevel × 输出等级)
@@ -133,6 +136,21 @@ aePerTick = baseAePerTick + (maxAe - baseAePerTick) × contact^contactCurveExp
 
 `contact = 0` 时给出 `baseAePerTick = 1.0` 的保底值 —— 这就是实机看到 `ae/t = 1.00`
 的来源，证明公式正确而非损坏。
+
+**Step 3a 之后将变为**：
+
+```
+F(C, k) = (e^{kC} − 1) / (e^k − 1)        F(0)=0, F(1)=1
+M_C = 1 + B_C                             （output.contact_bonus，只允许 ADD）
+P_AE = P_base + V_max · F(C,k) · M_C · η · M_o
+```
+
+两点必须记住（用户裁决，`FACTOR_SPEC.md` 的 ADR-F1 / ADR-F4）：
+
+1. **保底 `P_base` 是独立的加性项，不是虚空能获取量。** 它不是藏在曲线里的，
+   日后要改成「完全依赖联系度发电」，只改这一项即可。
+2. **联系度升级不能只改 `k`。** `F(1)=1` 与 `k` 无关，只靠 `k` 的升级在满联系度
+   处零收益；终局收益必须来自 `M_C`。
 
 ## 五、实机预期对照
 
@@ -154,6 +172,7 @@ aePerTick = baseAePerTick + (maxAe - baseAePerTick) × contact^contactCurveExp
 | 项 | 状态 |
 |---|---|
 | `qReference` 真数值 | 测试值 64，待内容阶段重定 |
-| 吞吐量升级体系重构（比例/基数节点、频率节点、等级 0/1） | **未做**，见 ROADMAP B 档 |
+| 吞吐量升级体系重构（比例/基数节点、频率节点、等级 0/1） | **规格已定案**，见 `FACTOR_SPEC.md`；数值仍占位（B 档） |
 | 时代上限 `C_cap` 接入 | 未做（`contactMax` 只是输入映射上限） |
 | GUI 显示目标联系度 | 未做（`lastTargetContact` 已在 BE 里备好） |
+| Step 3a 公式替换（`F(C)` 换归一指数 + 插入 `V_max` / `η` / `M_C`） | 未开始，用户裁决暂不启动 |

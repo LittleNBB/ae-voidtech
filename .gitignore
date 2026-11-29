@@ -46,6 +46,11 @@ desktop.ini
 # ---- 项目罗盘 / 本地分析缓存 ----------------------------------------------
 .project-compass/
 .cache/
+# 罗盘生成的原始数据（722 KB / 2.4 万行，机器产物，可随时用
+# `project_compass_report` 重新生成）。文档正文（ONBOARDING/ARCHITECTURE/
+# MODULE_MAP/KEY_FLOWS/GETTING_STARTED/VOIDCORE_ANALYSIS）要进版本库 ——
+# 它们是给人读的结论，且 VOIDCORE_ANALYSIS 含人工校准，不能丢。
+docs/project-compass/project-compass.json
 
 # ---- 其它 ------------------------------------------------------------------
 # 反编译产物
