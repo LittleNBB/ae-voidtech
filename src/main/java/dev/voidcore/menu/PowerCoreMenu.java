@@ -383,6 +383,23 @@ public class PowerCoreMenu extends AbstractContainerMenu {
             return false; // BE 已被移除/移动：绑定已经失效
         }
         // 由服务端快照把槽位号解析成节点 id，再交给 BE 用**当下**的快照重新验证并计价。
+        //
+        // M2-052：显式用二参重载（= expectedLevel 未指定）。
+        //
+        // 为什么这条通道<b>不能</b>带等级：本通道没有任何「客户端等级快照」 ——
+        // 按钮 id 只是槽位号（见上），并级不进按钮包，vanilla 的
+        // ServerboundContainerButtonClickPacket 只有一个 int（id）。
+        // 若在这里硬填一个等级，只能是两种谎言之<b>一</b>：
+        //   - 填 {@code 0}：核心其实已是 1 级时，幂等闸门会判 STALE_LEVEL，
+        //     合法购买被误拒，表现为「界面显示可买、点了没反应」；
+        //   - 填「服务端现值」：闸门恒通过，等于没有闸门。
+        //
+        // 后一种正是当前选法（{@code tryUpgrade(id, player)}），它是<b>过渡形态</b>：
+        // 这条通道没有幂等保护，重复包理论上还能多买一级。之所以暂不修，是因为
+        // {@code PowerCoreBlock} 开窗时恒传 {@code readOnly = true}（空手右键只能看状态），
+        // 本方法的 {@code readOnly} 守卫在前，所以该分支目前<b>不可达</b>。
+        // 将来真把可写页接上时，正确做法是让客户端改发带等级的
+        // {@code UpgradeBuyRequestPayload}（与升级树同一条路径），而不是给按钮包硬塞等级。
         return this.core.tryUpgrade(serverNodes.get(id).id(), player);
     }
 

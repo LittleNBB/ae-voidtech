@@ -496,27 +496,42 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
     }
 
     /**
-     * 点击节点：<b>只有</b>状态为 {@link NodeState#PURCHASABLE} 才发包。
+     * 点击节点：<b>只有</b> {@link NodeState#isBuyable()} 为真的状态才发包
+     * （即 {@code PURCHASABLE} 与 {@code UNLOCKED} 两种 —— 后者表示「已买过但没满级」，
+     * <b>同样可以继续升级</b>）。
      *
      * <p>「不可购买 → 无反应」但<b>不静默</b>：原因写在 tooltip 里（{@link #nodeTooltip}），
      * 玩家悬停就能读到「缺什么 / 时代未到 / 已被排除」。静默丢弃是错的 ——
      * 玩家会以为点击没被识别。</p>
      *
-     * <p>包里的身份用 {@link ResourceLocation}（稳定）+ 当前 {@code generation}：
-     * 服务端先比版本再按 id 查节点，最后交给核心重新验证并计价。本类<b>不做</b>本地扣料预测。</p>
+     * <p>包里的身份用 {@link ResourceLocation}（稳定）+ 当前 {@code generation} +
+     * <b>本地看到的该节点等级</b>：服务端先比版本再按 id 查节点，最后交给核心重新验证并计价。
+     * 本类<b>不做</b>本地扣料预测。</p>
+     *
+     * <p><b>为什么把 {@code levelOf(node)} 一起带上</b>：这是幂等闸门。同一帧内的双击、
+     * 快速连点、或网络层重发，会把两条内容完全相同的合法包送到服务端，而服务端
+     * {@code tryUpgrade} 没有「请求唯一性」概念 —— 两条都通过校验就是<b>连升两级、扣两份料</b>。
+     * 带上「我以为现在是 N 级」后，服务端能识别出第二条请求基于过期状态并拒掉它。
+     * 它不是安全机制（伪造数字也只能跳过这道闸门），真正的权威判定全在服务端。</p>
      */
     private void tryBuy(UpgradeNode node) {
         if (this.minecraft == null || this.minecraft.gameMode == null) {
             return;
         }
         NodeState state = stateOf(node);
-        if (state != NodeState.PURCHASABLE) {
+        // ⚠ 必须用 isBuyable()，不能写 state == PURCHASABLE。
+        // 后者会让「已解锁未满级」（UNLOCKED）的节点永远发不出包 ——
+        // 那正是用户实测到的「点到 1 级之后就再也升不动」。见 NodeState 的类注释。
+        if (!state.isBuyable()) {
             return;
         }
         int generation = ClientTreeState.snapshot().generation();
+        // 等级取自菜单同步值（与服务端 CoreData 同口径：按 id 排序后的槽位号），
+        // 不是本地猜的，也不是「上一帧缓存」—— 每帧都可能被服务端同步更新。
+        int expectedLevel = levelOf(node);
         PacketDistributor.sendToServer(
                 new dev.voidcore.upgrade.net.UpgradeBuyRequestPayload(
-                        generation, toResourceLocation(node.id())));
+                        generation, toResourceLocation(node.id()), expectedLevel));
     }
 
     /**
@@ -540,18 +555,51 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
 
     // ---- 状态判定 -------------------------------------------------------------------------
 
-    /** §8.1 的六种视觉状态（{@code RULE} 只改尺寸，不改颜色，所以不在这里单列）。 */
+    /**
+     * §8.1 的视觉状态（{@code RULE} 只改尺寸，不改颜色，所以不在这里单列）。
+     *
+     * <h2>⚠ {@code UNLOCKED} 不是「可以买」，但 {@code PURCHASABLE} 也不是「唯一能买的」</h2>
+     * <p>这两个状态描述的是<b>同一种可购买资格</b>的两个不同外观：
+     * 0 级时用 {@code PURCHASABLE}（边框高亮，提示「还没买过」），
+     * 已买过但没满级时用 {@code UNLOCKED}（中亮填充，提示「已经有一点进度」）。
+     * 判断「这次点击能不能发包」必须用 {@link #isBuyable}，<b>不能</b>只比
+     * {@code == PURCHASABLE}。</p>
+     *
+     * <p><b>这里踩过一个真实的坑</b>（用户实测：「点击再升级无反应，始终是 1 级」）：
+     * 原实现让 1 级直接返回 {@code UNLOCKED}，而 {@code tryBuy} 只认
+     * {@code PURCHASABLE}，于是任何 {@code max_level > 1} 的节点买过一次就再也买不了 ——
+     * 每次点击都在发包<b>之前</b>就 return 了，服务端连日志都不会有。
+     * 表现是「点了没反应」，而不是任何错误提示，所以最难查。
+     * 注释写在这里而不是只写在 {@code tryBuy} 里：状态枚举的定义本身就该说明
+     * 「它不是购买资格的判据」。</p>
+     */
     private enum NodeState {
-        /** 已满级：最亮填充。 */
+        /** 已满级：最亮填充。不能再买。 */
         MAXED,
-        /** 已解锁未满级：中亮填充。 */
+        /**
+         * 已解锁（≥1 级）但<b>未满级</b>：中亮填充。
+         *
+         * <p><b>可以继续购买</b> —— 见类注释。它与 {@link #PURCHASABLE} 的差别只是外观：
+         * 前者表示「买过一些」，后者表示「一次都没买过」。</p>
+         */
         UNLOCKED,
-        /** 可购买：边框高亮。 */
+        /** 一次都还没买过、且条件齐全：边框高亮。可以购买。 */
         PURCHASABLE,
-        /** 前置未满足：暗淡 + 锁。 */
+        /** 前置未满足：暗淡 + 锁。不能买。 */
         LOCKED,
-        /** 不可达成（{@code not} 成立 / {@code enabled=false}）：最暗。 */
-        UNREACHABLE
+        /** 不可达成（{@code not} 成立 / {@code enabled=false}）：最暗。不能买。 */
+        UNREACHABLE;
+
+        /**
+         * 本次点击是否应发购买请求。
+         *
+         * <p>把这个判断收成方法，是为了让「哪些状态可买」只有<b>一处</b>定义。
+         * 散在 {@code tryBuy} 里写 {@code state == PURCHASABLE}，就会重演
+         * 「1 级之后再也不能升级」那个 bug —— 而且下一次加新状态时同样会漏。</p>
+         */
+        boolean isBuyable() {
+            return this == PURCHASABLE || this == UNLOCKED;
+        }
     }
 
     /**
@@ -615,14 +663,27 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
         if (level >= max) {
             return NodeState.MAXED;
         }
-        if (level >= 1) {
-            return NodeState.UNLOCKED;
-        }
         // ③ 时代门禁必须在条件之前（判定器 §3.3）：否则「跨代但条件齐全」会被画成可买。
-        if (approximateEra() < node.eraRank()) {
+        //
+        // 例外与判定器一致：**时代入口**是打开这道门的钥匙，不能被自己挡住
+        // （era=2 的入口要求 era>=2，而 era 由「已解锁的最高入口」推出 → 死锁）。
+        // 只豁免时代这一项：前置与 enabled 照常生效，入口不是免费通行证。
+        if (!node.isEraEntry() && approximateEra() < node.eraRank()) {
             return NodeState.LOCKED;
         }
-        return prereqsSatisfied(node) ? NodeState.PURCHASABLE : NodeState.LOCKED;
+        // ④ 前置。**这一关对「已买过」的节点同样有效**：升级到 2 级、3 级仍要满足前置，
+        //    否则「满足一次就永久满足」会让条件形同虚设。
+        if (!prereqsSatisfied(node)) {
+            return NodeState.LOCKED;
+        }
+        // ⑤ 到这里就是可买的。两个状态只是外观不同：
+        //    0 级 = 从没买过（PURCHASABLE，边框高亮）；≥1 级未满 = 买过一些（UNLOCKED，中亮）。
+        //
+        //    ⚠ 原来这里写的是 `if (level >= 1) return UNLOCKED;` 出现在④**之前**，
+        //    于是 1 级节点直接返回 UNLOCKED 并跳过前置判断；更致命的是 tryBuy 当时只认
+        //    PURCHASABLE，导致任何 max_level > 1 的节点买过一级就再也买不了。
+        //    现在的顺序（先判完所有门槛，最后才决定外观）才是对的。
+        return level >= 1 ? NodeState.UNLOCKED : NodeState.PURCHASABLE;
     }
 
     /** {@code not} 条件是否成立（只按「引用节点 ≥ 1 级」判定，与判定器的 NOT_FORBIDDEN_LEVEL 同值）。 */
@@ -676,9 +737,16 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
         };
     }
 
-    /** 描边色：可购买时高亮（§8.1「边框高亮」），其余统一外描边色。 */
+    /**
+     * 描边色：可购买时高亮（§8.1「边框高亮」），其余统一外描边色。
+     *
+     * <p>判定用 {@link NodeState#isBuyable()} 而不是 {@code == PURCHASABLE}：
+     * {@code UNLOCKED}（已买过但没满级）同样能继续升级，边框不高亮的话
+     * 玩家会把它当成「已经点完了」的节点，而它其实还能点 ——
+     * 这与「点击不发包」是同一个 bug 的两半，只修一半等于没修。</p>
+     */
     private static int borderOf(NodeState state, boolean breathe) {
-        if (state == NodeState.PURCHASABLE) {
+        if (state.isBuyable()) {
             // 轻微呼吸：在 HIGHLIGHT / WHITE 两色之间硬切（不插值 —— 07 铁律禁止渐变）。
             return breathe ? VoidPalette.WHITE : VoidPalette.HIGHLIGHT;
         }
@@ -1121,11 +1189,17 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
 
         // 不可购买时说明原因（不静默失败）。
         switch (state) {
-            case PURCHASABLE -> lines.add(Component.translatable("gui.voidcore.tree.click_to_buy"));
+            // 两种可买状态都要出「点击购买」提示：只写 PURCHASABLE 会让玩家在
+            // 「已买过但没满级」的节点上看到一条没有任何下一步动作的 tooltip，
+            // 那正是「点不动」体感的一部分（与 tryBuy 的 isBuyable 同一口径）。
+            case PURCHASABLE, UNLOCKED ->
+                    lines.add(Component.translatable("gui.voidcore.tree.click_to_buy"));
             case LOCKED -> {
                 if (notActive(node)) {
                     lines.add(Component.translatable("gui.voidcore.tree.blocked.not"));
-                } else if (approximateEra() < node.eraRank()) {
+                } else if (!node.isEraEntry() && approximateEra() < node.eraRank()) {
+                    // 与 stateOf 同一口径：入口节点不报「时代未到」（它本来就豁免那一层，
+                    // 走到这里只可能是前置未满足，下面那一支会说清楚）。
                     lines.add(Component.translatable("gui.voidcore.tree.blocked.era",
                             node.eraRank()));
                 } else {
@@ -1137,7 +1211,7 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
                     ? "gui.voidcore.tree.blocked.not"
                     : "gui.voidcore.tree.blocked.disabled"));
             default -> {
-                // MAXED / UNLOCKED：上面已处理或无需补充说明
+                // MAXED：已在上面提前 return（「已满级」那一句）
             }
         }
         return lines;

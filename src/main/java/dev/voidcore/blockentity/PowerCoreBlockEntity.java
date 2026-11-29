@@ -16,12 +16,18 @@ import dev.voidcore.logic.Upgrade;
 import dev.voidcore.logic.UpgradeCost;
 import dev.voidcore.logic.UpgradeLevels;
 import dev.voidcore.logic.UpgradeTree;
+import dev.voidcore.upgrade.UpgradeNode;
+import dev.voidcore.upgrade.UpgradePlayerState;
+import dev.voidcore.upgrade.UpgradePurchaseGate;
+import dev.voidcore.upgrade.UpgradeTreeSnapshot;
+import dev.voidcore.upgrade.UpgradeUnlockEvaluator;
 import dev.voidcore.upgrade.server.ServerUpgradeAccess;
 import dev.voidcore.registry.ModBlockEntities;
 import dev.voidcore.registry.ModItems;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
@@ -1148,68 +1154,230 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
 
     /**
      * 服务端升级入口（PLAN §5.5 / §6.3 / §7.5）：{@code menu/PowerCoreMenu#clickMenuButton}
-     * 只把「节点下标」转成 {@code id} 后调这里，所有判定与扣料都在服务端完成。
+     * 与 {@code upgrade.net.UpgradeBuyRequestHandler} 都调这里，所有判定与扣料都在服务端完成。
      *
-     * <p>流程：节点不存在或 M1 锁定 → 满级 → 取本档成本 → {@link Payments#pay} →
-     * 成功则等级 +1 + {@code setChanged()} + {@code markForUpdate()}。</p>
+     * <h2>五步事务顺序（失败路径上一格材料都不许扣）</h2>
+     * <pre>
+     * ① 请求校验：player != null、不是客户端侧
+     * ② 条件校验：快照可用 → 构造 UpgradePlayerState → {@link UpgradePurchaseGate#check}
+     * ③ 支付：{@code Payments.pay} —— <b>必须在 setLevel 之前</b>
+     * ④ 写等级：setLevel 恰好一次 + setChanged()
+     * ⑤ 同步：markForUpdate()
+     * </pre>
      *
-     * <p><b>M2-006：存档迁移</b>——等级不再按下标存，{@code levels[idx]++} 改成
-     * {@code UpgradeTree.idOf(id)} 定位后 {@code setLevel}。于是升级写入这条路径上
-     * <b>完全不经过下标</b>：节点表重排、插节点都不会把玩家买的等级写到别的节点上。</p>
+     * <p><b>为什么②必须整体委托 {@link UpgradePurchaseGate}</b>：幂等闸门（「请求以为的等级
+     * == 核心此刻的等级」）曾写在网络处理器的第⑤步。但升级有两条入口（终端升级树走网络包，
+     * 核心菜单走 vanilla 按钮包），把闸门留在网络层就等于「菜单入口天然绕过它」；
+     * 两处各写一遍则是本项目禁止的两处真相。所以它下沉到闸门里，本方法作为<b>唯一</b>
+     * 扣料点只问一次 —— 两条入口共用同一条判定。</p>
+     *
+     * <p><b>为什么③在④之前</b>：支付有失败可能（材料不足 / 网络拒绝），而写等级不该有。
+     * 反过来的顺序（先写等级再扣料）在支付失败时要么留下一次白送的升级，要么需要退款逻辑；
+     * 「先付钱、再交货」把失败路径压成一条：付不成就 return，等级表一格没动。</p>
+     *
+     * <p><b>为什么④只写一次</b>：历史实现里连续两行 {@code setLevel(levelId, current + 1)}，
+     * 写的是同样的内容。第二次是纯冗余 —— 但它会让人怀疑「是不是漏了别的处理」，
+     * 也把「写等级只发生一处」这件事变得不显然（而这正是事务顺序的核心保证）。</p>
+     *
+     * <p><b>{@code NO_SNAPSHOT} 必须拒绝</b>：快照缺失时无法证明这次购买合法，
+     * 而 fail-open（跳过校验直接放行）会让「服务端还没加载完数据包」变成一条白嫖通道。
+     * 这一条同时写下 LOGGER.warn —— 它意味着服务端数据层出了问题，需要有人看见。</p>
      *
      * <p>消息全部走 {@link Component#translatable}（PLAN §9 红线 2），不发裸字符串。</p>
      *
-     * @param id     节点 id（{@code bandwidth} / {@code contact} / {@code output} / ...）
-     * @param player 发起升级的玩家（支付主体 + 消息接收者）
+     * @param id            节点 id（可传裸名 {@code bandwidth} 或完整写法
+     *                      {@code voidcore:bandwidth}，两者都会被规范成快照口径）
+     * @param player        发起升级的玩家（支付主体 + 消息接收者）
+     * @param expectedLevel 请求方以为的当前等级（{@link UpgradePurchaseGate#LEVEL_UNSPECIFIED}
+     *                      表示跳过幂等闸门，只供服务端内部路径使用）
      * @return {@code true} = 等级 +1 且材料已扣
      */
-    public boolean tryUpgrade(String id, Player player) {
+    public boolean tryUpgrade(String id, Player player, int expectedLevel) {
+        // ---- ① 请求校验 ------------------------------------------------------------------
         if (player == null || this.level == null || this.level.isClientSide()) {
             return false;
         }
-        // M2-020：从**当前有效快照**取节点，不再读硬编码表。
-        // 未知 id 与数据包里 enabled=false 的节点都视为「未解锁」。
-        Upgrade node = ServerUpgradeAccess.byId(id);
+
+        // ---- ② 条件校验（含幂等闸门）------------------------------------------------------
+        UpgradeTreeSnapshot snapshot = ServerUpgradeAccess.snapshot();
+        if (snapshot == null || !ServerUpgradeAccess.isAvailable()) {
+            // fail-closed：没有权威数据就什么都不做，绝不「跳过校验放行」。
+            VoidCore.LOGGER.warn("[voidcore] 升级请求被拒：服务端没有可用的升级树快照"
+                    + "（node={}, player={}）", id, player.getGameProfile().getName());
+            player.displayClientMessage(
+                    Component.translatable("voidcore.msg.upgrade.unavailable"), false);
+            return false;
+        }
+
+        // 等级表 → 纯逻辑状态。**键必须落在快照的 id 口径上**（本命名空间是裸名
+        // "bandwidth"，存档键却是完整写法 "voidcore:bandwidth"），所以这里按快照节点
+        // 逐个用 {@link UpgradeTree#levelOf} 取值 —— 那个方法内部会走 idOf 完成两种写法的
+        // 统一。直接拿 {@code asMap()} 的 {@code ResourceLocation.toString()} 当键会得到
+        // "voidcore:bandwidth"，而闸门里的 {@code state.levelOf("bandwidth")} 永远查不到，
+        // 表现为「所有节点都是 0 级」：满级拦不住、幂等闸门恒判过期。
+        Map<String, Integer> levels = new java.util.LinkedHashMap<>();
+        for (UpgradeNode candidate : snapshot.validNodes()) {
+            int level = UpgradeTree.levelOf(this.levels, candidate.id());
+            if (level > 0) {
+                levels.put(candidate.id(), level);
+            }
+        }
+        // 时代按「只有等级表」的状态推算（era 参数此刻还不该被读，给 FIRST_ERA 只是为了让
+        // UpgradePlayerState 的清洗规则只有一份实现，见 state0）。
+        UpgradePlayerState state = UpgradePlayerState.of(levels, computeEra(snapshot, state0(levels)));
+
+        // 节点 id 统一成快照口径（调用方可能传 "voidcore:bandwidth" 完整写法）。
+        // 快照里查不到时原样交给闸门，由它返回 NO_NODE（判定只此一处，不在这里预先拒绝）。
+        String key = ServerUpgradeAccess.node(id).map(UpgradeNode::id).orElse(id);
+
+        UpgradePurchaseGate.Decision decision =
+                UpgradePurchaseGate.check(snapshot, state, key, expectedLevel);
+        if (!decision.ok()) {
+            rejectUpgrade(player, id, decision);
+            return false;
+        }
+
+        // 闸门通过后仍要重新取节点与成本：判定用的是 state 里的等级，扣料用的是同一次快照，
+        // 两者必须来自同一份数据，否则「判定时 1 级、扣料时按 2 级计价」这种事就会发生。
+        Upgrade node = ServerUpgradeAccess.byId(key);
         if (node == null || ServerUpgradeAccess.isLocked(node)) {
+            // 理论上闸门已拦过（NO_NODE），这里只是不让 null 流进 nextCost。
             player.displayClientMessage(Component.translatable("voidcore.msg.upgrade.locked"), false);
             return false;
         }
-        // M2-006：这里原来还有一段「按 indexOf 取下标 + 判 index < levels.length」的检查。
-        // 它已随存档迁移删除：等级不再按下标寻址，node 的合法性由上面的 byId/isLocked 判定即可，
-        // 多留一个下标检查只会让读者误以为等级仍然靠下标。
-        int current = UpgradeTree.levelOf(this.levels, node.id());
+        int current = state.levelOf(key);
         UpgradeCost cost = UpgradeTree.costAt(node, current);
         if (cost == null) {
-            // nextCost 在 current >= maxLevel 时返回 null → 已满级。
+            // 满级 / 成本表缺项：闸门已拦满级，这里兜住「成本表比等级上限短」的数据问题。
             player.displayClientMessage(Component.translatable("voidcore.msg.upgrade.max"), false);
             return false;
         }
+
         // M2-037（修 P0-2）：【先算好 levelId，再扣料】。
         //
         // 原实现是「先 Payments.pay 扣料，再 idOf；idOf 返 null 就 return false」——
         // 那条路径上材料已经扣掉，玩家什么都没得到，且没有退款。
-        // 注释当时写着「理论上不会返回 null」然后把退化分支留在那里，等于承认了漏洞。
-        //
-        // idOf 不依赖扣料（它只把 node.id() 转成 ResourceLocation），所以可以提前算。
-        // 提前之后，这条失败路径在支付【之前】就返回，材料根本没动过 —— 漏洞消失，
+        // idOf 不依赖扣料（它只把 node.id() 转成 ResourceLocation），所以可以提前算：
+        // 这条失败路径在支付【之前】就返回，材料根本没动过 —— 漏洞消失，
         // 而不需要写一套退款逻辑。
         ResourceLocation levelId = UpgradeTree.idOf(node.id());
         if (levelId == null) {
-            // node.id() 来自快照，正常情况下必然能转；转不了说明数据异常。
-            // 此时【一格材料都还没扣】，直接返回是安全的。
             player.displayClientMessage(Component.translatable("voidcore.msg.upgrade.locked"), false);
             return false;
         }
+
+        // ---- ③ 支付（必须在写等级之前）-----------------------------------------------------
         if (!Payments.pay(player, this, cost)) {
             player.displayClientMessage(Component.translatable("voidcore.msg.upgrade.insufficient"), false);
             return false;
         }
-        // 写等级：levelId 已在支付【之前】算好，此处不会再失败
-        this.levels.setLevel(levelId, current + 1);
+
+        // ---- ④ 写等级：恰好一次 -----------------------------------------------------------
         this.levels.setLevel(levelId, current + 1);
         setChanged();
+
+        // ---- ⑤ 同步 ----------------------------------------------------------------------
+        markForUpdate();
+
         player.displayClientMessage(Component.translatable("voidcore.msg.upgrade.ok",
                 Component.translatable(node.nameKey() + ".name"), current + 1), false);
         return true;
+    }
+
+    /**
+     * 兼容重载：不带期望等级，等同于「本条请求放弃幂等保护」。
+     *
+     * <p><b>为什么还留着它</b>：服务端内部路径（{@code PowerCoreMenu#clickMenuButton}）
+     * 没有「客户端等级快照」这个概念 —— 按钮 id 只是槽位号，不是等级。
+     * 让它显式走这个重载，比在调用点硬编码一个假等级安全：假等级会让
+     * 「核心其实已是 1 级」的合法请求被闸门误拒，表现为「界面显示可买、点了没反应」。</p>
+     *
+     * <p><b>网络路径不允许走这里</b>：{@code UpgradeBuyRequestHandler} 在第一步就拒绝
+     * 不带等级的请求（{@code Result.INVALID}），所以「放弃幂等」只存在于服务端自己的调用里，
+     * 客户端无法利用它。</p>
+     */
+    public boolean tryUpgrade(String id, Player player) {
+        return tryUpgrade(id, player, UpgradePurchaseGate.LEVEL_UNSPECIFIED);
+    }
+
+    /**
+     * 时代推算：<b>已解锁的最高时代入口</b>的 {@code eraRank}；没有入口时回落
+     * {@link UpgradePlayerState#FIRST_ERA}。
+     *
+     * <p><b>为什么是「最高已解锁入口」而不是「最高时代的任意节点」</b>：时代是「玩家走过了
+     * 哪把钥匙」的汇总结果，不是「买了多少东西」。用入口作口径还有一个实际好处 ——
+     * 它让「玩家处在某时代」与「该时代的入口已被购买」互为充要条件，
+     * 于是时代门禁的豁免（入口自己不受本时代门禁约束）不会出现缝隙：
+     * 只要入口被买了，时代立刻前进；时代前进后，该代的其余节点才解锁。</p>
+     *
+     * <p><b>与客户端同一口径</b>：{@code UpgradeTreeScreen#approximateEra} 用的是同样的规则，
+     * 但那边只用于上色（客户端没有权威数据）。这里是<b>权威判定</b>，
+     * 所以两者必须一致 —— 不一致的表现是「界面画成可购买、服务端拒绝」。</p>
+     *
+     * <p><b>为什么回落 FIRST_ERA 而不是 0</b>：0 是 {@code UpgradePlayerState.empty()} 的
+     * 「未初始化」语义，拿它当新玩家会让所有非 root 节点被判定为 {@code EraLocked}
+     * （见 {@link UpgradePlayerState#empty()} 的 javadoc）。新玩家/刚放置的核心应当是时代Ⅰ。</p>
+     *
+     * <p><b>为什么必须遍历快照而不是读节点自身</b>：「哪些节点是入口」只有快照知道
+     * （数据包可增删入口），硬编码一个入口表就是第二个真相。</p>
+     */
+    private int computeEra(UpgradeTreeSnapshot snapshot, UpgradePlayerState levelsOnly) {
+        int era = 0;
+        for (UpgradeNode node : snapshot.validNodes()) {
+            if (node.isEraEntry() && levelsOnly.levelOf(node.id()) >= 1) {
+                era = Math.max(era, node.eraRank());
+            }
+        }
+        return era == 0 ? UpgradePlayerState.FIRST_ERA : era;
+    }
+
+    /**
+     * 把「节点 id → 等级」映射包成状态视图，<b>仅用于时代推算</b>（其时参数此刻无意义）。
+     *
+     * <p>单独抽出来是为了让 {@link #computeEra} 的入参只有一个「能查等级」的东西 ——
+     * 若它直接吃 Map，时代推算就会与 {@link UpgradePlayerState} 的清洗规则（≤0 丢弃）
+     * 分叉成两套语义。</p>
+     */
+    private static UpgradePlayerState state0(Map<String, Integer> levels) {
+        return UpgradePlayerState.of(levels, UpgradePlayerState.FIRST_ERA);
+    }
+
+    /**
+     * 按闸门的拒绝原因回一句玩家能看懂的话（<b>不静默失败</b>，PLAN §9）。
+     *
+     * <p>分档的理由：这几类拒绝对玩家意味着完全不同的下一步 ——
+     * 「材料不足」要去凑材料，「条件未满足」要去点别的节点，「时代未到」要回去推进主线，
+     * 「请求过期」只要再点一次。合成一句话等于把「该做什么」藏起来。</p>
+     *
+     * <p>有具体原因（{@code decision.reason()} 非 null）时用它拼
+     * {@code voidcore.msg.upgrade.blocked}：那条文案带 {@code %s}，
+     * 内容是 {@link UpgradeUnlockEvaluator#describe} 的权威描述，
+     * 于是「为什么不能买」的细节不必在这里再写一遍（第二份真相）。</p>
+     */
+    private void rejectUpgrade(Player player, String id, UpgradePurchaseGate.Decision decision) {
+        switch (decision.reject()) {
+            case MAXED -> player.displayClientMessage(
+                    Component.translatable("voidcore.msg.upgrade.max"), false);
+            case STALE_LEVEL -> {
+                // 复用 stale 文案：对玩家而言症状就是「界面上的等级不是服务端上的等级」，
+                // 与「树被 /reload 换过」的那句话一致，所以不新增 lang 键。
+                VoidCore.LOGGER.info("[voidcore] 升级请求被幂等闸门拦下（{} 基于过期等级）", id);
+                player.displayClientMessage(
+                        Component.translatable("voidcore.msg.upgrade.stale"), true);
+            }
+            case ERA_LOCKED, PREREQ -> {
+                String detail = decision.reason() == null
+                        ? "" : UpgradeUnlockEvaluator.describe(decision.reason());
+                player.displayClientMessage(
+                        Component.translatable("voidcore.msg.upgrade.blocked", detail), false);
+            }
+            case NO_SNAPSHOT -> {
+                // 已在调用点 warn 过（那是数据层故障），这里只补一句玩家可见的提示。
+                player.displayClientMessage(
+                        Component.translatable("voidcore.msg.upgrade.unavailable"), false);
+            }
+            default -> player.displayClientMessage(
+                    Component.translatable("voidcore.msg.upgrade.locked"), false);
+        }
     }
 }

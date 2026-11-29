@@ -76,6 +76,7 @@
   "voidcore.msg.upgrade.stale": "The upgrade tree has changed. Reopen the panel, then try again.",
   "voidcore.msg.upgrade.unavailable": "The upgrade tree is not available right now.",
   "voidcore.msg.upgrade.ok": "Upgraded: %1$s -> Lv %2$s",
+  "voidcore.msg.upgrade.blocked": "Cannot upgrade: %s",
   "voidcore.msg.panel.unbound": "This terminal is not bound to any Power Core yet: right-click a Power Core first.",
   "voidcore.msg.panel.link_broken": "Binding lost: the target is no longer a Power Core; the binding has been cleared.",
   "gui.voidcore.cost.title": "Required materials",

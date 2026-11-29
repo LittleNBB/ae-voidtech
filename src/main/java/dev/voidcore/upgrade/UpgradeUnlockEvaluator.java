@@ -18,6 +18,7 @@ import org.jetbrains.annotations.Nullable;
  * ① 硬门禁：节点存在 / 未被隔离 / enabled / 未满级
  *       ↓ 通过
  * ② 时代门禁：state.era() &gt;= node.eraRank()（root 的 era 为 null 视为 0）
+ *      <b>例外</b>：时代入口节点（node.isEraEntry()）豁免本层 —— 见下
  *       ↓ 通过
  * ③ 前置条件：走 effectiveGroups() 的 N of M 统一逻辑 + not 排除条件
  *       ↓ 通过
@@ -25,6 +26,12 @@ import org.jetbrains.annotations.Nullable;
  *       ↓ 通过
  *    canPurchase = true
  * </pre>
+ *
+ * <p><b>时代入口豁免（唯一的例外，且只针对②）</b>：入口节点是「进入某个时代的钥匙」，
+ * 它不能被自己要打开的那道门挡住 —— 否则 era=2 的入口要求玩家 era&gt;=2，而玩家 era
+ * 由「已解锁的最高入口」推出，两者互为前提，形成死锁，时代Ⅱ永远进不去。
+ * 注意豁免的边界：入口节点仍然要过①③（enabled、未满级、前置、N of M），
+ * 时代入口<b>不是</b>免费通行证；非入口节点（{@code eraEntry == null}）一行不受影响。</p>
  *
  * <p><b>为什么顺序不能换</b>（§3.3 原话）：
  * 「时代门禁必须在条件判定之前，否则『跨时代绕过入口』会被条件满足掩盖。」
@@ -183,6 +190,10 @@ public final class UpgradeUnlockEvaluator {
          * <p>{@code requiredEra} 用的是 {@link UpgradeNode#eraRank()} 的口径：
          * root 的 {@code era == null} 视为 0，所以 root 永远过得了这一层，
          * 且「只有 root 的树」得到的是 0 而不是 -1（与校验器同一口径）。</p>
+         *
+         * <p><b>时代入口不会走到这里</b>：入口节点（{@link UpgradeNode#isEraEntry()}）
+         * 在第②层被豁免，否则「入口要求玩家已在该时代」与「玩家的时代由已解锁入口推出」
+         * 互为前提、形成死锁。所以本原因只描述<b>非入口</b>节点的时代不足。</p>
          */
         record EraLocked(int currentEra, int requiredEra) implements BlockReason {
         }
@@ -275,12 +286,21 @@ public final class UpgradeUnlockEvaluator {
         }
 
         // ===================== ② 时代门禁（必须在③之前，§3.3）=====================
-
+        //
+        // 时代入口是边界的钥匙：它自己不能被自己要打开的那道门挡住。
+        // 否则 era=2 的入口要求玩家 era>=2，而玩家 era 由「已解锁的最高入口」推出 → 死锁
+        // （入口永远买不到 → era 永远停在 1 → 入口永远不可购买）。
+        //
+        // 只豁免时代门禁这一层：①硬门禁（存在/隔离/enabled/满级）与③前置条件
+        // 对入口节点<em>照常生效</em>。时代入口不是免费通行证 —— 它仍要求
+        // 「两条主干达标 / 二选一」这类前置，缺前置时照旧报 GroupNotSatisfied。
         int currentEra = state.era();
-        int requiredEra = node.eraRank();
+        int requiredEra = node.isEraEntry() ? 0 : node.eraRank();
         if (currentEra < requiredEra) {
             // 一律在这里拦下，绝不允许条件满足把「跨代」掩盖掉。
-            return block(new BlockReason.EraLocked(currentEra, requiredEra), List.of());
+            // 报出的 requiredEra 用节点自报的 eraRank()，不是被豁免后的 0：
+            // 走得到这一支就说明它不是入口（入口恒有 requiredEra = 0）。
+            return block(new BlockReason.EraLocked(currentEra, node.eraRank()), List.of());
         }
 
         // ===================== ③ 前置条件 =====================

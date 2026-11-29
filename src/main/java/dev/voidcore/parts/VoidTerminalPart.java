@@ -123,19 +123,19 @@ public class VoidTerminalPart extends AbstractTerminalPart {
     }
 
     /**
-     * 打开升级树 GUI 的接缝 —— <b>由 GUI 代理实现本方法本体</b>。
+     * 打开升级树 GUI 的接缝 —— 由 GUI 侧实现本方法本体。
      *
-     * <p>TODO(GUI)：把方法体换成</p>
-     * <pre>{@code
-     * MenuOpener.open(VoidTerminalMenu.TYPE, player, MenuLocators.forPart(this));
-     * }</pre>
-     * <p>其中 {@code VoidTerminalMenu.TYPE} 需在 {@code ModMenus} 注册、并在
-     * {@code ClientSetup} 里 {@code event.register(...)} 绑 Screen。
-     * 本方法的两个入参已经做过校验：{@code player} 非空、{@code core} 必定非 null
-     * 且 {@link #isCoreOnline()} 为 true。</p>
-     *
-     * <p>方法保持 {@code protected} 而非直接内联调用：这样 GUI 代理只需改这一处，
-     * 不用动 {@link #onUseWithoutItem} 的分支逻辑，两边的改动面不重叠。</p>
+     * <p>两件事必须一起做，否则购买一定失败：</p>
+     * <ol>
+     *   <li><b>把朝向写进 buffer</b>：客户端的菜单实例要能知道「玩家点的是哪一个 Part」。
+     *       写法照抄 AE2 自己的 {@code appeng/menu/locator/PartLocator.java:30-36}：
+     *       {@code writeBoolean(side != null)} 然后（非 null 时）{@code writeByte(side.ordinal())}。
+     *       不直接写 {@code Direction} 的枚举名或 {@code writeEnum}：定长 byte + ordinal 是
+     *       AE 生态里既定的线格式，客户端按 {@code Direction.values()[readByte()]} 还原。</li>
+     *   <li><b>把 {@code findCore()} 的结果交给菜单</b>：这是服务端唯一可信的「核心实例」。
+     *       客户端构造拿不到它（buffer 里只传坐标与朝向），所以客户端菜单的 core 恒为 null，
+     *       购买请求天然被服务端拒绝 —— 这是设计，不是遗漏，见 {@code UpgradeTreeMenu} 的注释。</li>
+     * </ol>
      *
      * @param player 右键的玩家
      * @param core   本网格上找到的核心（{@code findCore()} 的结果，已保证非 null）
@@ -146,6 +146,15 @@ public class VoidTerminalPart extends AbstractTerminalPart {
             return;
         }
         final net.minecraft.core.BlockPos terminalPos = getBlockEntity().getBlockPos();
+        // Part 附着在宿主线缆的哪一面；null = 线缆中心（本 Part 不会出现在中心，
+        // 但保留 null 分支是为了与 PartLocator 的线格式完全一致）。
+        final net.minecraft.core.Direction side = getSide();
+        // 捕获**开窗这一刻**的维度，而不是在闭包里现取 player.level()。
+        // 原因：stillValid 会在之后被反复调用，那时玩家可能已经换维度；
+        // 现取就会拿「新维度」去查「旧维度的坐标」，必然查不到 → 返回 false。
+        // 虽然结果碰巧也是关窗（跨维度本该关窗），但那是**巧合的正确**：
+        // 一旦将来允许跨维度保留终端界面，这个写法就会静默挡掉合法操作。
+        final net.minecraft.world.level.Level terminalLevel = serverPlayer.level();
         serverPlayer.openMenu(
                 new net.minecraft.world.SimpleMenuProvider(
                         (containerId, inventory, ignored) -> new UpgradeTreeMenu(
@@ -153,9 +162,22 @@ public class VoidTerminalPart extends AbstractTerminalPart {
                                 containerId,
                                 inventory,
                                 terminalPos,
-                                buildMenuData()),
+                                buildMenuData(),
+                                core,
+                                side,
+                                // stillValid 的 Part 存活判定：闭包每次重新查世界，
+                                // 不抓 Part 实例（实例会随线缆拆除/区块卸载失效）。
+                                () -> isAttached(terminalLevel, terminalPos, side)),
                         Component.translatable("gui.voidcore.tree.title")),
-                buf -> buf.writeBlockPos(terminalPos));
+                buf -> {
+                    // 顺序 = 坐标 → 有无朝向 → 朝向。客户端构造必须按同一顺序读回，
+                    // 一个字段错位就会让「拿到的 side」变成坐标的低位字节。
+                    buf.writeBlockPos(terminalPos);
+                    buf.writeBoolean(side != null);
+                    if (side != null) {
+                        buf.writeByte(side.ordinal());
+                    }
+                });
     }
 
     /**
@@ -261,5 +283,103 @@ public class VoidTerminalPart extends AbstractTerminalPart {
         // 这里改用 isActive()：AE 的语义是「通电 **且** 获得频道」。
         // 核心没电/没频道时，终端会如实说「核心未连接网络」。
         return core.getMainNode().isActive();
+    }
+
+    /**
+     * 该位置/该朝向上现在挂的是不是<b>本类</b>的实例 —— 供 {@code UpgradeTreeMenu#stillValid}
+     * 注入使用（菜单本身不能引用 AE2 类型，所以判定留在这里）。
+     *
+     * <p><b>为什么每次都重新从世界里查，而不是判断「我当时抓到的那个 Part 还在不在」</b>：
+     * Part 实例没有可靠的「已卸载」标志，而且玩家拆掉线缆后旧实例仍可能被别处持有。
+     * 从 {@code level.getBlockEntity(pos)} 一路查到 {@code host.getPart(side)}，
+     * 得到的是<b>此刻</b>世界的真相：线缆没了、那一面换了别的 Part、甚至整块区块卸载了，
+     * 都会如实返回 {@code false}。</p>
+     *
+     * <p>参数用 {@code BlockPos} + {@code Direction} 而不是 Part 实例，正是为了让调用方
+     * （菜单）能在需要时<b>重新求值</b>，而不用在开窗那一刻就把关系「钉死」。</p>
+     *
+     * @param level 终端所在维度
+     * @param pos   终端宿主坐标
+     * @param side  终端附着朝向；{@code null} = 只校验宿主存在（中心 Part 的退化情形）
+     * @return 宿主存在且（side 为 null 或该 side 上仍是 {@code VoidTerminalPart}）时为 true
+     */
+    public static boolean isAttached(net.minecraft.world.level.Level level, BlockPos pos,
+                                     @Nullable net.minecraft.core.Direction side) {
+        if (level == null || pos == null) {
+            return false;
+        }
+        if (!(level.getBlockEntity(pos) instanceof appeng.api.parts.IPartHost host)) {
+            // 宿主线缆被拆掉/被替换：界面依附的东西没了。
+            return false;
+        }
+        if (side == null) {
+            // 当初开窗时就没拿到朝向：只有「宿主还在」这一条可查，严格判会因为
+            // 一个本就不存在的信息把界面关掉。
+            return true;
+        }
+        // 那一面必须仍然是虚空终端（可能被换成别的 Part，或线缆被旋转过）。
+        return host.getPart(side) instanceof VoidTerminalPart;
+    }
+
+    /**
+     * 从「终端位置 + 朝向」<b>重新推导</b>当前绑定的核心 —— 由服务端在处理购买请求时调用。
+     *
+     * <h2>为什么必须重新推导，而不是存一个坐标</h2>
+     * <p>终端与核心的绑定关系<b>从来没有被显式记录</b>。它只是「核心是本终端所在 ME 网格上的
+     * 一台机器」这个运行时事实 —— 玩家可以随时换核心、拆核心、新放一个核心，
+     * 网格会自己重算。所以正确做法是每次都问网格一遍，而不是缓存一个
+     * {@code BlockPos}（缓存了就要处理失效、跨维度、被替换的所有情况，且必然有一处漏掉）。</p>
+     *
+     * <h2>为什么不能比较「核心坐标 == 终端坐标」</h2>
+     * <p>{@code AEBasePart#getBlockEntity()} 是 {@code final}（{@code AEBasePart.java:144}），
+     * 它返回的是 Part 的<b>线缆宿主</b>（{@code IPartHost}），<b>不是</b>核心方块实体。
+     * 终端挂在某根线缆上，核心在别的坐标 —— 两者坐标本来就不同。
+     * 任何「拿核心 pos 去比终端 pos」的校验都会恒假，表现为「终端能开界面、但买什么都失败」。</p>
+     *
+     * <h2>四道拦截，缺一不可</h2>
+     * <ol>
+     *   <li>{@code level.getBlockEntity(pos)} 不是 {@code IPartHost} → 线缆被拆了；</li>
+     *   <li>{@code host.getPart(side)} 不是本类 → 那个位置换成了别的 Part（或 side 已失效）；</li>
+     *   <li>{@code findCore()} 返回 null → 网格上已经没有核心；</li>
+     *   <li>{@code live.isRemoved()} → 核心正在被移除（拆卸的中间态），它的数据不可信。</li>
+     * </ol>
+     *
+     * <p>还有第五道 {@code cached} 比对：如果调用方手里有一个「开窗时记下的核心」，
+     * 而网格现在找到的是<b>另一个</b>核心（玩家换了一个），则拒绝 —— 否则玩家会对着
+     * A 的界面买到 B 上的升级。这里只比坐标，不比对象同一性：区块卸载后 BE 实例会被重建，
+     * 同一坐标的新实例在语义上仍是「同一个核心」。</p>
+     *
+     * @param level  终端所在维度（服务端 level）
+     * @param pos    终端宿主的坐标（{@code getBlockEntity().getBlockPos()}）
+     * @param side   终端附着在宿主的哪一面（{@code getSide()}）
+     * @param cached 调用方记录的核心；{@code null} 表示不比对（接受当前网格上的那个）
+     * @return 仍然有效且与 {@code cached} 一致的核心；任何一项不满足返回 {@code null}
+     */
+    @Nullable
+    public static PowerCoreBlockEntity rebind(net.minecraft.world.level.Level level,
+                                             BlockPos pos, net.minecraft.core.Direction side,
+                                             @Nullable PowerCoreBlockEntity cached) {
+        if (level == null || pos == null || side == null) {
+            return null;
+        }
+        if (!(level.getBlockEntity(pos) instanceof appeng.api.parts.IPartHost host)) {
+            // 宿主不再是线缆（被拆掉/被替换）：终端本身已经不存在于世界里。
+            return null;
+        }
+        if (!(host.getPart(side) instanceof VoidTerminalPart part)) {
+            // 那个朝向上已经不是我们的终端（被换成别的 Part，或线缆被旋转过）。
+            return null;
+        }
+        PowerCoreBlockEntity live = part.findCore();
+        if (live == null || live.isRemoved()) {
+            // 网格上没有核心，或核心正处于移除过程中 —— 两种都不该拿来做升级。
+            return null;
+        }
+        if (cached != null && !live.getBlockPos().equals(cached.getBlockPos())) {
+            // 网格上的核心换人了：外层菜单绑定的是旧核心，必须失效，
+            // 否则玩家会对着 A 的界面买到 B 的升级（跨核心越权）。
+            return null;
+        }
+        return live;
     }
 }

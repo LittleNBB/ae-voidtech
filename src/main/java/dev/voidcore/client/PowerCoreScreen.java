@@ -281,7 +281,7 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
             // 而不是「按旧下标购买」（用户裁决 §3）。
             final int slot = i;
             UpgradeButton button = new UpgradeButton(this.leftPos + BTN_X, y - 1, BTN_W, BTN_H,
-                    upgradeLabel(node, slot), b -> this.onUpgradeClick(node));
+                    upgradeLabel(node, slot), b -> this.onUpgradeClick(node, slot));
             this.upgradeButtons[i] = button;
             this.addRenderableWidget(button);
         }
@@ -414,11 +414,27 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     /**
      * 按钮点击：发**购买请求包**（不是 clickMenuButton）。
      *
-     * <p>包里的节点身份用 {@code ResourceLocation}（稳定），并带上当前 generation。
-     * 服务端先比 generation，不等就拒绝并提示刷新 —— 这样「/reload 后旧界面点了旧槽位」
-     * 不会被解析成另一个节点（用户审查 §1）。</p>
+     * <p>包里的节点身份用 {@code ResourceLocation}（稳定），并带上当前 generation
+     * 与<b>本地看到的该节点等级</b>。服务端先比 generation，不等就拒绝并提示刷新 ——
+     * 这样「/reload 后旧界面点了旧槽位」不会被解析成另一个节点（用户审查 §1）。</p>
+     *
+     * <p><b>为什么必须带等级（三参构造）</b>：服务端把它们当作幂等闸门的输入 ——
+     * 「我以为现在是 N 级」。双击 / 连点 / 网络重发会让两条内容完全相同的合法包上线，
+     * 而核心的升级语义没有「请求唯一性」，两条都过校验就是<b>连升两级、扣两份料</b>。
+     * 带上等级后，第二条包与服务端现值不符，被闸门拦下。</p>
+     *
+     * <p><b>为什么网络路径不允许二参构造</b>：二参 = expectedLevel 未指定 = 放弃幂等。
+     * 那在网络边界上等于一条合法绕过通道（拦截了只需改填 -1）。所以服务端
+     * {@code UpgradeBuyRequestHandler} 第⓪步就拒掉不带等级的包；这里也必须带。</p>
+     *
+     * <p><b>等级来源必须是菜单同步值</b>（{@code DATA_LEVEL_0 + slot}，与
+     * {@link #upgradeLabel} 同源）：本地没有权威等级，猜一个会让闸门误拒合法请求。
+     * slot 是调用方闭包里捕获的「本次构建按钮时的槽位号」（见 {@code init}）。</p>
+     *
+     * @param node 本次点击的节点（来自 {@code visibleNodes}，只用于取 id）
+     * @param slot 该节点在 {@code visibleNodes} 里的位置（不是全表下标，见 M2-020）
      */
-    private void onUpgradeClick(Upgrade node) {
+    private void onUpgradeClick(Upgrade node, int slot) {
         if (this.minecraft == null || this.minecraft.gameMode == null) {
             return;
         }
@@ -427,8 +443,11 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
         int generation = ClientTreeState.snapshot().generation();
         ResourceLocation nodeId = ResourceLocation.fromNamespaceAndPath(
                 VoidCore.MODID, node.id());
+        // 与服务端同口径的「我以为现在几级」：取菜单同步的等级槽，不做本地推算。
+        int expectedLevel = this.menu.getData(PowerCoreMenu.DATA_LEVEL_0 + slot);
         PacketDistributor.sendToServer(
-                new dev.voidcore.upgrade.net.UpgradeBuyRequestPayload(generation, nodeId));
+                new dev.voidcore.upgrade.net.UpgradeBuyRequestPayload(
+                        generation, nodeId, expectedLevel));
     }
 
     /** 按钮文案：{@code 升级 1/3}，满级显示「已满级」（等级来自 ContainerData，不本地猜）。 */

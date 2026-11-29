@@ -63,6 +63,12 @@ public final class VoidCore {
         // playToClient —— 本包只允许服务端发往客户端。
         modEventBus.addListener(UpgradeTreeSyncSender::registerPayloads);
 
+        // 购买请求通道（playToServer）—— 这次崩溃的直接修复点，缺这一行就等于
+        // 「客户端在发一个从未注册的包」，NeoForge 会在客户端发送前硬校验并抛
+        // UnsupportedOperationException（见 crash-2026-11-29_15.05.16-client.txt）。
+        // 必须是 mod 事件总线：RegisterPayloadHandlersEvent 是 IModBusEvent。
+        modEventBus.addListener(dev.voidcore.upgrade.net.UpgradeBuyRequestHandler::registerPayloads);
+
         // 同步的「发送时机」全部收敛在 UpgradeTreeSyncSender 里，这里只做挂载：
         // 玩家登录 → 发当前已发布快照；发布成功 → 由 publish 内部广播。
         NeoForge.EVENT_BUS.addListener(UpgradeTreeSyncSender::onPlayerJoin);
@@ -101,7 +107,7 @@ public final class VoidCore {
             }
         });
 
-        // S2 仪式监听：GenesisHandler 用 @EventBusSubscriber 自动挂到游戏总线，这里无需注册。
+        // S2 虚空核心合成监听：GenesisHandler 用 @EventBusSubscriber 自动挂到游戏总线，这里无需注册。
 
         // M2-013：升级节点 JSON 的启动自检。
         //

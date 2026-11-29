@@ -76,6 +76,7 @@
   "voidcore.msg.upgrade.stale": "升级树已更新，请重新打开界面后再试。",
   "voidcore.msg.upgrade.unavailable": "升级树当前不可用。",
   "voidcore.msg.upgrade.ok": "升级完成：%1$s → Lv %2$s",
+  "voidcore.msg.upgrade.blocked": "无法升级：%s",
   "voidcore.msg.panel.unbound": "这块面板还没有绑定任何发电核心：先右键一个发电核心。",
   "voidcore.msg.panel.link_broken": "绑定已失效：目标不再是发电核心，绑定已清除。",
   "gui.voidcore.cost.title": "所需材料",

@@ -359,6 +359,69 @@ class UpgradePipelineTest {
         }
     }
 
+    // ---- 5b. 时代入口豁免（只豁免时代门禁，不外溢）-----------------------------------------------
+
+    @Nested
+    @DisplayName("5b. 时代入口豁免：只豁免时代，不豁免前置")
+    class EraEntryExemption {
+
+        /** 一棵「root → a → entry(era=2, 自指入口)」的树。 */
+        private UpgradeTreeSnapshot withEntry() {
+            return snapshotOf(List.of(
+                    rootNode(),
+                    simple("a", 1, "root"),
+                    n("entry", 5, "system", "junction", "milestone",
+                            List.of("a"), List.of(), List.of(), List.of(),
+                            1, true, 2, "entry", "x")));
+        }
+
+        @Test
+        @DisplayName("era=2 的入口 + 玩家 era=1 + 前置齐 → 可购买（豁免生效）")
+        void eraEntryBuyableAtLowerEra() {
+            // 玩家仍在时代Ⅰ，但入口的 era 是 2。没有豁免时这里恒为 EraLocked，
+            // 而玩家 era 由「已解锁的最高入口」推出 → 时代Ⅱ永远进不去（死锁）。
+            UpgradePlayerState state = UpgradePlayerState.of(
+                    Map.of("root", 1, "a", 1), 1);
+            var r = UpgradeUnlockEvaluator.evaluate(withEntry(), state, "entry");
+            assertTrue(r.canPurchase(), "时代入口不该被自己要打开的门挡住，实际 " + r.blockedBy());
+        }
+
+        @Test
+        @DisplayName("入口的前置未满足 → 仍 GroupNotSatisfied（豁免不外溢）")
+        void eraEntryStillNeedsPrereqs() {
+            // 时代入口不是免费通行证：前置 a 没买时照旧拦。
+            UpgradePlayerState state = UpgradePlayerState.of(Map.of("root", 1), 1);
+            var r = UpgradeUnlockEvaluator.evaluate(withEntry(), state, "entry");
+            assertFalse(r.canPurchase(), "入口仍必须满足前置");
+            assertInstanceOf(UpgradeUnlockEvaluator.BlockReason.GroupNotSatisfied.class,
+                    r.blockedBy(), "应报前置未满足而不是时代锁，实际 " + r.blockedBy());
+        }
+
+        @Test
+        @DisplayName("普遍 era=2 非入口节点 → 仍 EraLocked（豁免不外溢到普通节点）")
+        void nonEntryStillEraLocked() {
+            UpgradeTreeSnapshot snap = snapshotOf(List.of(
+                    rootNode(),
+                    simple("a", 1, "root"),
+                    n("entry", 5, "system", "junction", "milestone",
+                            List.of("a"), List.of(), List.of(), List.of(),
+                            1, true, 2, "entry", "x"),
+                    // eraEntry 为 null：不是入口。前置挂在入口上，满足「跨代必须经入口」。
+                    n("era2_node", 6, "system", "branch", "minor_unlock",
+                            List.of("entry"), List.of(), List.of(), List.of(),
+                            1, true, 2, null, "x")));
+
+            // 状态刻意写成「entry 已买但 era 仍是 1」：这正好把「非入口节点在时代不足时
+            // 必须被拦」与「前置是否满足」解耦（与上面 eraGateBeforePrereq 同一手法）。
+            UpgradePlayerState state = UpgradePlayerState.of(
+                    Map.of("root", 1, "a", 1, "entry", 1), 1);
+            var r = UpgradeUnlockEvaluator.evaluate(snap, state, "era2_node");
+            assertFalse(r.canPurchase());
+            assertInstanceOf(UpgradeUnlockEvaluator.BlockReason.EraLocked.class, r.blockedBy(),
+                    "非入口节点不受豁免，实际 " + r.blockedBy());
+        }
+    }
+
     // ---- 6. 空前置语义 -----------------------------------------------------------------------
 
     @Nested
