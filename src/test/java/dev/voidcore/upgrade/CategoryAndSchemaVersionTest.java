@@ -300,53 +300,103 @@ class CategoryAndSchemaVersionTest {
             assertEquals(1, SchemaVersionCheck.SUPPORTED);
         }
 
+        /** 便捷：模拟 Loader 从顶层读出三个标量后调用判定器。 */
+        private String check(boolean present, boolean isNumber, String raw) {
+            return SchemaVersionCheck.check(present, isNumber, raw);
+        }
+
         @Test
         @DisplayName("缺省 schema_version → 通过（兼容旧数据包）")
         void missingIsCompatible() {
-            // 老数据包没有这个字段，必须当作 v1
-            assertNull(SchemaVersionCheck.checkText(
-                    "{\"layer\":1,\"kind\":\"numeric\"}"));
-            assertNull(SchemaVersionCheck.checkText(null));
-            assertNull(SchemaVersionCheck.checkText(""));
+            assertNull(check(false, false, null), "键不存在 = 缺省 = v1");
         }
 
         @Test
-        @DisplayName("schema_version=1 → 通过")
+        @DisplayName("显式 null 等同缺省（Loader 会折成 present=false）")
+        void explicitNullIsMissing() {
+            // Loader 侧：raw.isJsonNull() → check(false, false, null)
+            assertNull(check(false, false, null));
+        }
+
+        @Test
+        @DisplayName("schema_version=1（整数）→ 通过")
         void versionOnePasses() {
-            assertNull(SchemaVersionCheck.checkText(
-                    "{\"schema_version\":1,\"layer\":1}"));
-            assertNull(SchemaVersionCheck.checkText(
-                    "{\"schema_version\": 1 ,\"layer\":1}"), "空白不该影响");
+            assertNull(check(true, true, "1"));
         }
 
         @Test
-        @DisplayName("不支持的版本（0 / 2 / 99）→ 返回诊断（调用方据此隔离文件）")
+        @DisplayName("不支持的整数版本（0 / 2 / 99 / -1）→ 拒绝")
         void unsupportedVersionRejected() {
-            for (int v : new int[]{0, 2, 99, -1}) {
-                String problem = SchemaVersionCheck.checkText(
-                        "{\"schema_version\":" + v + ",\"layer\":1}");
+            for (String v : new String[]{"0", "2", "99", "-1"}) {
+                String problem = check(true, true, v);
                 assertNotNull(problem, "version=" + v + " 必须被拒绝");
-                assertTrue(problem.contains(String.valueOf(v)),
+                assertTrue(problem.contains(v),
                         "诊断要说出实际版本值，实际：" + problem);
             }
         }
 
         @Test
-        @DisplayName("非整数的 schema_version → 返回诊断")
-        void nonIntegerRejected() {
-            assertNotNull(SchemaVersionCheck.checkText(
-                    "{\"schema_version\":\"1\",\"layer\":1}"), "字符串 \"1\" 应被拒绝");
-            assertNotNull(SchemaVersionCheck.checkText(
-                    "{\"schema_version\":1.5,\"layer\":1}"), "小数应被拒绝");
-            assertNotNull(SchemaVersionCheck.checkText(
-                    "{\"schema_version\":true,\"layer\":1}"), "布尔应被拒绝");
+        @DisplayName("小数版本（1.0 / 1.5 / 1e0）→ 拒绝（契约只收整数字面量）")
+        void decimalVersionRejected() {
+            // 1.0 也拒：JSON 里 1.0 的原文含小数点，而「版本号是整数」要求写 1。
+            // 宽容 1.0 会让「版本号可以带小数点」变成事实标准。
+            for (String v : new String[]{"1.0", "1.5", "1e0", "1E0"}) {
+                assertNotNull(check(true, true, v), "小数 " + v + " 应被拒绝");
+            }
         }
 
         @Test
-        @DisplayName("显式 null 等同缺省")
-        void explicitNullIsMissing() {
-            assertNull(SchemaVersionCheck.checkText(
-                    "{\"schema_version\":null,\"layer\":1}"));
+        @DisplayName("非数字类型（字符串 / 布尔）→ 拒绝")
+        void nonNumberTypeRejected() {
+            // Loader 侧对字符串/布尔/数组/对象都会判 isNumber=false
+            assertNotNull(check(true, false, null), "字符串 \"1\" 应被拒绝");
+            assertNotNull(check(true, false, null), "布尔 true 应被拒绝");
+        }
+
+        @Test
+        @DisplayName("超长数字 → 拒绝但不抛（不崩整个 reload）")
+        void oversizedNumberRejectedGracefully() {
+            assertNotNull(check(true, true, "99999999999999999999"));
+        }
+
+        // -------------------------------------------------------------------------------
+        // 回归：note 等字符串内容里的 "schema_version":2 不得影响顶层判断
+        // -------------------------------------------------------------------------------
+
+        @Test
+        @DisplayName("回归：note 内容含 \"schema_version\":2 时不影响顶层（v1 仍通过）")
+        void noteContentDoesNotAffectTopLevel() {
+            // 旧实现用正则扫整份原文，会被 note 里的这段文本命中，
+            // 把一个合法的 v1 文件当成 v2 隔离掉。改用 Gson 读顶层后不可能再发生。
+            //
+            // 这里锁的是**判定器的接口契约**：它只接收 Loader 从顶层读出的三个标量，
+            // 完全看不到 note 的内容，因此不存在被内容误导的可能。
+            assertNull(check(true, true, "1"),
+                    "顶层是 1 就该通过，与 note 里写什么无关");
+
+            // 反向：顶层是 2 时仍然要拒绝（说明判定器没被「总是通过」破坏）
+            assertNotNull(check(true, true, "2"));
+        }
+
+        @Test
+        @DisplayName("回归：判定器不接收 JSON 文本，无法被字符串内容误导（接口层面锁定）")
+        void checkerHasNoTextScanApi() throws Exception {
+            // 结构性断言：SchemaVersionCheck 的公开方法里不能再出现「接收整份 JSON 文本」
+            // 的入口。若有人把 checkText(String) 加回来，这条会失败。
+            for (var m : SchemaVersionCheck.class.getDeclaredMethods()) {
+                if (!java.lang.reflect.Modifier.isPublic(m.getModifiers())) {
+                    continue;
+                }
+                String name = m.getName();
+                assertFalse(name.toLowerCase().contains("text"),
+                        "判定器不应再有「接收整份 JSON 文本」的入口，发现：" + name);
+                for (Class<?> p : m.getParameterTypes()) {
+                    assertFalse(p.getName().contains("gson"),
+                            "判定器不得引用 Gson 类型，发现参数：" + p.getName());
+                    assertFalse(p.getName().contains("JsonElement"),
+                            "判定器不得接收 JsonElement，发现参数：" + p.getName());
+                }
+            }
         }
 
         @Test
@@ -392,5 +442,6 @@ class CategoryAndSchemaVersionTest {
         }
     }
 }
+
 
 

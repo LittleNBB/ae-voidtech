@@ -9,6 +9,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
 
+import org.jetbrains.annotations.Nullable;
+
 import dev.voidcore.VoidCore;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
@@ -93,7 +95,12 @@ public final class UpgradeNodeLoader
                 // M2-060：schema_version 是**文件格式元数据**，在进入 model 之前处理。
                 // 用户裁决：不进入 UpgradeNode、不参与网络同步、当前不做迁移系统。
                 // 缺省按 1 解析（兼容所有既有数据包）；不支持的版本隔离该文件并报告。
-                String versionProblem = SchemaVersionCheck.checkText(json.toString());
+                //
+                // M2-060 追加修正：这里的 Gson 解析是**唯一真的解析 JSON 的地方**。
+                // 绝不再用正则扫原文 —— 那会被 note 等字符串**内容**里的同样文本
+                // 误命中（例如 note 写着 `"schema_version":2 表示新格式` 时，
+                // 一个合法的 v1 文件会被错误隔离）。
+                String versionProblem = checkSchemaVersion(json);
                 if (versionProblem != null) {
                     problems.add(file + "：" + versionProblem);
                     continue;   // 隔离该文件：不进入 nodes，其余节点照常加载
@@ -112,6 +119,49 @@ public final class UpgradeNodeLoader
         }
 
         return new Prepared(List.copyOf(nodes), List.copyOf(problems));
+    }
+
+    /**
+     * 从**已解析**的 JSON 里读顶层 {@code schema_version}，交给纯 JDK 判定器。
+     *
+     * <h2>为什么需要这一层</h2>
+     * <p>{@link SchemaVersionCheck} 必须是纯 JDK（{@code test} 源集零 Gson），
+     * 所以它不能接收 {@code JsonElement}。但「是不是数字」「原始文本是什么」
+     * 只有真正的 JSON 解析器才知道。于是职责这样切：</p>
+     * <ul>
+     *   <li><b>本方法（Loader 侧，可用 Gson）</b>：只看顶层对象的那一个键，
+     *       读出「存在性 / 是否数字 / 原始文本」三个标量；</li>
+     *   <li><b>{@link SchemaVersionCheck#check}</b>：只做判定，不解析。</li>
+     * </ul>
+     *
+     * <h2>为什么不用正则扫原文（上一版的缺陷）</h2>
+     * <p>旧实现 {@code checkText(json.toString())} 在整份文本里找
+     * {@code "schema_version"\s*:\s*<标量>}。若某个节点的 {@code note} 内容写着
+     * {@code 说明："schema_version":2 表示新格式}，正则就会命中那一段，
+     * 把一个合法的 v1 文件当成 v2 隔离掉。**解析必须交给 JSON 解析器**，
+     * 正则做不到「这是键还是字符串内容」的区分。</p>
+     *
+     * <p><b>只读顶层</b>：{@code json.getAsJsonObject().get(FIELD)} 只看当前对象，
+     * 不会下钻到 {@code prerequisites} / {@code effects} 等嵌套结构里。</p>
+     *
+     * @return {@code null} = 通过；非 null = 诊断（调用方隔离该文件）
+     */
+    @Nullable
+    private static String checkSchemaVersion(JsonElement json) {
+        if (json == null || !json.isJsonObject()) {
+            // 顶层不是对象：不抢答，交给 Codec 报它自己的结构性错误。
+            return null;
+        }
+        JsonElement raw = json.getAsJsonObject().get(SchemaVersionCheck.FIELD);
+        if (raw == null || raw.isJsonNull()) {
+            // 键不存在，或显式 null → 都等同「缺省」，走 present=false
+            return SchemaVersionCheck.check(false, false, null);
+        }
+        boolean isNumber = raw.isJsonPrimitive() && raw.getAsJsonPrimitive().isNumber();
+        // getAsString() 对数字返回它的 JSON 原文（1.5 → "1.5"，1 → "1"），
+        // 正是判定「整数还是小数」所需。非数字类型不需要文本。
+        String rawText = isNumber ? raw.getAsString() : null;
+        return SchemaVersionCheck.check(true, isNumber, rawText);
     }
 
     /**
