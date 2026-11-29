@@ -139,129 +139,169 @@ class CoreMathTest {
     // ---- 3. tick() 联系度增长 -------------------------------------------------------
 
     @Nested
-    @DisplayName("3. tick() 联系度增长（低速几乎不涨 / 满速增长 / 断料衰减）")
+    @DisplayName("3. tick() 联系度追随目标（2026-11-29 对数模型）")
     class ContactGrowth {
 
-        @Test
-        @DisplayName("低速投料：bandwidth=10 时投 1/tick，speedRatio=0.001，contact 不升反降")
-        void lowSpeedFeedingBarelyGrows() {
-            // bandwidthLevel=9 → bandwidth = 1 + 1×9 = 10
-            // ema    = 0×(99/100) + 1×(1/100) = 0.01
-            // speed  = clamp01(0.01 / 10)      = 0.001
-            // gain   = 0.0025 × 1 × 0.001      = 2.5e-6
-            // decay  = 0.0002 × (1 - 0.001)    = 1.9998e-4   ← 衰减比增益大将近 100 倍
-            // contact= clamp01(0.5 + 2.5e-6 - 1.9998e-4) = 0.49980252
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.5D, 0.0D, 9, 0), 1, defaults());
-            assertEquals(0.01D, r.emaRate(), D, "1/100 的 EMA 权重应给出 0.01");
-            assertEquals(0.001D, r.speedRatio(), D, "0.01 / 10 = 0.001");
-            assertEquals(0.49980252D, r.contact(), D,
-                    "低速投料时衰减压过增益，联系度应下降——这就是「不看输入量看输入速度」");
-            assertTrue(r.contact() < 0.5D, "低速投料不得让联系度上升");
+        /**
+         * 新模型的默认参数：qReference=64、logBend=10、riseMin=0.005、riseTicks=200、
+         * decayTicks=20000。与 {@code VoidCoreConfig} 的默认值一致。
+         */
+        private VoidCoreConfig.Params logParams(double bandwidthBase, double bandwidthPerLevel,
+                                               int emaWindow) {
+            return new VoidCoreConfig.Params(1.0D, 256.0D, 2.0D, 0.5D,
+                    bandwidthBase, bandwidthPerLevel, 0.0025D, 0.0002D, emaWindow,
+                    64.0D, 10.0D, 1.0D, 0.005D, 200, 20000);
         }
 
         @Test
-        @DisplayName("满速投料：同一 tick 投满带宽(10)，contact 上升")
-        void fullSpeedFeedingGrows() {
-            // ema = 0×0.99 + 10×0.01 = 0.1；speed = 0.1/10 = 0.01
-            // gain = 0.0025×10×0.01 = 2.5e-4；decay = 0.0002×0.99 = 1.98e-4
-            // contact = 0.5 + 2.5e-4 - 1.98e-4 = 0.500052
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.5D, 0.0D, 9, 0), 10, defaults());
-            assertEquals(0.1D, r.emaRate(), D);
-            assertEquals(0.01D, r.speedRatio(), D);
-            assertEquals(0.500052D, r.contact(), D, "满速投料时增益压过衰减，联系度应上升");
-            assertTrue(r.contact() > 0.5D, "满速投料必须让联系度上升");
+        @DisplayName("低速投料也能建立联系度（旧模型的死区已消除）")
+        void lowSpeedStillGrows() {
+            // 旧模型在「喂 1/tick、带宽 10」下净增益为负、contact 恒 0（死区）。
+            // 新模型给出正 target，从 0 开始会往上走。
+            //
+            // ⚠ 起点必须是 0：若从 0.5 开始而 target 只有 0.347（qReference=100 时喂 1/tick），
+            // 那就变成「下降」而不是「上升」，测的东西完全不同。
+            VoidCoreConfig.Params p = logParams(100.0D, 0.0D, 100);
+            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 0.0D, 0, 0), 1, p, 1L);
+            assertTrue(r.targetContact() > 0.0D,
+                    "任何 Q>0 都应给出正的目标联系度，实际=" + r.targetContact());
+            assertTrue(r.contact() > 0.0D,
+                    "新模型下低速投料应能把联系度从 0 推上去，实际=" + r.contact());
+            assertEquals(r.targetContact(), Math.max(r.contact(), r.targetContact()), D,
+                    "上升应朝 target 走，不得越过它");
         }
 
         @Test
-        @DisplayName("投料量 10 倍 → 增益 100 倍（gain 被 consumed 与 speedRatio 双重加权）")
-        void gainIsQuadraticInConsumedBelowSaturation() {
-            // speedRatio 与 consumed 成正比，gain = gainPerUnit × consumed × speedRatio，
-            // 所以在未饱和区间投入翻 10 倍，增益翻 100 倍。（同一 EMA 窗口、同一初始状态的下界估计。）
-            double slow = CoreMath.tick(new CoreMath.State(0.0D, 0.0D, 9, 0), 1, noDecay()).speedRatio();
-            double fast = CoreMath.tick(new CoreMath.State(0.0D, 0.0D, 9, 0), 10, noDecay()).speedRatio();
-            assertEquals(0.001D, slow, D);
-            assertEquals(0.01D, fast, D);
-            // 由 speedRatio 反推的 gain 之比：
-            double slowGain = 0.0025D * 1 * slow;
-            double fastGain = 0.0025D * 10 * fast;
-            assertEquals(100.0D, fastGain / slowGain, 1.0E-6D,
-                    "投料量 10 倍应带来 100 倍联系度增益（双重加权）");
+        @DisplayName("无输入 → target=0（C=0 ⇒ P=0 的要求）")
+        void zeroInputGivesZeroTarget() {
+            VoidCoreConfig.Params p = logParams(1.0D, 1.0D, 100);
+            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 0.0D, 0, 0), 0, p, 1L);
+            assertEquals(0.0D, r.targetContact(), D, "无输入时目标联系度必须是 0");
         }
 
         @Test
-        @DisplayName("零投料：speedRatio=0，contact 按 contactDecayPerTick 全额衰减")
-        void zeroFeedingDecays() {
-            // ema = 0；speed = 0；gain = 0；decay = 0.0002×(1-0) = 0.0002
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.5D, 0.0D, 0, 0), 0, defaults());
-            assertEquals(0.0D, r.speedRatio(), D, "断料时速度比为 0");
-            assertEquals(0.4998D, r.contact(), D, "0.5 - 0.0002 全额衰减");
+        @DisplayName("喂到 qReference 时 target 饱和到 C_max")
+        void reachesMaxAtReference() {
+            VoidCoreConfig.Params p = logParams(64.0D, 0.0D, 1);
+            // emaWindow=1 → ema 立即等于本 tick 输入；喂 64/tick 正好是 qReference
+            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 0.0D, 0, 0), 64, p, 1L);
+            assertEquals(1.0D, r.targetContact(), D,
+                    "喂到 qReference 时对数曲线应饱和到 C_max");
         }
 
         @Test
-        @DisplayName("断料但仍有速度惯性：ema=10 时 decay 只有 2e-6（是冷启动的 1/100）")
-        void decayScalesWithLackOfSpeed() {
-            // ema = 10×0.99 + 0 = 9.9；speed = 9.9/10 = 0.99；decay = 0.0002 × 0.01 = 2e-6
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.5D, 10.0D, 9, 0), 0, defaults());
-            assertEquals(9.9D, r.emaRate(), D);
-            assertEquals(0.99D, r.speedRatio(), D);
-            assertEquals(0.499998D, r.contact(), 1.0E-8D,
-                    "惯性还在时几乎不衰减：0.5 - 2e-6");
-            // 与冷启动的 2e-4 衰减对比，正好差 100 倍
-            double cold = CoreMath.tick(new CoreMath.State(0.5D, 0.0D, 9, 0), 0, defaults()).contact();
-            double warm = r.contact();
-            assertEquals(100.0D, (0.5D - cold) / (0.5D - warm), 0.01D,
-                    "冷启动衰减应是热状态的 100 倍");
+        @DisplayName("超过 qReference 也不会超出 C_max")
+        void clampsAboveReference() {
+            // 带宽必须足够大，否则 effectiveQ 被压到 bandwidth，测不到「超过 qReference」。
+            VoidCoreConfig.Params p = logParams(1.0E9D, 0.0D, 1);
+            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 0.0D, 0, 0),
+                    1_000_000, p, 1L);
+            assertEquals(1.0D, r.targetContact(), D, "天文级输入也只能到 C_max");
+            assertTrue(r.contact() <= 1.0D, "contact 不得越过上界");
         }
 
         @Test
-        @DisplayName("速度比逐步趋近 1 且单调不减：持续满速投料 2000 tick")
-        void speedRatioConvergesToOne() {
-            VoidCoreConfig.Params p = defaults();
-            CoreMath.State state = new CoreMath.State(0.0D, 0.0D, 9, 0);
-            double prevRatio = -1.0D;
-            double prevContact = -1.0D;
-            for (int i = 0; i < 2000; i++) {
-                CoreMath.Result r = CoreMath.tick(state, 10, p); // 10 = bandwidth
-                assertTrue(r.speedRatio() >= prevRatio, "速度比必须单调不减，tick=" + i);
-                assertTrue(r.contact() >= prevContact, "持续满速投料时联系度必须单调不减，tick=" + i);
-                prevRatio = r.speedRatio();
-                prevContact = r.contact();
-                state = new CoreMath.State(r.contact(), r.emaRate(), 9, 0);
+        @DisplayName("上升速率有下限：小差距时按 riseMin 走")
+        void riseUsesFloorForSmallGaps() {
+            VoidCoreConfig.Params p = logParams(1.0D, 1.0D, 100);
+            // gap 很小 ⇒ gap/200 < 0.005 ⇒ 用下限 0.005
+            double step = CoreMath.riseStep(0.001D, p);
+            assertEquals(0.005D, step, D, "小差距时必须用最低速率 0.005");
+        }
+
+        @Test
+        @DisplayName("上升速率上不封顶：大差距时加速，且总在 200 tick 内到位")
+        void riseAcceleratesForLargeGaps() {
+            VoidCoreConfig.Params p = logParams(1.0D, 1.0D, 100);
+            // gap = 5.0 ⇒ step = max(0.005, 5/200) = 0.025（是下限的 5 倍）
+            double step = CoreMath.riseStep(5.0D, p);
+            assertEquals(0.025D, step, D,
+                    "大差距必须加速：gap=5 时步长应为 0.025 而不是 0.005");
+            // 无论 gap 多大，所需 tick 恒 ≤ 200
+            for (double gap : new double[]{0.01D, 1.0D, 5.0D, 100.0D}) {
+                double s = CoreMath.riseStep(gap, p);
+                assertTrue(gap / s <= 200.0D + 1.0E-9D,
+                        "gap=" + gap + " 的上升时间必须 ≤ 200 tick，实际=" + (gap / s));
             }
-            assertTrue(prevRatio > 0.999D, "2000 tick 后速度比应趋近 1，实际=" + prevRatio);
-            assertEquals(1.0D, prevContact, D, "持续满速投料应把联系度顶到 1");
+        }
+
+        @Test
+        @DisplayName("断料后按 decayTicks 线性下降，不是瞬间归零")
+        void zeroInputDecaysLinearly() {
+            VoidCoreConfig.Params p = logParams(1.0D, 1.0D, 1);
+            // 从 0.5 开始断料，走 half of decayTicks → 应降到约一半
+            CoreMath.Result half = CoreMath.tick(
+                    new CoreMath.State(0.5D, 0.0D, 0, 0, 0L, 0.5D), 0, p, 10_000L);
+            assertEquals(0.25D, half.contact(), 1.0E-4D,
+                    "走了 10000/20000 = 一半，应从 0.5 降到 0.25");
+            // 走满 decayTicks → 精确到达 0
+            CoreMath.Result done = CoreMath.tick(
+                    new CoreMath.State(0.5D, 0.0D, 0, 0, 0L, 0.5D), 0, p, 20_000L);
+            assertEquals(0.0D, done.contact(), D, "走满 decayTicks 必须精确到达目标");
+        }
+
+        @Test
+        @DisplayName("下降中恢复供料 → 立即转为上升（不残留衰减进度）")
+        void recoversFromDecay() {
+            VoidCoreConfig.Params p = logParams(64.0D, 0.0D, 1);
+            // 若持续断料会降到 0.25 左右，但这里给了满速输入
+            CoreMath.Result r = CoreMath.tick(
+                    new CoreMath.State(0.5D, 64.0D, 0, 0, 0L, 0.5D), 64, p, 10_000L);
+            assertTrue(r.contact() > 0.5D,
+                    "恢复供料后应立即上升，实际=" + r.contact());
+            assertEquals(-1L, r.decayStartTick(), "上升时必须清掉下降进度");
+        }
+
+        @Test
+        @DisplayName("持续满速投料 2000 tick：联系度单调不减并趋近目标")
+        void longRunConverges() {
+            VoidCoreConfig.Params p = logParams(64.0D, 0.0D, 100);
+            CoreMath.State state = CoreMath.State.initial();
+            double prevContact = -1.0D;
+            long t = 0L;
+            for (int i = 0; i < 2000; i++) {
+                CoreMath.Result r = CoreMath.tick(state, 64, p, ++t);
+                assertTrue(r.contact() >= prevContact,
+                        "持续满速投料时联系度必须单调不减，tick=" + i);
+                prevContact = r.contact();
+                state = new CoreMath.State(r.contact(), r.emaRate(), 0, 0,
+                        r.decayStartTick(), r.decayFromContact());
+            }
+            assertEquals(1.0D, prevContact, 1.0E-3D,
+                    "喂满 qReference 2000 tick 后应接近 C_max，实际=" + prevContact);
         }
 
         @Test
         @DisplayName("emaWindowTicks 被夹到 ≥1：window=0 时 ema 等于本 tick 吞噬量")
         void emaWindowIsClampedToOne() {
-            VoidCoreConfig.Params p = params(1.0D, 256.0D, 2.0D, 0.5D,
-                    1.0D, 1.0D, 0.0025D, 0.0002D, 0);
+            VoidCoreConfig.Params p = logParams(1.0D, 1.0D, 0);
             // window = max(1, 0) = 1 → k = 1.0 → ema = 5×0 + 3×1 = 3
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 5.0D, 0, 0), 3, p);
+            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 5.0D, 0, 0), 3, p, 1L);
             assertEquals(3.0D, r.emaRate(), D,
                     "窗口为 0 时不得出现除零，应退化为「完全跟随本 tick」");
         }
 
         @Test
-        @DisplayName("emaWindowTicks=5 时 k=0.2：ema = 5×0.8 + 3×0.2 = 4.6")
+        @DisplayName("emaWindowTicks=5 时 k=0.2：ema = 5×0.8 + 3×0.2 = 4.6（EMA 先于带宽封顶）")
         void emaWindowWeightIsOneOverWindow() {
-            VoidCoreConfig.Params p = params(1.0D, 256.0D, 2.0D, 0.5D,
-                    1.0D, 1.0D, 0.0025D, 0.0002D, 5);
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 5.0D, 0, 0), 3, p);
-            assertEquals(4.6D, r.emaRate(), D);
+            VoidCoreConfig.Params p = logParams(1.0D, 1.0D, 5);
+            // 这里故意让 consumed(3) > bandwidth(1)：
+            // EMA 描述的是「观测到的喂料速度」，不该被带宽压低；带宽只在后面封顶有效输入。
+            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 5.0D, 0, 0), 3, p, 1L);
+            assertEquals(4.6D, r.emaRate(), D,
+                    "ema = 5×0.8 + 3×0.2 = 4.6；若先夹带宽会得到 4.2（错）");
         }
 
         @Test
         @DisplayName("负投料被当作 0（调用方传错也不得让 ema 变负）")
         void negativeConsumedTreatedAsZero() {
-            // bandwidthLevel=9 → bandwidth=10，避免 4.95 撞上 speedRatio 的 1.0 上限而看不出差别。
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.5D, 5.0D, 9, 0), -5, defaults());
+            VoidCoreConfig.Params p = logParams(1.0D, 1.0D, 100);
+            // bandwidthLevel=9 → bandwidth=10
+            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.5D, 5.0D, 9, 0), -5, p, 1L);
             assertEquals(4.95D, r.emaRate(), D, "ema = 5×0.99 + 0×0.01 = 4.95");
-            assertEquals(0.495D, r.speedRatio(), D, "4.95 / 10 = 0.495");
             assertTrue(r.emaRate() >= 0.0D, "ema 不得为负");
             // 与「投 0」逐位等价：负数是被 max(0, ·) 吃掉，不是被特殊处理
-            CoreMath.Result zero = CoreMath.tick(new CoreMath.State(0.5D, 5.0D, 9, 0), 0, defaults());
+            CoreMath.Result zero = CoreMath.tick(new CoreMath.State(0.5D, 5.0D, 9, 0), 0, p, 1L);
             assertEquals(zero, r, "负投料必须与零投料完全等价");
         }
     }
@@ -275,11 +315,14 @@ class CoreMathTest {
         @Test
         @DisplayName("天文级投料也不能让 contact 超过 1")
         void hugeInputClampsToOne() {
-            // ema = 1e6×0.01 = 10000；speed = clamp01(10000/1) = 1
-            // gain = 0.0025 × 1e6 × 1 = 2500；decay = 0
-            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 0.0D, 0, 0), 1_000_000, defaults());
-            assertEquals(1.0D, r.contact(), D, "增益 2500 必须被夹到 1");
-            assertTrue(r.contact() <= 1.0D, "contact 不得越过上界");
+            // 新模型：target 被 C_max 夹住，contact 追随时也被夹住。
+            // bandwidthBase 给大值，否则 effectiveQ 会被带宽压到 1，测不出饱和。
+            VoidCoreConfig.Params p = new VoidCoreConfig.Params(1.0D, 256.0D, 2.0D, 0.5D,
+                    1.0E9D, 0.0D, 0.0025D, 0.0002D, 1,
+                    64.0D, 10.0D, 1.0D, 0.005D, 200, 20000);
+            CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 0.0D, 0, 0), 1_000_000, p, 1L);
+            assertEquals(1.0D, r.targetContact(), D, "天文级输入的目标也只能到 C_max");
+            assertTrue(r.contact() <= 1.0D, "contact 不得越过上界，实际=" + r.contact());
         }
 
         @Test
@@ -293,7 +336,7 @@ class CoreMathTest {
         @DisplayName("contact 不得下穿 0：断料且初始为 0 时仍为 0")
         void contactNeverGoesNegative() {
             CoreMath.Result r = CoreMath.tick(new CoreMath.State(0.0D, 0.0D, 0, 0), 0, defaults());
-            assertEquals(0.0D, r.contact(), D, "0 - 0.0002 必须被夹到 0，不能变成负数");
+            assertEquals(0.0D, r.contact(), D, "目标为 0 且当前为 0 时必须保持 0");
         }
 
         @Test
@@ -306,13 +349,19 @@ class CoreMathTest {
         @Test
         @DisplayName("持续断料能把联系度衰减到 0 并停在那里")
         void prolongedIdleDrivesContactToZero() {
-            VoidCoreConfig.Params p = defaults();
+            // 新模型：从 0.5 断料，按 decayTicks=20000 线性下降 → 20001 tick 后精确到 0。
+            VoidCoreConfig.Params p = new VoidCoreConfig.Params(1.0D, 256.0D, 2.0D, 0.5D,
+                    1.0D, 1.0D, 0.0025D, 0.0002D, 100,
+                    64.0D, 10.0D, 1.0D, 0.005D, 200, 20000);
             CoreMath.State state = new CoreMath.State(0.5D, 0.0D, 0, 0);
-            for (int i = 0; i < 10_000; i++) {
-                CoreMath.Result r = CoreMath.tick(state, 0, p);
-                state = new CoreMath.State(r.contact(), r.emaRate(), 0, 0);
+            long t = 0L;
+            for (int i = 0; i < 21_000; i++) {
+                CoreMath.Result r = CoreMath.tick(state, 0, p, ++t);
+                state = new CoreMath.State(r.contact(), r.emaRate(), 0, 0,
+                        r.decayStartTick(), r.decayFromContact());
             }
-            assertEquals(0.0D, state.contact(), D, "0.5 / 0.0002 = 2500 tick 后应归零");
+            assertEquals(0.0D, state.contact(), D,
+                    "断料超过 decayTicks(20000) 后应精确归零，实际=" + state.contact());
         }
     }
 
@@ -515,7 +564,10 @@ class CoreMathTest {
         @Test
         @DisplayName("陷阱复现：Math.max(0.0, NaN) 是 NaN，且若进 tick 会永久锁死 contact")
         void nanEmaRatePoisonsTickPermanently() {
-            VoidCoreConfig.Params p = defaults();
+            // 用 qReference=1 让「喂 1/tick」就能打满目标，这样对照组的差异最明显。
+            VoidCoreConfig.Params p = new VoidCoreConfig.Params(1.0D, 256.0D, 2.0D, 0.5D,
+                    1.0D, 1.0D, 0.0025D, 0.0002D, 100,
+                    1.0D, 10.0D, 1.0D, 0.005D, 200, 20000);
 
             // ① 复现旧清洗的失效：Math.max(0.0, NaN) == NaN，而不是 0。
             double naive = Math.max(0.0D, Double.NaN);
@@ -523,9 +575,11 @@ class CoreMathTest {
 
             // ② 若不清洗直接进 tick，NaN 会沿 EMA 永久传播。
             CoreMath.State poisoned = new CoreMath.State(0.0D, naive, 0, 0);
+            long t = 0L;
             for (int i = 0; i < 500; i++) {
-                CoreMath.Result r = CoreMath.tick(poisoned, 1, p); // 1 = bandwidth，满速
-                poisoned = new CoreMath.State(r.contact(), r.emaRate(), 0, 0);
+                CoreMath.Result r = CoreMath.tick(poisoned, 1, p, ++t);
+                poisoned = new CoreMath.State(r.contact(), r.emaRate(), 0, 0,
+                        r.decayStartTick(), r.decayFromContact());
             }
             assertTrue(Double.isNaN(poisoned.emaRate()),
                     "未清洗的 NaN ema 在 tick 中永久滞留");
@@ -533,9 +587,11 @@ class CoreMathTest {
 
             // ③ 对照：健康状态同样投料 500 tick 能涨到接近 1。
             CoreMath.State healthy = new CoreMath.State(0.0D, 0.0D, 0, 0);
+            t = 0L;
             for (int i = 0; i < 500; i++) {
-                CoreMath.Result r = CoreMath.tick(healthy, 1, p);
-                healthy = new CoreMath.State(r.contact(), r.emaRate(), 0, 0);
+                CoreMath.Result r = CoreMath.tick(healthy, 1, p, ++t);
+                healthy = new CoreMath.State(r.contact(), r.emaRate(), 0, 0,
+                        r.decayStartTick(), r.decayFromContact());
             }
             assertTrue(healthy.contact() > 0.9D,
                     "健康状态 500 tick 后 contact 应接近 1，实际=" + healthy.contact()

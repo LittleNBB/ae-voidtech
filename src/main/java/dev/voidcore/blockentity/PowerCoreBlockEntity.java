@@ -70,6 +70,10 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     private static final String NBT_CONTACT = "contact";
     private static final String NBT_EMA = "ema";
     private static final String NBT_WASTE = "waste";
+    /** 联系度下降的起始 tick；缺失或 -1 表示没有下降在进行（旧存档兼容）。 */
+    private static final String NBT_CONTACT_DECAY_START = "contactDecayStart";
+    /** 联系度下降的起点值；与 {@link #NBT_CONTACT_DECAY_START} 配对。 */
+    private static final String NBT_CONTACT_DECAY_FROM = "contactDecayFrom";
     /**
      * 旧格式等级键（M2-006 迁移前）：值是按下标排列的 {@code int[]}。
      *
@@ -130,6 +134,29 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     private double contact;
     private double emaRate;
     private double wasteAccum;
+
+    /**
+     * 下降进度：本次下降的起始 tick；{@code -1} = 没有下降在进行。
+     *
+     * <p><b>为什么要存它</b>：联系度下降是「从当前值重启完整 1000 秒的线性下降」，
+     * 不是一个固定斜率。不记住起点，每 tick 都会重新以「当前值」为起点、
+     * 从 elapsed=0 开始算，结果就是<b>永远降不完</b>（每 tick 只走 1/20000 的一小步，
+     * 但起点也在变，二者抵消）。</p>
+     *
+     * <p>存档地址见 {@code NBT_CONTACT_DECAY_START}。</p>
+     */
+    private long contactDecayStartTick = -1L;
+
+    /**
+     * 本次下降起始时的联系度。与 {@link #contactDecayStartTick} 配对使用。
+     *
+     * <p>没有下降时为 0。存它是为了让「下降目标变了」时能<b>从原起点</b>重算，
+     * 而不是从当前值重新开始 —— 后者会让频繁波动的供料把衰减永久拖住。</p>
+     */
+    private double contactDecayFrom;
+
+    /** 本 tick 的目标联系度，仅供 GUI 诊断（不进存档）。 */
+    private double lastTargetContact;
 
     /**
      * FE 缓冲（§5.7 / M2-001-B）。
@@ -293,26 +320,34 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         int outputLevel = UpgradeTree.levelOf(this.levels, UpgradeTree.OUTPUT);
 
         // ---- 统一吞噬结算（防双倍消耗）：所有供给通道共用**同一个**吞吐额度。----
-        // ① 本 tick 吞吐额度（个/tick，向下取整）。
-        int throughput = (int) Math.floor(CoreMath.bandwidth(params, bandwidthLevel));
+        //
+        // ① 本 tick 吞吐额度（个/tick）。
+        //    ⚠ 旧实现是 `(int) Math.floor(bandwidth)` —— 带宽 < 1 时吞吐变成 0，
+        //    核心一粒料都不吃，玩家看到的是「料塞进槽里永远不动」。而且 floor 让
+        //    带宽的小数部分被无条件丢弃，与「带宽是连续量」的设计冲突。
+        //    现在保留 double，四个通道按 double 额度分配，各自向下取整到整数物品
+        //    （物品不能吃半个），多出来的小数额度留给后面的通道 —— 总额度仍然不超。
+        double throughput = CoreMath.bandwidth(params, bandwidthLevel);
         // ② 先从输入槽吞噬（外部管道推送 + 玩家右键进来的）。
-        int fromInput = consumeFromInputSlot(throughput);
+        int fromInput = consumeFromInputSlot((int) Math.floor(throughput));
         // ③ M2-001-C2：流体与化学品各自排队领取**剩余**额度，按固定优先级串行扣减：
         //    物品 → 流体 → 化学品 → AE。阶梯式扣减保证 Σ 用量 <= throughput（见各方法注释）。
-        int afterItems = Math.max(0, throughput - fromInput);
-        int fromFluid = consumeFromFluid(afterItems);
-        int afterFluid = Math.max(0, afterItems - fromFluid);
-        int fromChemical = consumeFromChemical(afterFluid);
-        int afterChemical = Math.max(0, afterFluid - fromChemical);
-        int fromAe = extractFromAe(afterChemical);
+        double afterItems = Math.max(0.0D, throughput - fromInput);
+        int fromFluid = consumeFromFluid((int) Math.floor(afterItems));
+        double afterFluid = Math.max(0.0D, afterItems - fromFluid);
+        int fromChemical = consumeFromChemical((int) Math.floor(afterFluid));
+        double afterChemical = Math.max(0.0D, afterFluid - fromChemical);
+        int fromAe = extractFromAe((int) Math.floor(afterChemical));
         // ④ 合并结算：每条通道拿到的额度都是「前面扣完的剩余量」，
         //    所以 consumed <= throughput 恒成立（递推，无需再夹一次）。
-        int consumed = fromInput + fromFluid + fromChemical + fromAe;
+        double consumed = fromInput + fromFluid + fromChemical + fromAe;
 
         CoreMath.Result out = CoreMath.tick(
-                new CoreMath.State(this.contact, this.emaRate, bandwidthLevel, outputLevel),
+                new CoreMath.State(this.contact, this.emaRate, bandwidthLevel, outputLevel,
+                        this.contactDecayStartTick, this.contactDecayFrom),
                 consumed,
-                params);
+                params,
+                this.level.getGameTime());
 
         double prevContact = this.contact;
 
@@ -322,6 +357,10 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         this.lastAePerTick = out.aePerTick();
         this.lastSpeedRatio = out.speedRatio();
         this.lastBandwidth = CoreMath.bandwidth(params, bandwidthLevel);
+        // 下降进度必须跟着状态走，否则每次 tick 都会「重启 1000 秒」，永远降不完。
+        this.contactDecayStartTick = out.decayStartTick();
+        this.contactDecayFrom = out.decayFromContact();
+        this.lastTargetContact = out.targetContact();
 
         // ---- 第 10 步：输出（§5.6 / §5.7 / FE_OUTPUT_DESIGN §5.1 互斥矩阵）----
         // 不变式 1（单一能量源）：`ae` 是 CoreMath 给出的唯一产能量，本 tick **只流向一个出口**。
@@ -777,6 +816,10 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         tag.putDouble(NBT_CONTACT, this.contact);
         tag.putDouble(NBT_EMA, this.emaRate);
         tag.putDouble(NBT_WASTE, this.wasteAccum);
+        // 下降进度也要存档：不存的话重进世界会让「进行中的 1000 秒衰减」从头重来，
+        // 玩家反复退出重进就能把联系度永久钉高（等于绕过衰减机制）。
+        tag.putLong(NBT_CONTACT_DECAY_START, this.contactDecayStartTick);
+        tag.putDouble(NBT_CONTACT_DECAY_FROM, this.contactDecayFrom);
         // M2-006：存档迁移。只写新格式 "upg2"（契约 §2.5），且**并进** BE 的 tag 而不是覆盖 ——
         // UpgradeLevels.save() 返回的是「只含 upg2 一个键的独立 tag」，直接 tag.put(...) 会
         // 覆盖不了别的键，但这里仍按「逐键并入」的写法，保证 save() 未来多加键时自动跟进。
@@ -804,12 +847,16 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     public void loadTag(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadTag(tag, registries);
         // 损坏/被改过的存档也不能把 NaN 或负值带进公式（CoreMath 的边界假设）。
-        this.contact = CoreMath.clamp01(tag.getDouble(NBT_CONTACT));
-        // NaN 清洗必须显式判 isNaN：Math.max(0.0, NaN) 返回的是 NaN 而不是 0（IEEE 754），
+        this.contact = CoreMath.clamp01(tag.getDouble(NBT_CONTACT));        // NaN 清洗必须显式判 isNaN：Math.max(0.0, NaN) 返回的是 NaN 而不是 0（IEEE 754），
         // 单靠 Math.max 挡不住损坏存档。ema 一旦是 NaN 会沿 EMA 递推永久污染，
         // 表现为「玩家一直投料但联系度永远停在 0」且不自愈。
         this.emaRate = sanitizeNonNegative(tag.getDouble(NBT_EMA));
         this.wasteAccum = sanitizeNonNegative(tag.getDouble(NBT_WASTE));
+        // 联系度下降进度（旧存档没有这两个键 → 读成 -1 / 0，即「没有下降在进行」，
+        // 这与旧版的语义一致：旧版没有下降进度这个概念）。
+        this.contactDecayStartTick = tag.contains(NBT_CONTACT_DECAY_START)
+                ? tag.getLong(NBT_CONTACT_DECAY_START) : -1L;
+        this.contactDecayFrom = CoreMath.clamp01(tag.getDouble(NBT_CONTACT_DECAY_FROM));
         // 旧存档里的 "pending" 键已废弃：不读、不报错（getDouble 缺失即 0，这里根本不碰）。
         // M2-001-B：feStored 由 int 升级为 double。旧存档的 "fe" 是 TAG_INT，
         // 而 CompoundTag.getDouble 读 INT 会返回 0（不是抛错），所以必须先探测类型再取，

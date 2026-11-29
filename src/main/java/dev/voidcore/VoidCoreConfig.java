@@ -33,6 +33,20 @@ public final class VoidCoreConfig {
     public static final ModConfigSpec.DoubleValue CONTACT_DECAY_PER_TICK;
     public static final ModConfigSpec.IntValue EMA_WINDOW_TICKS;
 
+    // ---- contact（2026-11-29 对数型目标映射 + 平滑追随）----------------------------------
+    /** 达到 {@code C_max} 所需的参考吞吐（个/tick）。联系度曲线的横轴尺度。 */
+    public static final ModConfigSpec.DoubleValue CONTACT_Q_REFERENCE;
+    /** 对数曲线弯曲程度。越大越接近「硬阈值」。 */
+    public static final ModConfigSpec.DoubleValue CONTACT_LOG_BEND;
+    /** 输入映射能给出的联系度上限（时代上限 {@code C_cap} 另行施加）。 */
+    public static final ModConfigSpec.DoubleValue CONTACT_MAX;
+    /** 上升速率**下限**（个/tick）。实际步长是 {@code max(它, gap/riseTicksMax)}。 */
+    public static final ModConfigSpec.DoubleValue CONTACT_RISE_MIN_PER_TICK;
+    /** 任何上升都必须在这个 tick 数内完成（200 = 10 秒）。速率上不封顶。 */
+    public static final ModConfigSpec.IntValue CONTACT_RISE_TICKS_MAX;
+    /** 满量程下降所需 tick 数（20000 = 1000 秒）。刻意比上升慢 100 倍。 */
+    public static final ModConfigSpec.IntValue CONTACT_DECAY_TICKS;
+
     // ---- economy ----------------------------------------------------------------------
     public static final ModConfigSpec.DoubleValue FE_PER_AE;
     public static final ModConfigSpec.IntValue FE_BUFFER_CAPACITY;
@@ -80,6 +94,42 @@ public final class VoidCoreConfig {
                 .defineInRange("emaWindowTicks", 100, 5, 1200);
         BUILDER.pop();
 
+        // ---- 联系度目标映射（2026-11-29 用户裁决：对数型）----------------------------------
+        //
+        // C_target = C_max * ln(1 + k*Q) / ln(1 + k*Q_ref)
+        //
+        // 设计目标：前期提高供料速度能以较小投入获得明显提升；后期想继续提高需要越来越大的
+        // 吞吐量。这是「手动喂料 → 漏斗 → 自动化」的成长曲线。
+        BUILDER.comment("Contact target curve (2026-11-29 verdict: logarithmic mapping).")
+                .push("contact");
+        CONTACT_Q_REFERENCE = BUILDER
+                .comment("Reference throughput, in items per tick, at which C_target reaches C_max.",
+                        "This is the throughput axis' scale: feed below it and contact is partial.",
+                        "TEST VALUE (64/t = 1280 items/s). Real numbers are still undecided.")
+                .defineInRange("qReference", 64.0D, 1.0E-6D, 1.0E9D);
+        CONTACT_LOG_BEND = BUILDER
+                .comment("How sharply the logarithmic curve bends. Larger = closer to a hard threshold.",
+                        "TEST VALUE. Real balance is still undecided.")
+                .defineInRange("logBend", 10.0D, 1.0E-6D, 1.0E6D);
+        CONTACT_MAX = BUILDER
+                .comment("Upper bound of contact from the input mapping alone.",
+                        "The era cap (C_cap) is applied on top of this elsewhere.")
+                .defineInRange("contactMax", 1.0D, 0.0D, 1.0D);
+        CONTACT_RISE_MIN_PER_TICK = BUILDER
+                .comment("MINIMUM contact rise per tick. Not a constant rate: the actual step is",
+                        "max(this, gap / riseTicksMax) — so it accelerates for large gaps and is",
+                        "never slower than this floor.")
+                .defineInRange("riseMinPerTick", 0.005D, 1.0E-6D, 1.0D);
+        CONTACT_RISE_TICKS_MAX = BUILDER
+                .comment("Upper bound on how long any rise may take, in ticks (200 = 10s at 20 TPS).",
+                        "Any gap is closed within this many ticks, no matter how large.")
+                .defineInRange("riseTicksMax", 200, 1, 20000);
+        CONTACT_DECAY_TICKS = BUILDER
+                .comment("How long a full-range contact DROP takes, in ticks (20000 = 1000s).",
+                        "Deliberately 100x slower than the rise: brief supply gaps must not crash it.")
+                .defineInRange("decayTicks", 20000, 200, 200000);
+        BUILDER.pop();
+
         BUILDER.comment("Energy economy (PLAN 5.6 / 5.7).").push("economy");
         FE_PER_AE = BUILDER
                 .comment("FE produced per AE when the compatibility card is installed.")
@@ -112,6 +162,13 @@ public final class VoidCoreConfig {
      *
      * <p>record 而非静态字段直读，是为了让 {@code CoreMath} 保持纯函数、可单测（M2 加 JUnit）。</p>
      */
+    /** 兼容构造器用的联系度默认值（与 {@code BUILDER} 里的默认值保持一致）。 */
+    private static final double DEFAULT_Q_REFERENCE = 64.0D;
+    private static final double DEFAULT_LOG_BEND = 10.0D;
+    private static final double DEFAULT_RISE_MIN = 0.005D;
+    private static final int DEFAULT_RISE_TICKS_MAX = 200;
+    private static final int DEFAULT_DECAY_TICKS = 20000;
+
     public record Params(
             double baseAePerTick,
             double maxAePerTick,
@@ -121,7 +178,31 @@ public final class VoidCoreConfig {
             double bandwidthPerLevel,
             double contactGainPerUnit,
             double contactDecayPerTick,
-            int emaWindowTicks) {
+            int emaWindowTicks,
+            // ---- 联系度目标映射（2026-11-29 对数型）--------------------------------------
+            double contactQReference,
+            double contactLogBend,
+            double contactMax,
+            double contactRiseMinPerTick,
+            int contactRiseTicksMax,
+            int contactDecayTicks) {
+
+        /**
+         * 兼容旧签名的构造器（13 参 → 9 参）。
+         *
+         * <p>保留它只为让还没跟上改造的调用点继续编译；新代码一律用完整 15 参版本。
+         * 联系度相关的新字段给「旧模型会用到的等价默认值」，不至于一构造就得到 0
+         * （那会让 target 恒为 0，核心永远不发电）。</p>
+         */
+        public Params(double baseAePerTick, double maxAePerTick, double contactCurveExp,
+                      double outputBonusPerLevel, double bandwidthBase, double bandwidthPerLevel,
+                      double contactGainPerUnit, double contactDecayPerTick, int emaWindowTicks) {
+            this(baseAePerTick, maxAePerTick, contactCurveExp, outputBonusPerLevel,
+                    bandwidthBase, bandwidthPerLevel, contactGainPerUnit, contactDecayPerTick,
+                    emaWindowTicks,
+                    DEFAULT_Q_REFERENCE, DEFAULT_LOG_BEND, 1.0D,
+                    DEFAULT_RISE_MIN, DEFAULT_RISE_TICKS_MAX, DEFAULT_DECAY_TICKS);
+        }
 
         /** 读当前配置值构造快照。只能在配置加载后调用（服务端 tick / 事件里）。 */
         public static Params fromConfig() {
@@ -134,7 +215,13 @@ public final class VoidCoreConfig {
                     BANDWIDTH_PER_LEVEL.get(),
                     CONTACT_GAIN_PER_UNIT.get(),
                     CONTACT_DECAY_PER_TICK.get(),
-                    EMA_WINDOW_TICKS.get());
+                    EMA_WINDOW_TICKS.get(),
+                    CONTACT_Q_REFERENCE.get(),
+                    CONTACT_LOG_BEND.get(),
+                    CONTACT_MAX.get(),
+                    CONTACT_RISE_MIN_PER_TICK.get(),
+                    CONTACT_RISE_TICKS_MAX.get(),
+                    CONTACT_DECAY_TICKS.get());
         }
     }
 

@@ -135,6 +135,22 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     private static final int STATUS_STEP = 12;
 
     /**
+     * 一秒钟多少 tick —— 把「个/tick」换算成「个/s」。
+     *
+     * <p><b>为什么需要这个常量</b>（2026-11-29 实机发现的显示 bug）：
+     * {@code PowerCoreMenu.DATA_EMA_RATE} 与带宽在服务端一律是<b>个/tick</b>，
+     * 而 lang 文案 {@code gui.voidcore.rate} / {@code gui.voidcore.bandwidth} 写的是 {@code /s}。
+     * 原实现把个/tick 直接塞进 {@code /s} 的占位符，显示值比真实值<b>小 20 倍</b>：
+     * 实测漏斗 2.5 个/s，界面显示 "0.100 /s"，看起来像投料完全卡死，
+     * 玩家（和排查的我）都会误判成「漏斗没把东西送进去」。</p>
+     *
+     * <p>不要用 {@code Level#TICK_RATE} 之类的常量替换成 20 的硬编码判断 ——
+     * Minecraft 的 tick 速率固定 20/s，没有可配置的变体；写成常量是为了让上面那段
+     * 「为什么乘 20」的解释有个落脚点，而不是埋一个裸字面量在格式化表达式里。</p>
+     */
+    private static final double TICKS_PER_SECOND = 20.0D;
+
+    /**
      * 状态区与升级区之间的分隔线 y = 52。
      *
      * <p>旧实现是推算值 {@code STATUS_Y + STATUS_STEP*3 - 2}：{@code 22+36-2 = 56}。
@@ -575,13 +591,19 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
                 x + CONTACT_LABEL_X, y + CONTACT_LABEL_Y, VoidPalette.OUTLINE, false);
 
         // 状态 3 行：AE/t、模式、投料速率。
+        //
+        // ⚠ 单位换算（2026-11-29 实机发现的显示 bug）：
+        // DATA_EMA_RATE 的原始单位是「个/tick」（`core.getEmaRate() * 1000.0` 存的是千分位），
+        // 而 lang 文案写的是「投料速度：%s /s」。原实现直接把个/tick 的数塞给「/s」，
+        // 显示值比真实值小 20 倍 —— 实测漏斗 2.5 个/s，界面显示 "0.100 /s"，
+        // 看上去像投料卡死了。这里乘 TICKS_PER_SECOND 换成真正的每秒值，与文案单位对齐。
         guiGraphics.drawString(this.font, Component.translatable("gui.voidcore.ae_per_tick",
                         String.format(Locale.ROOT, "%.2f", aePerTickX100 / 100.0)),
                 x + COL_X, y + STATUS_Y, VoidPalette.OUTLINE, false);
         guiGraphics.drawString(this.font, Component.translatable("gui.voidcore.mode", modeName(mode)),
                 x + COL_X, y + STATUS_Y + STATUS_STEP, VoidPalette.OUTLINE, false);
         guiGraphics.drawString(this.font, Component.translatable("gui.voidcore.rate",
-                        String.format(Locale.ROOT, "%.3f", emaMilli / 1000.0)),
+                        String.format(Locale.ROOT, "%.2f", emaMilli / 1000.0 * TICKS_PER_SECOND)),
                 x + COL_X, y + STATUS_Y + STATUS_STEP * 2, VoidPalette.OUTLINE, false);
 
         // 升级列表：节点名 + Lv x/max **并排**在同一行（7 行布局、行距 12）。
