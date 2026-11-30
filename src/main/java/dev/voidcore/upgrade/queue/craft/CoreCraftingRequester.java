@@ -505,41 +505,37 @@ public final class CoreCraftingRequester implements ICraftingRequester {
     // ---------------------------------------------------------------------------------------
 
     /**
-     * 把全部在册的合成单写进 NBT。
+     * 把全部在册的合成单与产物缓冲区写进 NBT。
      *
-     * <p>结构：每条一个 compound，内含 AE2 的 link NBT（由
-     * {@link ICraftingLink#writeToNBT} 生成，5 个键）+ 我方 sidecar
-     * （craftId / nodeId / itemId / amount / cancelRequested）。</p>
+     * <p><b>本方法只做「MC 类型 ↔ TagNode」的机械适配</b>：全部字段映射、默认值、
+     * fail-closed 判定都在 {@link CraftPersistCodec} 里，因此那些语义
+     * 可以进 {@code test} 源集被穷举测试（{@code CompoundTag} 是 MC 类型，进不了）。</p>
      *
-     * <p><b>为什么 link 的 NBT 原样嵌进来而不是自己重写</b>：那是 AE2 的内部格式，
-     * 我们只负责保存与交回。恢复时必须用
-     * {@link StorageHelper#loadCraftingLink} 反序列化，不能自己 {@code new CraftingLink(...)} ——
-     * 后者会绑定到内部实现类，AE2 换实现就碎。</p>
+     * <p>结构：每条单一个 compound，内含 AE2 的不透明 link NBT（由
+     * {@link ICraftingLink#writeToNBT} 生成，5 个键）+ 我方 sidecar。
+     * <b>绝不往 link 里加我们自己的键</b>：那是 AE2 的内部格式，
+     * 加键不会立刻出问题，但升级 AE2 后可能被忽略或覆盖。</p>
+     *
+     * <p>缓冲区与单分开写：缓冲区里的物品可能跨越多张单才转存完，
+     * 它的生命周期比单长。所以即使没有任何单，缓冲区也必须落盘 ——
+     * 否则「单结束 + 物品还在缓冲」这个状态一旦退出重进就丢物。</p>
      */
     public void saveToTag(CompoundTag parent) {
-        List<CraftTicket> tickets = registry.allTickets();
-        if (tickets.isEmpty() && links.isEmpty()) {
-            // 合成单为空——但缓冲区可能仍有物品，不能在这里一起 return。
-        } else {
-            writeTickets(parent, tickets);
-        }
-        writeBuffer(parent);
-    }
+        CompoundTagNode root = new CompoundTagNode(parent);
 
-    /** 写合成单部分。抽出来是为了让「缓冲区即使没单也要写」这条不被上面的早退挡住。 */
-    private void writeTickets(CompoundTag parent, List<CraftTicket> tickets) {
-        ListTag list = new ListTag();
+        List<CraftTicket> tickets = registry.allTickets();
+        int written = 0;
         for (CraftTicket ticket : tickets) {
             ICraftingLink link = links.get(ticket.craftId());
             if (link == null) {
-                // 有账无 link：说明这张单已终局但 retire 没走完，或恢复过但还没重挂。
-                // 不写盘 —— 没有 link 的单恢复后无法与 AE2 关联，写了只是垃圾。
+                // 有账无 link：这张单无法与 AE2 重建关联，写了也只是垃圾。
                 VoidCore.LOGGER.warn(
                         "[voidcore] 合成单 {} 没有对应的 link，跳过落盘（{}）",
                         ticket.craftId(), ticket.describe());
                 continue;
             }
-            CompoundTag entry = new CompoundTag();
+            // 先把 AE2 的 link NBT 写进一个独立 CompoundTag，
+            // 再交给编解码层嵌进结构（编解码层不解析它的内容）。
             CompoundTag linkTag = new CompoundTag();
             try {
                 link.writeToNBT(linkTag);
@@ -548,83 +544,62 @@ public final class CoreCraftingRequester implements ICraftingRequester {
                         + ticket.craftId(), e);
                 continue;
             }
-            entry.put(NBT_LINK, linkTag);
-            entry.putUUID(NBT_CRAFT_ID, ticket.craftId());
-            entry.putString(NBT_NODE_ID, ticket.nodeId());
-            entry.putString(NBT_ITEM_ID, ticket.itemId());
-            entry.putLong(NBT_AMOUNT, ticket.amount());
-            entry.putBoolean(NBT_CANCEL_REQUESTED, ticket.cancelRequested());
-            list.add(entry);
+            CraftPersistCodec.encodeTicket(root, written,
+                    new CompoundTagNode(linkTag), ticket);
+            written++;
         }
-        if (!list.isEmpty()) {
-            parent.put(NBT_TICKETS, list);
-        }
+
+        CraftPersistCodec.encodeBuffer(root, ingestBuffer);
     }
 
     /**
-     * 写产物缓冲区。
+     * 从 NBT 恢复合成单与产物缓冲区。
      *
-     * <p><b>与合成单分开写</b>：缓冲区里的物品可能跨越多张单才转存完，
-     * 它的生命周期比单长。所以即使没有任何单，缓冲区也必须落盘 ——
-     * 否则「单结束 + 物品还在缓冲」这个状态一旦退出重进就丢物。</p>
-     */
-    private void writeBuffer(CompoundTag parent) {
-        List<CraftIngestBuffer.Entry> entries = ingestBuffer.snapshot();
-        if (entries.isEmpty()) {
-            return;   // 空缓冲区不产生键（新核心 / 从没合成过，零字节）
-        }
-        ListTag list = new ListTag();
-        for (CraftIngestBuffer.Entry e : entries) {
-            CompoundTag one = new CompoundTag();
-            one.putString(NBT_BUFFER_ITEM, e.itemId());
-            one.putLong(NBT_BUFFER_AMOUNT, e.amount());
-            list.add(one);
-        }
-        CompoundTag buffer = new CompoundTag();
-        buffer.putInt(NBT_BUFFER_CAPACITY, ingestBuffer.capacity());
-        buffer.put(NBT_BUFFER_ITEMS, list);
-        parent.put(NBT_BUFFER, buffer);
-    }
-
-    /**
-     * 从 NBT 恢复合成单。
+     * <p><b>顺序：先缓冲区，后合成单。</b>缓冲区里是<b>已经到手的物品</b>，
+     * 它比「任务进行到哪」更不该丢；而且先恢复它能让紧随其后的
+     * {@link #flushIngestBuffer} 在第一时间开始转存。</p>
      *
      * <p><b>本方法必须在允许提交新单之前跑完</b>：
      * {@code AUTO_UPGRADE_QUEUE_DESIGN.md} 的串行策略要求「先恢复旧 link，
      * 再允许队列提交新任务」，否则区块重载后的头几 tick 里旧任务还没重挂进 nexus，
      * 调度器却以为槽是空的，于是提交第二单 —— 两单并行、两笔账。</p>
      *
-     * <p>恢复出来的单状态一律是 {@link CraftTicketState#UNKNOWN}：盘上的
-     * done/canceled 是保存瞬间的快照，而 nexus 关联不持久化，
-     * 所以那两个值不能当作「AE2 现在的看法」。</p>
-     *
-     * <p><b>恢复失败不抛异常</b>：一个坏条目不应该让整个核心的所有单都丢掉。
-     * 逐条 try/catch，坏的那条记 ERROR 并跳过。</p>
+     * <p><b>fail-closed</b>：单条损坏只丢该条（记 ERROR + 原因），不让整批丢失；
+     * 且<b>绝不</b>把「link 读不出来」推断为「任务已完成」——
+     * 推断失败为成功会让队列跳过一次本该执行的升级，且没有任何痕迹。</p>
      */
     public void restoreFromTag(CompoundTag parent) {
+        CompoundTagNode root = new CompoundTagNode(parent);
+
         // ---- ① 先恢复产物缓冲区 ----
-        //
-        // 顺序：缓冲区先于合成单。理由是缓冲区里是**已经到手的物品**，
-        // 它比「任务进行到哪」更不该丢；而且先恢复它能让紧随其后的
-        // flushIngestBuffer 在第一时间开始转存。
-        restoreBuffer(parent);
+        restoreBuffer(root);
 
         // ---- ② 再恢复合成单 ----
-        if (!parent.contains(NBT_TICKETS, Tag.TAG_LIST)) {
-            return;   // 旧存档没有这个键 = 从没有过合成单，正常路径
+        //
+        // 整批解码包一层 catch：解码层承诺 fail-closed（坏条目丢弃并报告），
+        // 但「承诺」不该是加载路径的唯一防线 —— 一个未预料的异常若穿出去，
+        // 会让整个 BE 的 loadTag 失败、核心读档崩掉。宁可丢掉这批合成单并记 ERROR。
+        CraftPersistCodec.DecodeResult decoded;
+        try {
+            decoded = CraftPersistCodec.decodeTickets(root);
+        } catch (RuntimeException e) {
+            VoidCore.LOGGER.error(
+                    "[voidcore] 合成单批次解码失败，本批全部丢弃（不推断为已完成）。"
+                            + "队列会重新评估相关节点：", e);
+            decoded = new CraftPersistCodec.DecodeResult(List.of(), List.of());
         }
-        ListTag list = parent.getList(NBT_TICKETS, Tag.TAG_COMPOUND);
-        for (int i = 0; i < list.size(); i++) {
-            CompoundTag entry = list.getCompound(i);
-            try {
-                restoreOne(entry);
-            } catch (RuntimeException e) {
-                VoidCore.LOGGER.error(
-                        "[voidcore] 恢复第 {} 条合成单失败，已跳过（不影响其余单）", i, e);
-            }
+        for (CraftPersistCodec.DroppedEntry dropped : decoded.dropped()) {
+            VoidCore.LOGGER.error(
+                    "[voidcore] 合成单第 {} 条落盘数据非法，已丢弃：{}",
+                    dropped.index(), dropped.reason());
         }
-        // 恢复完自检一次：出现「同时两张活动单」这种数据损坏时，
-        // 宁可大声报出来，也不要静默地带着它跑。
+        for (CraftPersistCodec.PersistedTicket persisted : decoded.tickets()) {
+            restoreOne(persisted);
+        }
+
+        // ---- ③ 自检 ----
+        // 出现「同时两张活动单」这种数据损坏时，宁可大声报出来，
+        // 也不要静默地带着它跑。
         List<String> problems = registry.selfCheck();
         if (!problems.isEmpty()) {
             VoidCore.LOGGER.error("[voidcore] 合成单恢复后自检失败：{}", problems);
@@ -634,99 +609,235 @@ public final class CoreCraftingRequester implements ICraftingRequester {
     /**
      * 恢复产物缓冲区。
      *
-     * <p><b>容量从盘上读而不重建</b>：玩家可能改过配置（将来若有），
-     * 而我们不该在恢复时把「上次装不下的部分」再丢一次。
-     * 实际容量以<b>当前实例</b>为准 —— 盘上的 capacity 只用于诊断日志，
-     * 因为容量是<b>核心的属性</b>而不是存档的属性；用旧容量可能超出当前允许值。</p>
-     *
-     * <p>容量不足时按条目顺序收下、后面的丢弃并记 ERROR：说清丢了多少，
-     * 而不是静默截断。</p>
+     * <p>容量以<b>当前实例</b>为准：容量是核心的属性，不是存档的属性；
+     * 用旧容量可能超出当前允许值。盘上的 capacity 只用于诊断日志。</p>
      */
-    private void restoreBuffer(CompoundTag parent) {
-        if (!parent.contains(NBT_BUFFER, Tag.TAG_COMPOUND)) {
-            return;   // 旧存档 / 从没缓冲过：正常路径
+    private void restoreBuffer(CompoundTagNode root) {
+        CraftPersistCodec.BufferResult result = CraftPersistCodec.decodeBuffer(root);
+        for (CraftPersistCodec.DroppedEntry dropped : result.dropped()) {
+            VoidCore.LOGGER.error(
+                    "[voidcore] 产物缓冲区第 {} 条落盘数据非法，已丢弃：{}",
+                    dropped.index(), dropped.reason());
         }
-        CompoundTag buffer = parent.getCompound(NBT_BUFFER);
-        int savedCapacity = buffer.getInt(NBT_BUFFER_CAPACITY);
-        if (savedCapacity > 0 && savedCapacity != ingestBuffer.capacity()) {
+        if (result.savedCapacity() > 0 && result.savedCapacity() != ingestBuffer.capacity()) {
             VoidCore.LOGGER.info(
                     "[voidcore] 产物缓冲区容量与存档不同（存档 {}，当前 {}），以当前为准",
-                    savedCapacity, ingestBuffer.capacity());
+                    result.savedCapacity(), ingestBuffer.capacity());
         }
-        if (!buffer.contains(NBT_BUFFER_ITEMS, Tag.TAG_LIST)) {
+        if (result.entries().isEmpty()) {
             return;
         }
-        ListTag list = buffer.getList(NBT_BUFFER_ITEMS, Tag.TAG_COMPOUND);
-        List<CraftIngestBuffer.Entry> entries = new ArrayList<>(list.size());
-        for (int i = 0; i < list.size(); i++) {
-            CompoundTag one = list.getCompound(i);
-            String itemId = one.getString(NBT_BUFFER_ITEM);
-            long amount = one.getLong(NBT_BUFFER_AMOUNT);
-            if (itemId.isEmpty() || amount <= 0L) {
-                VoidCore.LOGGER.warn(
-                        "[voidcore] 产物缓冲区第 {} 条数据非法（item='{}', amount={}），跳过",
-                        i, itemId, amount);
-                continue;
-            }
-            entries.add(new CraftIngestBuffer.Entry(itemId, amount));
-        }
-        long dropped = ingestBuffer.restore(entries);
+        long dropped = ingestBuffer.restore(result.entries());
         if (dropped > 0L) {
-            // 这是数据异常：存档里的缓冲量超过了当前容量。
-            // 必须大声报出来 —— 这些物品是真的没了。
+            // 数据异常：存档里的缓冲量超过当前容量。这些物品是真的没了。
             VoidCore.LOGGER.error(
                     "[voidcore] 产物缓冲区恢复时容量不足，丢弃 {} 件（当前 {}）。"
                             + "这通常意味着核心的缓冲区容量被调小过",
                     dropped, ingestBuffer.describe());
-        } else if (!entries.isEmpty()) {
-            VoidCore.LOGGER.info(
-                    "[voidcore] 已恢复产物缓冲区：{}", ingestBuffer.describe());
+        } else {
+            VoidCore.LOGGER.info("[voidcore] 已恢复产物缓冲区：{}", ingestBuffer.describe());
         }
     }
 
-    private void restoreOne(CompoundTag entry) {
-        if (!entry.contains(NBT_LINK, Tag.TAG_COMPOUND)) {
-            VoidCore.LOGGER.warn("[voidcore] 合成单条目缺少 link 字段，跳过");
+    /**
+     * 恢复一条合成单（数据已由编解码层校验过）。
+     *
+     * <p>这里只剩「AE2 反序列化 + 登记」两件事：字段合法性、fail-closed 判定
+     * 全部已经由 {@link CraftPersistCodec} 做完并测过。</p>
+     */
+    private void restoreOne(CraftPersistCodec.PersistedTicket persisted) {
+        CraftTicket ticket = persisted.ticket();
+        TagNode linkNode = persisted.linkTag();
+        if (!(linkNode instanceof CompoundTagNode compoundLink)) {
+            // 编解码层产出的 linkTag 一定是 CompoundTagNode（由 saveToTag/测试构造）。
+            // 走到这里说明有人换了 TagNode 实现，属于编程错误。
+            VoidCore.LOGGER.error(
+                    "[voidcore] 合成单 {} 的 link 不是 CompoundTag 载体，无法交给 AE2，跳过",
+                    ticket.craftId());
             return;
         }
-        CompoundTag linkTag = entry.getCompound(NBT_LINK);
 
         // 官方反序列化入口：现代 AE2 唯一的稳定路径（已核验 StorageHelper.java）。
-        // 它会校验 "req" 键并绑定到本 requester；缺键或缺 req 会抛 IllegalStateException，
-        // 由调用方的 try/catch 兜住。
-        ICraftingLink link = StorageHelper.loadCraftingLink(linkTag, this);
+        // 它会校验 "req" 键并绑定到本 requester；缺键或缺 req 会抛 IllegalStateException。
+        ICraftingLink link;
+        try {
+            link = StorageHelper.loadCraftingLink(compoundLink.tag(), this);
+        } catch (RuntimeException e) {
+            // 关键：解析失败**不是**「任务已完成」。这条单被丢弃，
+            // 队列会重新评估该节点（可能重新下单）。
+            // 绝不在这里编一个 DONE —— 那会跳过一整个升级且无痕迹。
+            VoidCore.LOGGER.error(
+                    "[voidcore] 合成单 {} 的 link 无法反序列化，已丢弃该条（不推断为已完成）：{}",
+                    ticket.craftId(), e.toString());
+            return;
+        }
+
         UUID craftId = link.getCraftingID();
-        if (craftId == null) {
-            VoidCore.LOGGER.warn("[voidcore] 恢复出的 link 没有 craftId，跳过（link NBT 缺失 craftId 键）");
+        if (craftId == null || !craftId.equals(ticket.craftId())) {
+            // craftId 对不上：link 与 sidecar 不是同一单。丢弃，不猜。
+            VoidCore.LOGGER.error(
+                    "[voidcore] 合成单的 craftId 与 link 不一致（sidecar={}, link={}），已丢弃",
+                    ticket.craftId(), craftId);
             return;
         }
 
-        String nodeId = entry.getString(NBT_NODE_ID);
-        String itemId = entry.getString(NBT_ITEM_ID);
-        long amount = entry.getLong(NBT_AMOUNT);
-        boolean cancelRequested = entry.getBoolean(NBT_CANCEL_REQUESTED);
-
-        // sidecar 缺失/损坏时无法重建账本：只记警告并跳过。
-        // 不「猜一个 nodeId」—— 猜错会让这一单的产出被记到错误的队列项头上。
-        if (nodeId.isEmpty() || itemId.isEmpty() || amount <= 0L) {
-            VoidCore.LOGGER.warn(
-                    "[voidcore] 合成单 {} 的 sidecar 不完整（nodeId='{}', itemId='{}', amount={}），跳过",
-                    craftId, nodeId, itemId, amount);
-            return;
-        }
-
-        CraftTicket persisted = new CraftTicket(craftId, nodeId, itemId, amount,
-                CraftTicketState.UNKNOWN, cancelRequested);
-        if (registry.restore(persisted)) {
+        if (registry.restore(ticket)) {
             links.put(craftId, link);
             VoidCore.LOGGER.info(
-                    "[voidcore] 已恢复合成单（状态置 UNKNOWN，等 AE2 重新挂接）：{}", persisted.describe());
+                    "[voidcore] 已恢复合成单（状态 {}）：{}", ticket.state(), ticket.describe());
         } else {
             // 同 craftId 已存在：用新恢复的 link 顶替旧的。
             // 依据：CraftingLinkNexus#add 用 setRequest 覆盖、无去重，
             // 两个实例并存时产物会全部注入后挂上的那个，旧实例收不到料。
             links.put(craftId, link);
             VoidCore.LOGGER.debug("[voidcore] 合成单 {} 已存在，用恢复出的 link 顶替旧对象", craftId);
+        }
+    }
+
+    /**
+     * {@link TagNode} 的 MC 侧适配器：每个方法都是一行 {@code CompoundTag} 转发。
+     *
+     * <p><b>刻意保持极薄</b>：本类的存在意义是让 {@link CraftPersistCodec}
+     * 的可测部分尽可能大、让这层不可测的适配尽可能小。任何「判断逻辑」
+     * 都不该出现在这里 —— 它一旦复杂，就又回到「存档逻辑只能实机验」的老问题。</p>
+     *
+     * <p>唯一的非单映射是 {@link #hasNonEmptyChild}：{@code CompoundTag} 没有
+     * 「这个子 compound 是否为空」的直接判据，所以取出来看 {@code isEmpty()}。</p>
+     */
+    static final class CompoundTagNode implements TagNode {
+
+        private final CompoundTag tag;
+
+        CompoundTagNode(CompoundTag tag) {
+            this.tag = java.util.Objects.requireNonNull(tag, "tag 不能为空");
+        }
+
+        /** 供 AE2 反序列化取回原始 CompoundTag。 */
+        CompoundTag tag() {
+            return tag;
+        }
+
+        @Override
+        public void putString(String key, String value) {
+            tag.putString(key, value);
+        }
+
+        @Override
+        public void putLong(String key, long value) {
+            tag.putLong(key, value);
+        }
+
+        @Override
+        public void putInt(String key, int value) {
+            tag.putInt(key, value);
+        }
+
+        @Override
+        public void putBoolean(String key, boolean value) {
+            tag.putBoolean(key, value);
+        }
+
+        @Override
+        public void putUuid(String key, UUID value) {
+            tag.putUUID(key, value);
+        }
+
+        @Override
+        public TagNode child(String key) {
+            CompoundTag existing = tag.getCompound(key);
+            if (existing.isEmpty() && !tag.contains(key, Tag.TAG_COMPOUND)) {
+                tag.put(key, existing);   // 确保键以 COMPOUND 类型存在
+            }
+            return new CompoundTagNode(existing);
+        }
+
+        @Override
+        public TagNode listEntry(String key, int index) {
+            ListTag list;
+            if (tag.contains(key, Tag.TAG_LIST)) {
+                list = tag.getList(key, Tag.TAG_COMPOUND);
+            } else {
+                list = new ListTag();
+                tag.put(key, list);
+            }
+            while (list.size() <= index) {
+                list.add(new CompoundTag());
+            }
+            CompoundTag entry = list.getCompound(index);
+            list.set(index, entry);   // getCompound 返回的是引用，但保险起见写回
+            return new CompoundTagNode(entry);
+        }
+
+        @Override
+        public boolean has(String key) {
+            return tag.contains(key);
+        }
+
+        @Override
+        public String getString(String key, String def) {
+            return tag.contains(key, Tag.TAG_STRING) ? tag.getString(key) : def;
+        }
+
+        @Override
+        public long getLong(String key, long def) {
+            return tag.contains(key, Tag.TAG_LONG) ? tag.getLong(key) : def;
+        }
+
+        @Override
+        public int getInt(String key, int def) {
+            return tag.contains(key, Tag.TAG_INT) ? tag.getInt(key) : def;
+        }
+
+        @Override
+        public boolean getBoolean(String key, boolean def) {
+            // NBT 的布尔值实际是 BYTE；CompoundTag 的 contains(BOOLEAN) 会查 TAG_BYTE。
+            return tag.contains(key, Tag.TAG_BYTE) ? tag.getBoolean(key) : def;
+        }
+
+        @Nullable
+        @Override
+        public UUID getUuid(String key) {
+            // 用 tryParse 语义：MC 的 getUUID 在非 UUID 类型上会返回全零 UUID
+            // （不是 null），所以先判类型再取，避免把全零 UUID 当成合法身份。
+            if (!tag.contains(key, Tag.TAG_INT_ARRAY)) {
+                return null;
+            }
+            return tag.getUUID(key);
+        }
+
+        @Override
+        public boolean hasNonEmptyChild(String key) {
+            if (!tag.contains(key, Tag.TAG_COMPOUND)) {
+                return false;
+            }
+            return !tag.getCompound(key).isEmpty();
+        }
+
+        @Nullable
+        @Override
+        public TagNode getChild(String key) {
+            if (!tag.contains(key, Tag.TAG_COMPOUND)) {
+                return null;
+            }
+            return new CompoundTagNode(tag.getCompound(key));
+        }
+
+        @Override
+        public List<TagNode> getList(String key) {
+            if (!tag.contains(key, Tag.TAG_LIST)) {
+                return List.of();
+            }
+            ListTag list = tag.getList(key, Tag.TAG_COMPOUND);
+            List<TagNode> out = new ArrayList<>(list.size());
+            for (int i = 0; i < list.size(); i++) {
+                out.add(new CompoundTagNode(list.getCompound(i)));
+            }
+            return List.copyOf(out);
+        }
+
+        @Override
+        public int listSize(String key) {
+            return tag.contains(key, Tag.TAG_LIST) ? tag.getList(key, Tag.TAG_COMPOUND).size() : 0;
         }
     }
 
