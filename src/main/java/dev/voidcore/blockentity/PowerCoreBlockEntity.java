@@ -155,6 +155,27 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     /** “变化显著”阈值：低于这个量不去刷 {@code setChanged()}（PLAN §7，避免每 tick 落盘）。 */
     private static final double SIGNIFICANT = 1.0E-6D;
 
+    /**
+     * 一秒的 tick 数（MC 服务端固定 20 TPS）。
+     *
+     * <p><b>提取动机（P1-B2，纯可读性，值不变）</b>：本类有三处「每 20 tick 做一次」的周期任务
+     * —— 孤儿诊断 + 自动研究 + 队列调度（{@link #tickServer()}）、落盘刷盘、诊断日志
+     * —— 此前都是裸字面量 {@code 20} / {@code 20L}。三处必须同频是一个真实的设计约束
+     * （{@code tickServer()} 的注释写明「与孤儿诊断保持同一频率，让『每 tick 干什么』
+     * 只有一种节奏」），而裸字面量让这条约束只存在于注释里：改动其中一处不会有任何编译错误，
+     * 也不会让任何测试变红。</p>
+     *
+     * <p>提取成命名常量后，「它们同频」变成结构事实 —— 想改节奏就必须改这个常量，
+     * 从而一次改全三处，而不是留下两个 20 和一个 40。</p>
+     *
+     * <p><b>为什么不是 config 项</b>：见 {@code docs/research/FACTOR_CONFIGURABILITY_AUDIT.md}
+     * §3 第 1 与第 9 条。改它不仅改变三个任务的频率，还会与「基础吞噬间隔
+     * {@code ModifierCollector.BASE_INTERVAL_TICKS = 20t}」这个独立概念混淆
+     * （后者是「多久吃一次」，属于手感基线）。把两个 20 合并成一个旋钮，正是审计里
+     * 明令禁止的「用配置表达设计意图」。</p>
+     */
+    public static final int TICKS_PER_SECOND = 20;
+
     // ---- §5.3 状态变量（全部只在服务端写）-------------------------------------------------
     private double contact;
     private double emaRate;
@@ -1233,7 +1254,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 【频率】每 20 tick 一次就够：它只在「状态确实卡住」时才产出结论，
         // 而卡住是一种持续状态，不需要每 tick 精查。放在 flushIngestBuffer 之后，
         // 因为缓冲区转存成功可能让某些项恢复可执行，不该在这一 tick 内被判孤儿。
-        if (this.level != null && this.level.getGameTime() % 20 == 0) {
+        if (this.level != null && this.level.getGameTime() % TICKS_PER_SECOND == 0) {
             tickOrphanDiagnosis();
             // 自动研究：把「现在可买且还没买」的节点补进队列。
             //
@@ -1371,11 +1392,12 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
                 // 否则断电/重载会回档到上一次落盘的缓冲量（玩家看得见的丢电）。
                 || Math.abs(this.feStored - feBefore) > SIGNIFICANT;
         // 只在“真的变了”或每 20 tick 刷一次 setChanged()，不做每 tick 落盘（PLAN §7）。
-        if (significant || this.tickCounter % 20L == 0L) {
+        if (significant || this.tickCounter % TICKS_PER_SECOND == 0L) {
             setChanged();
         }
 
-        if (VoidCoreConfig.DEBUG_LOG_ENERGY_PER_SECOND.get() && this.tickCounter % 20L == 0L) {
+        if (VoidCoreConfig.DEBUG_LOG_ENERGY_PER_SECOND.get()
+                && this.tickCounter % TICKS_PER_SECOND == 0L) {
             VoidCore.LOGGER.info(
                     "[voidcore] power_core at {}: contact={} ema={}/t bw={} speed={} ae={}/t consumed={} waste={} mode={}",
                     this.getBlockPos(),
