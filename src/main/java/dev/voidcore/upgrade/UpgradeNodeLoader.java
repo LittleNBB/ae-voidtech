@@ -106,6 +106,16 @@ public final class UpgradeNodeLoader
                     continue;   // 隔离该文件：不进入 nodes，其余节点照常加载
                 }
 
+                // 用户裁决 2026-12-02：max_level > 1 明确报错，不静默截断。
+                // 为什么必须在 Codec 之前查：DFU 的 Codec 对多余字段是**静默忽略**的，
+                // "max_level": 3 会照常加载成一个普通（一次可买）节点 —— 作者以为
+                // 自己写了个 3 级节点，实际只能买 1 次，且没有任何提示。
+                String maxLevelProblem = checkMaxLevel(json, nodeId);
+                if (maxLevelProblem != null) {
+                    problems.add(file + "：" + maxLevelProblem);
+                    continue;   // 隔离该文件，与 schema_version 失败同等处理
+                }
+
                 var result = UpgradeNodeCodec.codecWithId(nodeId).parse(JsonOps.INSTANCE, json);
 
                 if (result.error().isPresent()) {
@@ -162,6 +172,33 @@ public final class UpgradeNodeLoader
         // 正是判定「整数还是小数」所需。非数字类型不需要文本。
         String rawText = isNumber ? raw.getAsString() : null;
         return SchemaVersionCheck.check(true, isNumber, rawText);
+    }
+
+    /**
+     * 从**已解析**的 JSON 里读顶层 {@code max_level}，交给纯 JDK 判定器。
+     *
+     * <p>与 {@link #checkSchemaVersion(JsonElement)} 完全同构：只读顶层对象的一个键，
+     * 不下钻到 {@code prerequisites} / {@code effects} 等嵌套结构。
+     * 分工理由见 {@link MaxLevelCheck} 的类注释。</p>
+     *
+     * @param nodeId 仅用于错误信息定位，可为 {@code null}
+     * @return {@code null} = 通过；非 null = 诊断（调用方隔离该文件）
+     */
+    @Nullable
+    private static String checkMaxLevel(JsonElement json, @Nullable String nodeId) {
+        if (json == null || !json.isJsonObject()) {
+            // 顶层不是对象：不抢答，交给 Codec 报它自己的结构性错误。
+            return null;
+        }
+        JsonElement raw = json.getAsJsonObject().get("max_level");
+        if (raw == null || raw.isJsonNull()) {
+            // 键不存在，或显式 null → 都等同「缺省」，走 present=false。
+            // 这是当前 143 个节点的实际状态，必须合法。
+            return MaxLevelCheck.check(false, false, null, nodeId);
+        }
+        boolean isNumber = raw.isJsonPrimitive() && raw.getAsJsonPrimitive().isNumber();
+        String rawText = isNumber ? raw.getAsString() : null;
+        return MaxLevelCheck.check(true, isNumber, rawText, nodeId);
     }
 
     /**
