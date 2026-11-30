@@ -174,7 +174,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * （后者是「多久吃一次」，属于手感基线）。把两个 20 合并成一个旋钮，正是审计里
      * 明令禁止的「用配置表达设计意图」。</p>
      */
-    public static final int TICKS_PER_SECOND = 20;
+    private static final int TICKS_PER_SECOND = 20;
 
     // ---- §5.3 状态变量（全部只在服务端写）-------------------------------------------------
     private double contact;
