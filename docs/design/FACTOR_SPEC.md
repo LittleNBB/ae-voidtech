@@ -7,6 +7,8 @@
 - 上级文档：`docs/design/MODIFIER_ARCHITECTURE.md`（分层与合并规则）、`docs/design/CONTACT_MODEL.md`（联系度模型现状）、`docs/plan/ROADMAP.md`（A/B/C 判档）
 - 事实依据：本文档所有「现状」结论都来自源码，逐条给出 `path:line`。
 
+> **部分过期（2026-11-30）**：当前实现的因子数量、默认值与实际消费位置以 `POWER_CALCULATION_MODEL.md` §8 和 `FactorRegistry.java` 为准。本文旧表中的 `throughput.per_level` 已退役，`throughput.base` 实际为 20，`MULTIPLY_RAW` 已实现；联系度因子的注册值与生产消费值目前尚未全部接通。
+
 ---
 
 ## 〇、开工前必须读到的三条声明

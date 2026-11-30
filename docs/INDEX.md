@@ -3,8 +3,8 @@
 > 本文件是 void-core 所有文档的**唯一导航入口**，同时定义**归类标准**。
 > 新增文档时请按 §1 判定性质、放入对应目录、在 §3 表格加一行。
 
-- 最后整理：2026-11-30
-- 文档总数：**49 份**（不含 `project-compass/` 的 6 份工具生成产物）
+- 最后整理：2026-12-02
+- 文档总数：**59 份**（不含 `project-compass/` 的工具生成产物）
 - 归档前状态：根目录平铺 50 份 md + 1.03 MB，无分类，多份内容已被取代
 
 ---
@@ -72,11 +72,12 @@
 | 有哪些设计冲突未解决 | `plan/CONFLICTS.md` |
 | 产品到底要什么（原始需求） | `../规划.txt` |
 | 某个架构决策为什么这么定 | `design/ARCH_DECISIONS.md` |
-| 数值因子的默认值/范围/允许操作 | `design/FACTOR_SPEC.md` |
+| 数值因子的默认值/范围/允许操作 | `design/POWER_CALCULATION_MODEL.md` §8（当前消费矩阵）；`design/FACTOR_SPEC.md`（历史规格，部分过期） |
+| 发电计算模型（当前实现） | `design/POWER_CALCULATION_MODEL.md` |
 | 升级树长什么样、前置怎么算 | `design/UPGRADE_TREE_GRAPH_DESIGN.md` |
 | 前置条件的 N of M 模型 | `design/PREREQUISITE_MODEL.md` |
-| 联系度怎么算 | `design/CONTACT_MODEL.md` |
-| 能源经济公式 | `design/ENERGY_ECONOMY_MODEL.md` |
+| 联系度怎么算 | `design/POWER_CALCULATION_MODEL.md` §5 |
+| 能源经济公式 | `design/POWER_CALCULATION_MODEL.md` |
 | 怎么给升级树加节点（作者手册） | `design/UPGRADE_CONTENT_API.md` |
 | 终端 UI 契约 | `design/UI_LAYOUT_CONTRACT.md` |
 | 存档迁移契约 | `design/SAVE_MIGRATION_CONTRACT.md` |
@@ -91,33 +92,39 @@
 
 「可据以实施」列：✅ = 可以照它写代码；⚠ = 主体有效但有局部过期；❌ = 不要照着做。
 
-### 3.1 `plan/` — 现行规划与状态（9）
+### 3.1 `plan/` — 现行规划与状态（13）
 
 | 文件 | 状态 | 用途 | 可据以实施 |
 |---|---|---|---|
 | `PLAN_V2.md` | 现行 v2.0 | 产品规则转述 + 技术实施参考 | ✅ |
 | `ROADMAP.md` | 滚动更新 | 做什么、按什么顺序、什么不能碰 | ✅ |
-| `STATUS.md` | 2026-11-29 | 当前状态；**A 档验证已被用户主动暂停** | ✅ |
+| `STATUS.md` | 2026-12-02 | 当前状态；**A 档验证已被用户主动暂停；下一步是方块创建 + 多方块** | ✅ |
 | `RISKS.md` | 滚动更新 | 风险清单（按严重度） | ✅ |
 | `CONFLICTS.md` | 滚动更新 | 产品设计冲突清单（规划.txt ↔ PLAN.md ↔ 代码） | ✅ |
 | `SYSTEM_VERIFICATION.md` | **未完成** | 系统可行验证清单，多数项未勾 | ✅ |
 | `PENDING_VERIFICATION.md` | 未完成 | 遗留事项与客户端验收批次 | ✅ |
 | `HANDOFF_PARALLEL_MULTIBLOCK.md` | **进行中** | 多方块工作线的并行交接 | ✅ |
 | `DEV_SCRIPTS.md` | 现行 | `tools/` 下开发脚本的操作手册 | ✅ |
+| `PHASE_2B_C_PLAN.md` | 已批准 | **阶段 2B-C 管理命令**的设计与约束 | ✅ |
+| `PHASE_2B_RECOVERY_STRATEGY.md` | **现行（D18）** | **合成任务恢复策略：可用性优先**。三条底线 + R1–R6 验收标准。**改恢复行为前先读这个** | ✅ |
+| `PHASE_2B_VM_VERIFICATION.md` | 部分被取代 | 实机验证准备。§一/§五 的技术核验仍有效；**验收定位已被上面的策略文档取代** | ⚠ |
+| `V2_TEST_DATA_INJECTION_PLAN.md` | 降级为可选 | 方案乙（真实 NBT 来源）研究。**D18 后不再阻塞** | ⚠ |
 
-### 3.2 `design/` — 当前有效的设计规格（15）
+### 3.2 `design/` — 当前有效的设计规格（17）
 
 | 文件 | 状态 | 用途 | 可据以实施 |
 |---|---|---|---|
 | `ARCH_DECISIONS.md` | 滚动更新 | 架构决策清单（AD-1…），**16 处被引用** | ✅ |
-| `FACTOR_SPEC.md` | 规格定案 | 数值因子权威规格表，**16 处被引用** | ✅ |
-| `MODIFIER_ARCHITECTURE.md` | Step1/2 完成 | 可扩展数值升级因子系统审计与设计 | ⚠ Step 3 部分暂缓 |
-| `CONTACT_MODEL.md` | 已实现落地 | 联系度模型（2026-11-29 定稿） | ✅ |
-| `ENERGY_ECONOMY_MODEL.md` | 模型冻结 | 能源经济公式；参数待模拟 | ✅ |
+| `FACTOR_SPEC.md` | **部分过期** | 因子结构规格；当前数量、默认值与消费位置以新模型文档和代码为准 | ⚠ |
+| `MODIFIER_ARCHITECTURE.md` | 架构有效，进度说明部分过期 | 可扩展数值升级因子系统审计与设计；Step 3a 已接入 | ⚠ |
+| `POWER_CALCULATION_MODEL.md` | **当前实现** | 发电计算模型集中说明：输入、吞吐、EMA、联系度、输出、AE/FE 与模块接入边界 | ✅ |
+| `CONTACT_MODEL.md` | **部分被取代** | 两阶段联系度设计背景；旧输出公式与 Step 3 状态已过期 | ⚠ |
+| `ENERGY_ECONOMY_MODEL.md` | **计算部分整体被取代** | 历史能源经济方案；现行公式见 `POWER_CALCULATION_MODEL.md` | ❌ |
 | `PREREQUISITE_MODEL.md` | 数据模型冻结 | N of M 统一前置模型，**36 处代码引用** | ✅ |
 | `RULE_COMPONENTS_DESIGN.md` | 接口冻结 | 规则组件接口设计 | ✅ |
 | `UPGRADE_TREE_GRAPH_DESIGN.md` | 拓扑冻结 | 升级树拓扑模型（内容未定） | ✅ |
-| `AUTO_UPGRADE_QUEUE_DESIGN.md` | 设计冻结 | 自动升级队列（未实现） | ✅ |
+| `AUTO_UPGRADE_QUEUE_DESIGN.md` | 2026-12-02 | 自动升级队列；**已实现，但提交门禁仍关闭** | ✅ |
+| `QUEUE_GUI_DESIGN.md` | 2026-12-02 | 队列 GUI；**已实施，§11 是实施记录（实现是底部抽屉，不是原设计的右侧栏）** | ✅ |
 | `SAVE_MIGRATION_CONTRACT.md` | M2-006 冻结 | 存档迁移契约 | ✅ |
 | `TERMINAL_ARCHITECTURE.md` | 已裁决实施中 | 虚空升级终端架构 | ✅ |
 | `UI_LAYOUT_CONTRACT.md` | 现行 | UI 契约（按 AE2 源码对齐） | ⚠ 头部标「部分过期」 |
@@ -125,7 +132,7 @@
 | `UPGRADE_CONTENT_API.md` | 已实现 | 升级节点内容 API（作者手册） | ✅ |
 | `UPGRADE_COST_DESIGN.md` | 设计阶段 | 升级成本设计（范围已修正） | ✅ |
 
-### 3.3 `research/` — 取证与实测（7）
+### 3.3 `research/` — 取证与实测（10）
 
 | 文件 | 状态 | 用途 | 可据以实施 |
 |---|---|---|---|
@@ -136,6 +143,9 @@
 | `REGISTRY_RELOAD_EXPERIMENT.md` | — | Datapack Registry 重载：源码+实测双验 | ✅ |
 | `UI_AUDIT.md` | 2026-11-28 | AE2 升级槽 UI 取证与重审 | ⚠ 头部标「部分过期」 |
 | `FE_OUTPUT_DESIGN.md` | 裁决后 | FE 输出设计（AD-2b） | ⚠ 头部标「部分过期」 |
+| `REQUESTER_COMPARISON_REPORT.md` | 2026-12-02 | **`ResearchMaterialOrderService` × `CoreCraftingRequester` 逐方法对照**。含 `addLink` 幂等边界、CPU 侧缺失、产物处置对比 | ✅ |
+| `V2_PREREQ_SOURCE_VERIFICATION.md` | 2026-12-02 | **`getActionableNode()` 契约三项源码核验**。`isDead` 调用频率、`removeNode` 时机、`links` 暴露窗口 | ✅ |
+| `TEST_CLASSPATH_PROBE_RESULT.md` | 2026-12-02 | **test 源集能否碰 MC/AE2 类**的三层探测结论（含回退记录） | ✅ |
 
 ### 3.4 `reports/` — 里程碑交付/审计（8）
 

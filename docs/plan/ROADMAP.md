@@ -70,6 +70,28 @@
 | D15 | `category`（吞吐/联系/便利）是**设计侧分类，玩家不可见** | |
 | **D16** | **时代入口豁免时代门禁**（入口不能被自己要打开的门挡住） | 2026-11-29 裁决；只豁免时代，前置照常 |
 | **D17** | **当前只验证系统可行，内容与表现全部押后** | 2026-11-29 裁决；见第〇章 |
+| **D18** | **合成任务恢复改为「可用性优先」，放弃严格恢复原单 / 严格 exactly-once** | 2026-12-02 裁决；详见 `PHASE_2B_RECOVERY_STRATEGY.md` |
+
+**D18 的完整内容**（2026-12-02）：
+
+| 场景 | 处理方式 |
+|---|---|
+| 正常运行 | 正常提交、等待完成、支付材料 |
+| 世界重启后原任务仍可恢复 | 继续原任务 |
+| 原任务无法恢复，但能确认已取消 | 放弃旧任务，重新提交 |
+| 原任务状态不明 | **有限**等待和重试探测 |
+| 多次尝试仍无法恢复 | 提示玩家，允许人工处理 |
+| 无法确认材料账目 | **不无限卡住队列**，记录异常并提供处理入口 |
+
+**仍然保留的三条底线**：
+
+1. 不允许因为自动重试而**无限**创建新任务。
+2. 不允许把尚未确认终止的旧任务直接当作不存在。
+3. 材料支付和产物交付必须**尽量避免**重复；无法保证时**明确提示玩家**。
+
+**影响**：V2「双侧严格恢复验证」降级为研究性项，**不再阻塞开发**。
+验收标准改为 R1–R6（见 `PHASE_2B_RECOVERY_STRATEGY.md` §三），核心是
+「能正常玩、出问题能恢复、不永久卡死」。`SUBMIT_GATE_OPEN` 仍保持 `false`。
 
 **没有裁决、我也不会自己拍的**：升级树节点的具体 UI 形态、终端里除升级外还放什么。
 
@@ -234,17 +256,20 @@
 
 ### 5.2 升级树数据化 → 自动升级队列
 
-设计已冻结（三份文档），但依赖链很长：
+设计已冻结（三份文档），依赖链**已全部打通**：
 
 ```
-① 数据驱动升级树        ✅ 已完成
-② 存档迁移 id→level     ✅ 已完成
-③ 时代概念              ✅ 已完成（含入口豁免）
-④ AE2 合成调度接口      🚧 未做（extractFromAe 只会取现货，不会下合成单）
-⑤ 自动升级队列          🚧 未做
+① 数据驱动升级树        ✅ 已完成（143 节点，Datapack Registry + Codec）
+② 存档迁移 id→level     ✅ 已完成（Map<ResourceLocation,Integer>）
+③ 时代概念              ✅ 已完成（含入口豁免；实机未验 V12）
+④ AE2 合成调度接口      ✅ 已完成（CoreCraftingRequester + 六态生命周期 + 持久化缓冲区）
+⑤ 自动升级队列          ✅ 已完成（内核 + GUI + 4 个网络包）
 ```
 
-**④ 是当前瓶颈**：要「自动调用 AE 合成」，得先有提交/查询/取消/退款的接口。
+> **⚠ 唯一的断点不在这个链上，而在链的出口**：`CraftTicketRegistry.SUBMIT_GATE_OPEN`
+> 写死 `false`，`QueueExecutor` 的 `Craft` 分支**只记日志不提交**。
+> 所以「玩家点加入队列 → 缺材料」这一段是真的，但**「缺材料 → 自动合成」这一段是空的**。
+> 配套的 `cpuCoolingDown()` 也恒返回 `false`，开门禁时必须一并实现。
 
 ### 5.3 其他未确认方向
 
@@ -371,19 +396,21 @@
 | # | 设计债 | 现状 | 何时处理 |
 |---|---|---|---|
 | 1 | **终端无法选定「哪个核心」** | `VoidTerminalPart.findCore()` 用 `gridNode.getOwner().getClass() == PowerCoreBlockEntity.class` **精确类**匹配，取 `findFirst()`。同一 ME 网络里放多个核心时，终端永远绑定迭代顺序里的第一个（`ImmutableSet` 顺序，既不是「最近放置」也不是「坐标最小」） | 有多个核心需求时（多半在时代Ⅱ/多方块）。改法：把核心坐标存进 Part 的 NBT，或用内存卡指定。**另注意**：给核心加子类（如多方块版）会让 `getClass()` 精确匹配**静默返回空集** —— 那时要改用 `getMachineNodes(...)` 或让子类注册同一个键 |
-| 2 | **升级树节点坐标是临时排布** | `UpgradeTreeScreen` 把同层节点按 `id` 字典序横向排开，因为 `lane` / `order` 两个字段**尚未进数据包**（`docs/design/UPGRADE_TREE_GRAPH_DESIGN.md` §5.0 有设计，代码未实装） | 内容量产、节点数上来之后（属 C 档）。改法：数据包补字段后只替换算 `worldX` 那一行 |
+| 2 | ~~**升级树节点坐标是临时排布**~~ | ✅ **已解决** —— `TreeLayout` 实现了分层 DAG + 重心法 + 保序回归 + 模拟退火，坐标反映拓扑而不只是 id 序。143 节点耗时 648 ms，且已移出渲染线程（`TreeLayoutCache`） | — |
 | 3 | **核心 GUI 的写通道没有幂等保护** | `PowerCoreMenu` 的 `clickMenuButton` 通道无幂等闸门，重复包理论上能多买一级。现在无害，因为**可写页已经摘到终端**，这条路只剩只读仪表盘 | 若将来真把可写页接回核心 GUI。正确做法是让客户端改发带 `expectedLevel` 的包，走 `UpgradePurchaseGate` |
 
 ### 6.8 尚未实施的机制（设计已冻结，代码未做）
 
 | 机制 | 设计文档 | 缺什么 |
 |---|---|---|
-| **WTLib 无线终端接入**（D2/D5） | ROADMAP §5.1 | 依赖坐标版本号需查 modmaven；要写 `ItemWT`/`WTMenuHost`/`Icon` + `AddTerminalEvent.register`；需新建 `compat/wtlib/` 并纳入隔离检查 |
-| **AE2 合成调度接口** | ROADMAP §5.2 ④ | `extractFromAe` 只会取现货，**不会下合成单**。要「自动升级队列」必须先有提交/查询/取消/退款接口。**这是自动升级的总瓶颈** |
-| **自动升级队列**（D11–D13） | `docs/design/AUTO_UPGRADE_QUEUE_DESIGN.md` | 依赖上一条 |
-| **模块化多方块**（D10，时代Ⅱ） | 仅 `era2_entry` 占位 | 需要多方块框架 + 模块系统（`ModifierCollector` 已留好 `module:<id>` 约定） |
-| **三时代 / 白洞形态 / 破坏基岩** | ROADMAP §5.3 | 无设计、无代码 |
+| **WTLib 无线终端接入**（D2/D5） | ROADMAP §5.1 | 依赖坐标版本号需查 modmaven；要写 `ItemWT`/`WTMenuHost`/`Icon` + `AddTerminalEvent.register`；需新建 `compat/wtlib/` 并纳入隔离检查。**当前 `compat/` 只有 Mekanism** |
+| ~~**AE2 合成调度接口**~~ | ✅ **已实现** | `CoreCraftingRequester` + `CraftTicketRegistry`（六态生命周期）+ `CraftPersistCodec`。**但 `SUBMIT_GATE_OPEN = false`，提交门禁关着** |
+| ~~**自动升级队列**（D11–D13）~~ | ✅ **已实现** | 内核 + GUI + 4 个网络包全部落地，~150 个测试。**零实机验证** |
+| **方块创建**（新增方块） | — | **用户点名优先**。需要 `AEBaseEntityBlock` 化（`ModBlocks` 有 TODO） |
+| **模块化多方块**（D10，时代Ⅱ） | 仅 `era2_entry` 占位 | **用户点名优先**。交接文档见 `docs/plan/HANDOFF_PARALLEL_MULTIBLOCK.md`；`ModifierCollector` 已留好 `module:<id>` 约定 |
+| **三时代 / 白洞形态 / 破坏基岩** | ROADMAP §5.3 | era 1/2 节点齐全（70/72），但时代推进逻辑未实机验（V12）；白洞与破坏基岩无设计无代码 |
 | **`ContactGrowthModel` 策略接口** | `docs/design/MODIFIER_ARCHITECTURE.md` §2.7 | Step 3a **没做**这个接口，`contactTarget` 直接用公式。若将来要换曲线模型，才需要它 |
+| **`cpuCoolingDown()`** | — | 恒返回 `false`。开 `SUBMIT_GATE_OPEN` 时必须实现，否则 CPU 全忙时反复尝试提交 |
 
 ### 6.9 已确诊的设计债（审队列时发现，未修）
 
@@ -394,6 +421,7 @@
 |---|---|---|---|---|
 | 1 | **Tag 成本是 AND 语义，不是 OR** | `UpgradeCost.expandOne`（`UpgradeCost.java:121-142`）把 tag 展开成**每个成员各 count 个**的 `ItemStack`，`Payments.payFromMe`（`:133-147`）与 `planInventoryPayment`（`:314-339`）都**逐项要求全够**。所以 `c:gems/diamond ×56` 若该 tag 有钻石与钻石矿石两个成员，玩家必须**同时**交 56 钻石 + 56 钻石矿石 | 现有 142 节点里 `c:gems/diamond`（60+ 处）、`c:blocks/iron`、`c:dusts/redstone`、`c:gems/quartz`、`c:ingots/netherite` 大量使用。**这些升级在实机上可能根本买不起**（多成员 tag 场景） | 独立改动：`UpgradeCost` + `Payments` + `gen_tree.py` 数据。**不要塞进队列开发** |
 | 2 | **AE2 合成产物可能被丢弃** | `CraftingCpuLogic.pushItems`（`:290-300`）调 `job.link.insert(...)` 后**忽略返回值**，源码注释自认「we ignore any remainder... the job can be marked as finished even if some items were not actually inserted」。standalone 单（`requester == null`）时 `CraftingLink.insert` 直接 `return 0`，**产物凭空消失** | 任何走 AE2 自动合成的功能都可能丢物。队列侧必须自建持久化产物缓冲区才能安全 | 队列阶段 2 一并解决（缓冲区方案已定案），但**其他将来要用 AE2 合成的地方都要注意** |
+| 3 | **取消后材料不是立即退回**（2026-12-02 新增） | `CraftingCpuLogic.cancel:362-371 → finishJob(false) → job=null(:354) → storeItems(:356)`。`storeItems:376-380` 在库存为空时早退；`tickCraftingLogic:138-143` 显示存料失败会置 `cantStoreItems=true` 并**每 tick 重试**。`CraftingLink.isCanceled` 读的是状态位，**与退料是否完成无关** | 若在「已确认取消但料未退完」时重提新单，材料会**短期双占**（旧料压在 CPU 内部库存 + 新单再扣一次）。网络满时可能长期滞留 | **D18 已接受此风险**，但必须在玩家提示里写明（见 `PHASE_2B_RECOVERY_STRATEGY.md` §1.1 / §2.4） |
 
 
 `qReference = 64 个/tick = 1280 个/秒`。实测原版漏斗约 **2.5 个/秒**，
