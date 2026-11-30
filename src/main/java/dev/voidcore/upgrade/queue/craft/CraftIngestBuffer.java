@@ -6,8 +6,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-import org.jetbrains.annotations.Nullable;
-
 /**
  * 核心本地持久化产物缓冲区：承接 ME 网络<b>没能收下</b>的合成产物，并在网络恢复后转存回去。
  *

@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -401,36 +402,67 @@ class CraftOrphanPolicyTest {
     class RecordedBehaviour {
 
         @Test
-        @DisplayName("落盘的 ORPHANED 单恢复后变回 UNKNOWN：孤儿标记不跨重启")
-        void orphanedDoesNotSurviveRestore() {
+        @DisplayName("落盘的 ORPHANED 单恢复后仍是 ORPHANED：待处理提示不因重启消失")
+        void orphanedSurvivesRestore() {
+            // 【2026-12-02 修正】原行为是 restore() 把 ORPHANED 也强制成 UNKNOWN，
+            // 理由是「结论一律不可信，重启后重判」。但那个理由只对「结论还没到」成立。
+            //
+            // ORPHANED 是「已经诊断过、且等玩家处理」的状态。降级成 UNKNOWN 会让
+            // 待处理提示在每次重启后消失一次（要等下次诊断才回来），而队列仍然卡着——
+            // 玩家会看到一个「没有任何提示但就是不动」的队列，比看到「需要你处理」更糟。
             CraftTicketRegistry registry = new CraftTicketRegistry();
             UUID craftId = UUID.randomUUID();
             registry.restore(new CraftTicket(craftId, "A", "minecraft:iron_ingot", 16L,
                     CraftTicketState.ORPHANED, false));
 
-            assertEquals(CraftTicketState.UNKNOWN, findById(registry, craftId).state(),
-                    "restore() 一律置 UNKNOWN —— 重启后需要重新诊断一次才会回到 ORPHANED。"
-                            + "这是「宁可不判」的保守方向，但也意味着重启会清掉玩家的待处理提示");
-            assertTrue(registry.hasActiveTicket(), "无论哪种状态，槽位都必须继续占着");
-            assertEquals(1, registry.diagnoseOrphans(true).size(),
-                    "重新诊断后它会立刻回到 ORPHANED，玩家仍能看到待处理项");
+            assertEquals(CraftTicketState.ORPHANED, findById(registry, craftId).state(),
+                    "ORPHANED 必须跨重启保留：否则玩家失去待处理提示，而队列依然阻塞");
+            assertTrue(registry.hasActiveTicket(), "它仍然占槽（隔离态，不是放弃态）");
+            // 重复诊断不会产生重复项，也不会改变它。
+            assertTrue(registry.diagnoseOrphans(true).isEmpty(),
+                    "已经是 ORPHANED 的单不会被再次升级，诊断是幂等的");
         }
 
         @Test
-        @DisplayName("onStateChanged(id, ORPHANED) 在 UNKNOWN 单上返回 true（绕过前提检查的入口存在）")
-        void directOrphanTransitionIsAccepted() {
-            // 【记录，不是背书】diagnoseOrphans(boolean) 认真做了前提检查，
-            // 但 onStateChanged 只校验「当前状态可被自动改写」，不校验 newState 是不是 ORPHANED。
-            // 于是任何持有 craftId 的调用方都能跳过 preconditionsMet 直接隔离一张单。
-            // 目前没有调用方这么做；若将来出现，应把 ORPHANED 从 onStateChanged 的
-            // 可写入目标里排除。这里钉住实际行为，避免它被当成「不可能发生」而漏审。
+        @DisplayName("restore 仍会把非 ORPHANED 的状态强制成 UNKNOWN（盘上终局不可信）")
+        void nonOrphanStatesStillResetToUnknown() {
+            CraftTicketRegistry registry = new CraftTicketRegistry();
+            UUID craftId = UUID.randomUUID();
+            // 盘上写着 SUBMITTED（保存瞬间的快照），但 nexus 不持久化，
+            // 恢复后不能相信它还活着 —— 也不能相信它结束了。一律 UNKNOWN。
+            registry.restore(new CraftTicket(craftId, "A", "minecraft:iron_ingot", 16L,
+                    CraftTicketState.SUBMITTED, false));
+            assertEquals(CraftTicketState.UNKNOWN, findById(registry, craftId).state());
+            // 盘上写着 DONE 同理：AE2 可能是在区块卸载期间完成的，
+            // 那个 DONE 是旧快照，必须由 nexus 重新确认。
+            CraftTicketRegistry r2 = new CraftTicketRegistry();
+            UUID id2 = UUID.randomUUID();
+            r2.restore(new CraftTicket(id2, "A", "minecraft:iron_ingot", 16L,
+                    CraftTicketState.DONE, false));
+            assertEquals(CraftTicketState.UNKNOWN, findById(r2, id2).state(),
+                    "盘上的 DONE 不可信，必须重置成 UNKNOWN 由 AE2 重新给结论");
+        }
+
+        @Test
+        @DisplayName("onStateChanged(.., ORPHANED) 被硬性拒绝：前提检查绕不过去")
+        void directOrphanTransitionIsRejected() {
+            // 【2026-12-02 修正】原实现允许 UNKNOWN → ORPHANED 直接推进，
+            // 于是任何持有 craftId 的调用方都能跳过 diagnoseOrphans 的三条前提检查。
+            //
+            // 后果不只是「多一个入口」：ORPHANED 的唯一出口是人工确认，
+            // 一条错误来源的 ORPHANED 会把队列永久卡在一张其实没事的单上，
+            // 而玩家读到的诊断信息（「查过了，查不到结论」）是假的。
+            //
+            // 现在它抛 IllegalArgumentException —— 这是编程错误，不是可恢复情况。
             CraftTicketRegistry registry = new CraftTicketRegistry();
             UUID craftId = restoreUnknown(registry);
 
-            assertTrue(registry.onStateChanged(craftId, CraftTicketState.ORPHANED),
-                    "当前实现允许：UNKNOWN 可被自动改写，且没有排除 ORPHANED 作为目标状态");
-            assertEquals(CraftTicketState.ORPHANED, findById(registry, craftId).state());
-            assertTrue(registry.hasActiveTicket(), "无论如何都仍占槽");
+            assertThrows(IllegalArgumentException.class,
+                    () -> registry.onStateChanged(craftId, CraftTicketState.ORPHANED),
+                    "ORPHANED 只能由 diagnoseOrphans 产生，不能作为回调译名传入");
+            assertEquals(CraftTicketState.UNKNOWN, findById(registry, craftId).state(),
+                    "拒绝之后状态不变，仍是 UNKNOWN");
+            assertTrue(registry.hasActiveTicket(), "无论哪种状态都仍占槽");
         }
     }
 }

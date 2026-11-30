@@ -162,12 +162,40 @@ public final class CraftTicketRegistry {
      *
      * @return 同 craftId 已存在时返回 {@code false}（重复恢复是幂等的）
      */
+    /**
+     * 从落盘数据恢复一张单。
+     *
+     * <p>与 {@link #register} 的区别：<b>不受门禁限制</b>。理由是它不发起任何 AE2
+     * 操作，只是把「上次已经提交过的那一单」重新登记进内存 ——
+     * 而这恰恰是防止重复提交的关键（恢复后 {@code hasActive} 为真，调度器就不会再提交）。</p>
+     *
+     * <p>恢复时状态一律置 {@link CraftTicketState#UNKNOWN}：盘上的
+     * {@code done}/{@code canceled} 是保存瞬间的快照，不可信（见 {@link CraftTicket} 注释）。
+     * 真正的结论由 {@code CoreCraftingRequester} 在网格重连后通过 nexus 确认。</p>
+     *
+     * <p><b>唯一例外：{@link CraftTicketState#ORPHANED} 保留。</b>
+     * 它曾经也被强制成 UNKNOWN，理由是「重启后应重新判定」——
+     * 但那个理由只对「结论还没到」的单成立。ORPHANED 是<b>已经诊断过、
+     * 且等玩家处理</b>的状态，把它降级成 UNKNOWN 会让玩家的待处理提示
+     * 在每次重启后消失一次（要等到下次诊断才回来），而队列仍然卡着 ——
+     * 玩家看到一个「没有提示但不动」的队列，比看到「需要你处理」更糟。
+     *
+     * <p>保留它也不构成安全风险：它同样占槽，同样需要人工解除；
+     * 若 AE2 其实还活着，{@code jobStateChange} 到达时会被
+     * {@code current.state() == ORPHANED} 那一支挡下（不自动改写），
+     * 玩家仍可用 {@code retry-recovery} 重新走一遍诊断。</p>
+     *
+     * @return 同 craftId 已存在时返回 {@code false}（重复恢复是幂等的）
+     */
     public boolean restore(CraftTicket persisted) {
         Objects.requireNonNull(persisted, "persisted 不能为空");
         if (tickets.containsKey(persisted.craftId())) {
             return false;
         }
-        tickets.put(persisted.craftId(), persisted.withState(CraftTicketState.UNKNOWN));
+        CraftTicketState restored = persisted.state() == CraftTicketState.ORPHANED
+                ? CraftTicketState.ORPHANED      // 已诊断的孤儿：保留提示，仍需人工处理
+                : CraftTicketState.UNKNOWN;      // 其余一律不可信，重判
+        tickets.put(persisted.craftId(), persisted.withState(restored));
         recomputeActive();
         return true;
     }
@@ -197,6 +225,22 @@ public final class CraftTicketRegistry {
         CraftTicket current = tickets.get(craftId);
         if (current == null) {
             return false;   // 不是我们的单
+        }
+        // 【2026-12-02 修正】ORPHANED 是**诊断结论**，不是 AE2 能给出的状态。
+        //
+        // 曾漏了这一条：diagnoseOrphans 认真做了前提检查（网格可用 + 服务已注册 +
+        // 恢复已执行），但 onStateChanged 只校验「当前状态可否被自动改写」、
+        // 不校验「目标状态是否合法」。于是任何持有 craftId 的调用方都能
+        // 直接把一张单推进到 ORPHANED —— 前提检查被完全绕开。
+        //
+        // 那样做的后果不只是「多一个入口」：ORPHANED 的唯一出口是玩家人工确认，
+        // 一条错误来源的 ORPHANED 会让队列永久阻塞在一张其实没事的单上，
+        // 而玩家看到的诊断信息（「查过了，查不到结论」）是假的。
+        // 所以这里硬性拒绝，并明确指向唯一合法路径。
+        if (newState == CraftTicketState.ORPHANED) {
+            throw new IllegalArgumentException(
+                    "ORPHANED 只能由 CraftTicketRegistry#diagnoseOrphans(preconditionsMet=true) 产生，"
+                            + "不能作为 AE2 回调的译名传入。craftId=" + craftId);
         }
         // 幂等：终局状态不回头，重复通知不改任何东西。
         // 特别是「已 DONE 又收到 CANCELED」这种乱序（理论上不该有，但回调可能重复），
