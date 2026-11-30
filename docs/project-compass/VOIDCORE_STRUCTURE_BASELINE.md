@@ -408,7 +408,7 @@ qoder 的 `zh/content/架构概览/` 下有 **6 份**文档（架构概览 / 核
 
 ### 5.4 ③ 的隐藏收益
 
-`Payments` 现有 445 行、零单测（`logic` 包的测试是 `CoreMathTest`/`CostEntryCodecTest`/`ParamsStructureTest`/`PowerCoreInteractionTest`/`UpgradeLevelDataTest`，**不含 Payments**）。
+`Payments` 现有 445 非空行 / **8 个公开方法、零单测**（`logic` 包的测试是 `CoreMathTest`/`CostEntryCodecTest`/`ParamsStructureTest`/`PowerCoreInteractionTest`/`UpgradeLevelDataTest`，**不含 Payments**）。这是全项目最大的「高风险 + 零覆盖」单体。
 
 `Payments` 收 `PowerCoreBlockEntity` 只为了三件事：`getLevel(String)`、网格/ME 存储访问、`IActionSource` 提供。抽 `PayChannel` 接口后，**可以用一个假实现给它写单测**，把这条零覆盖的支付路径拉进 `gradle test`。这是 ③ 除了「切断一条边」之外的实际收益。
 
