@@ -33,8 +33,11 @@ public final class ModBlocks {
     /**
      * 发电核心：承载 BlockEntity，接 ME 网格。
      *
-     * <p>TODO(C)：S3 起改为 {@code AEBaseEntityBlock<PowerCoreBlockEntity>}（PLAN §6.1），
-     * 并在 FMLCommonSetupEvent 里 {@code setBlockEntity(...)}；本环用原版基类保证可编译。</p>
+     * <p><b>已完成（不再是 TODO）</b>：{@link PowerCoreBlock} 自 S3 起已经是
+     * {@code AEBaseEntityBlock<PowerCoreBlockEntity>}（{@code block/PowerCoreBlock.java:55}），
+     * 且 {@code setBlockEntity(...)} 已在 {@code VoidCore} 的 {@code FMLCommonSetupEvent}
+     * 里调用（不调用 → {@code newBlockEntity} 里 NPE，见 PLAN §6.1B）。
+     * 早先那条「本环用原版基类保证可编译」的说明描述的是 S3 之前的状态，已过时。</p>
      */
     public static final DeferredHolder<Block, PowerCoreBlock> POWER_CORE = REGISTER.register("power_core",
             () -> new PowerCoreBlock(BlockBehaviour.Properties.of()
