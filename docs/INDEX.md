@@ -4,7 +4,7 @@
 > 新增文档时请按 §1 判定性质、放入对应目录、在 §3 表格加一行。
 
 - 最后整理：2026-12-02
-- 文档总数：**59 份**（不含 `project-compass/` 的工具生成产物）
+- 文档总数：**62 份**（不含 `project-compass/` 的工具生成产物）
 - 归档前状态：根目录平铺 50 份 md + 1.03 MB，无分类，多份内容已被取代
 
 ---
@@ -132,7 +132,7 @@
 | `UPGRADE_CONTENT_API.md` | 已实现 | 升级节点内容 API（作者手册） | ✅ |
 | `UPGRADE_COST_DESIGN.md` | 设计阶段 | 升级成本设计（范围已修正） | ✅ |
 
-### 3.3 `research/` — 取证与实测（10）
+### 3.3 `research/` — 取证与实测（13）
 
 | 文件 | 状态 | 用途 | 可据以实施 |
 |---|---|---|---|
@@ -146,6 +146,9 @@
 | `REQUESTER_COMPARISON_REPORT.md` | 2026-12-02 | **`ResearchMaterialOrderService` × `CoreCraftingRequester` 逐方法对照**。含 `addLink` 幂等边界、CPU 侧缺失、产物处置对比 | ✅ |
 | `V2_PREREQ_SOURCE_VERIFICATION.md` | 2026-12-02 | **`getActionableNode()` 契约三项源码核验**。`isDead` 调用频率、`removeNode` 时机、`links` 暴露窗口 | ✅ |
 | `TEST_CLASSPATH_PROBE_RESULT.md` | 2026-12-02 | **test 源集能否碰 MC/AE2 类**的三层探测结论（含回退记录） | ✅ |
+| `REGISTRY_LIFECYCLE_VERIFICATION_PLAN.md` | 2026-11-30 | **注册生命周期怎么自动化验证**：四条路径（runServer 自检 / 自检命令 / gametest / 静态审计）的可行性、覆盖与盲区对比，含推荐方案与骨架 | ✅ |
+| `UPWARD_DEP_AUDIT.md` | 2026-11-30 | **剩余向上依赖逐条核实**：校正基线 3 处，9 条待办的「今天能做 / 必须等 / 不做」判定与具体改法 | ✅ |
+| `TEST_COVERAGE_GAP.md` | 2026-11-30 | **测试缺口**：897 用例的包级分布、9 个零测试包、三条「疑似零测试」的核实（2 条与简报不符） | ✅ |
 
 ### 3.4 `reports/` — 里程碑交付/审计（8）
 
