@@ -198,15 +198,33 @@
 
 ---
 
-## 5. `project-compass/`（工具生成，不纳入分类）
+## 5. `project-compass/`（工具生成 + 两份人工维护）
 
 `docs/project-compass/` 由 `project_compass_report` 生成，**每次重跑会覆盖**，因此：
 - 不在本索引里逐份登记
-- 不手工编辑
-- `project-compass.json` 已在 `.gitignore`（788 KB 机器产物）
+- 除下面两份外不手工编辑
+- `project-compass.json` 已在 `.gitignore`（830 KB 机器产物）
 
-六份产物：`ONBOARDING` / `ARCHITECTURE` / `MODULE_MAP` / `KEY_FLOWS` / `GETTING_STARTED` / `VOIDCORE_ANALYSIS`
-（`VOIDCORE_ANALYSIS.md` 含人工校准，注意不要被重新生成覆盖掉）。
+**工具生成六份**：`ONBOARDING` / `ARCHITECTURE` / `MODULE_MAP` / `KEY_FLOWS` / `GETTING_STARTED` / `project-compass.json`
+
+**人工维护两份（不会被重跑覆盖，是这里的权威）**：
+
+| 文件 | 维护于 | 内容 | 什么时候读 |
+|---|---|---|---|
+| `VOIDCORE_ANALYSIS.md` | 2026-11-29 | 校准工具的三处误判（`kind=cli`、依赖「数据不足」、孤立文件不可信） | **读上面六份之前先读它** |
+| `VOIDCORE_STRUCTURE_BASELINE.md` | 2026-12-02 | **代码结构优化基线**：包级 SCC 实测、19 条向上依赖逐条 `文件:行`、五步改造路径、优先级清单 | **准备重构任何结构之前必读** |
+
+> ⚠ 这两份的共同作用：`ARCHITECTURE.md` 的「模块没有测试文件」「孤立文件 22 个」
+> 「检出 1 处循环依赖（16 模块）」等结论都**有系统性偏差**（分别因为跨包测试、
+> 只看 import、漏算全限定名）。
+> **不要**据它们删除代码；判定依据见 `VOIDCORE_STRUCTURE_BASELINE.md` §1.1 / §3.1。
+
+配套脚本（可再生，跑一次即可复算全部数字）：
+
+```bash
+python tools/analyze_package_graph.py    # 包级依赖图 + SCC + 贪心破环
+python tools/render_structure_charts.py  # docs/images/structure/structure-baseline.png
+```
 
 ---
 

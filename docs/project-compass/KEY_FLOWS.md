@@ -1,10 +1,10 @@
 # KEY_FLOWS · void-core 关键流程
 
-> **生成时间**：2026-11-29T15:32:44.859Z ｜ **项目**：`void-core` ｜ **工具版本**：dsh-project-compass@0.1.2
+> **生成时间**：2026-11-30T12:39:51.724Z ｜ **项目**：`void-core` ｜ **工具版本**：dsh-project-compass@0.1.2
 > **证据口径**：文件级事实标注真实静态证据（`path:line` / `path#symbol`，整文件级引用统一记为 `path:1`）；**聚合类数字**（规模、计数、环数、语言分布等）只标注数据来源（`project-compass.json` / `.project-compass/scan.json`），不借用源文件当证据。无证据的推断显式标注"未验证"。
 > **LLM 参与**：否 —— 本报告全部结论来自静态证据，未调用 LLM
 > **验证器**：丢弃 0 条无静态证据支撑的声明。
-> **数据来源**：IR：模块 42 / 文件 357 / 符号 5832 / 路由 0；流程 14 条；扫描告警 2 条。
+> **数据来源**：IR：模块 53 / 文件 435 / 符号 10010 / 路由 0；流程 14 条；扫描告警 2 条。
 
 > 流程由入口（路由/CLI/事件）出发，沿调用与导入关系展开；每一步都标注位置与证据，未能解析的步骤显式说明。
 
@@ -16,16 +16,16 @@
 | 2 | CLI 入口：measure_tree.py | cli | `measure_tree.py:22` | 2 | 0 | medium | 来自流程分析（project-compass.json:flows）；入口文件 `measure_tree.py:22` |
 | 3 | 程序入口：tools/CheckMekanismIsolation.java | cli | `tools/CheckMekanismIsolation.java:48` | 5 | 0 | high | 来自流程分析（project-compass.json:flows）；入口文件 `tools/CheckMekanismIsolation.java:48` |
 | 4 | CLI 入口：tools/crosscheck_validators.py | cli | `tools/crosscheck_validators.py:299` | 5 | 0 | high | 来自流程分析（project-compass.json:flows）；入口文件 `tools/crosscheck_validators.py:299` |
-| 5 | CLI 入口：tools/gen_textures.py | cli | `tools/gen_textures.py:354` | 10 | 0 | high | 来自流程分析（project-compass.json:flows）；入口文件 `tools/gen_textures.py:354` |
-| 6 | CLI 入口：tools/render_dag_sample.py | cli | `tools/render_dag_sample.py:74` | 2 | 0 | medium | 来自流程分析（project-compass.json:flows）；入口文件 `tools/render_dag_sample.py:74` |
+| 5 | CLI 入口：tools/fix_doc_refs.py | cli | `tools/fix_doc_refs.py:101` | 2 | 0 | medium | 来自流程分析（project-compass.json:flows）；入口文件 `tools/fix_doc_refs.py:101` |
+| 6 | CLI 入口：tools/gen_textures.py | cli | `tools/gen_textures.py:354` | 10 | 0 | high | 来自流程分析（project-compass.json:flows）；入口文件 `tools/gen_textures.py:354` |
 | 7 | 公开 API：values | library | `src/main/java/dev/voidcore/upgrade/UpgradeTreeValidator.java:1322` | 1 | 0 | low | 来自流程分析（project-compass.json:flows）；入口文件 `src/main/java/dev/voidcore/upgrade/UpgradeTreeValidator.java:1322` |
 | 8 | 公开 API：UpgradeUnlockEvaluator | library | `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:65` | 17 | 0 | high | 来自流程分析（project-compass.json:flows）；入口文件 `src/main/java/dev/voidcore/upgrade/UpgradeUnlockEvaluator.java:65` |
 | 9 | 公开 API：out | library | `src/test/java/dev/voidcore/modifier/NewFormulaGoldenTest.java:86` | 1 | 0 | low | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/modifier/NewFormulaGoldenTest.java:86` |
-| 10 | 公开 API：codes | library | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:54` | 2 | 0 | medium | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:54` |
-| 11 | 公开 API：node | library | `src/test/java/dev/voidcore/upgrade/client/ClientTreeStateTest.java:25` | 1 | 0 | low | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/upgrade/client/ClientTreeStateTest.java:25` |
-| 12 | 公开 API：byId | library | `src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:259` | 1 | 0 | low | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:259` |
-| 13 | 公开 API：n | library | `src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:36` | 2 | 0 | medium | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:36` |
-| 14 | 公开 API：of | library | `src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:61` | 1 | 0 | low | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:61` |
+| 10 | 公开 API：node | library | `src/test/java/dev/voidcore/upgrade/client/ClientTreeStateTest.java:25` | 1 | 0 | low | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/upgrade/client/ClientTreeStateTest.java:25` |
+| 11 | 公开 API：byId | library | `src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:259` | 1 | 0 | low | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:259` |
+| 12 | 公开 API：of | library | `src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:61` | 1 | 0 | low | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:61` |
+| 13 | 公开 API：queue | library | `src/test/java/dev/voidcore/upgrade/queue/QueuePlannerTest.java:62` | 1 | 0 | low | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/upgrade/queue/QueuePlannerTest.java:62` |
+| 14 | 公开 API：root | library | `src/test/java/dev/voidcore/upgrade/queue/craft/CraftPersistCodecTest.java:846` | 1 | 0 | low | 来自流程分析（project-compass.json:flows）；入口文件 `src/test/java/dev/voidcore/upgrade/queue/craft/CraftPersistCodecTest.java:846` |
 
 ## 流程 1：CLI 入口：diag_crossings.py
 
@@ -148,7 +148,34 @@ sequenceDiagram
 - 置信度：high（来自流程分析（project-compass.json:flows））
 - 步骤：共 5 步，其中 5 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
 
-## 流程 5：CLI 入口：tools/gen_textures.py
+## 流程 5：CLI 入口：tools/fix_doc_refs.py
+
+- **类型**：cli ｜ **置信度**：medium
+- **入口**：`tools/fix_doc_refs.py:101`（符号 `main`）
+- **流程证据**：`tools/fix_doc_refs.py:101`、`tools/fix_doc_refs.py:66`、`if __name__ == '__main__' (行 174)`
+
+```mermaid
+sequenceDiagram
+  participant n0 as tools/fix_doc_refs.py
+  autonumber
+  n0->>n0: main · tools/fix_doc_refs.py:101 · entry
+  n0->>n0: iter_files · tools/fix_doc_refs.py:66 · call
+  Note over n0: 置信度 medium；步骤 2/2
+```
+
+### 步骤表
+
+| 序号 | 位置 | 符号 | 作用 | 证据 |
+| --- | --- | --- | --- | --- |
+| 0 | `tools/fix_doc_refs.py:101` | `main` | 进入流程（经 入口符号） | `tools/fix_doc_refs.py:101` |
+| 1 | `tools/fix_doc_refs.py:66` | `iter_files` | 调用下游（经 由 main 调用（调用点 tools/fix_doc_refs.py:114）） | `tools/fix_doc_refs.py:66` |
+
+### 置信度与未解析说明
+
+- 置信度：medium（来自流程分析（project-compass.json:flows））
+- 步骤：共 2 步，其中 2 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
+
+## 流程 6：CLI 入口：tools/gen_textures.py
 
 - **类型**：cli ｜ **置信度**：high
 - **入口**：`tools/gen_textures.py:354`（符号 `main`）
@@ -190,33 +217,6 @@ sequenceDiagram
 
 - 置信度：high（来自流程分析（project-compass.json:flows））
 - 步骤：共 10 步，其中 10 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
-
-## 流程 6：CLI 入口：tools/render_dag_sample.py
-
-- **类型**：cli ｜ **置信度**：medium
-- **入口**：`tools/render_dag_sample.py:74`（符号 `draw`）
-- **流程证据**：`tools/render_dag_sample.py:74`、`tools/render_dag_sample.py:71`、`if __name__ == '__main__' (行 146)`
-
-```mermaid
-sequenceDiagram
-  participant n0 as tools/render_dag_sample.py
-  autonumber
-  n0->>n0: draw · tools/render_dag_sample.py:74 · entry
-  n0->>n0: ypos · tools/render_dag_sample.py:71 · call
-  Note over n0: 置信度 medium；步骤 2/2
-```
-
-### 步骤表
-
-| 序号 | 位置 | 符号 | 作用 | 证据 |
-| --- | --- | --- | --- | --- |
-| 0 | `tools/render_dag_sample.py:74` | `draw` | 进入流程（经 入口符号） | `tools/render_dag_sample.py:74` |
-| 1 | `tools/render_dag_sample.py:71` | `ypos` | 调用下游（经 由 draw 调用（调用点 tools/render_dag_sample.py:88）） | `tools/render_dag_sample.py:71` |
-
-### 置信度与未解析说明
-
-- 置信度：medium（来自流程分析（project-compass.json:flows））
-- 步骤：共 2 步，其中 2 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
 
 ## 流程 7：公开 API：values
 
@@ -327,34 +327,7 @@ sequenceDiagram
 - 步骤：共 1 步，其中 1 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
 - 生成器备注：该入口没有解析到向下的调用边（可能是薄封装、或调用目标未被静态解析）。
 
-## 流程 10：公开 API：codes
-
-- **类型**：library ｜ **置信度**：medium
-- **入口**：`src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:54`（符号 `codes`）
-- **流程证据**：`src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:54`、`src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:530`
-
-```mermaid
-sequenceDiagram
-  participant n0 as "src/test/java/dev/voidcore/upgrade/UpgradeTreeV…"
-  autonumber
-  n0->>n0: codes · src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:54 · e…
-  n0->>n0: validate · src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:530…
-  Note over n0: 置信度 medium；步骤 2/2
-```
-
-### 步骤表
-
-| 序号 | 位置 | 符号 | 作用 | 证据 |
-| --- | --- | --- | --- | --- |
-| 0 | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:54` | `codes` | 进入流程（经 入口符号） | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:54` |
-| 1 | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:530` | `validate` | 调用下游（经 由 codes 调用（调用点 src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:55）） | `src/test/java/dev/voidcore/upgrade/UpgradeTreeValidatorTest.java:530` |
-
-### 置信度与未解析说明
-
-- 置信度：medium（来自流程分析（project-compass.json:flows））
-- 步骤：共 2 步，其中 2 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
-
-## 流程 11：公开 API：node
+## 流程 10：公开 API：node
 
 - **类型**：library ｜ **置信度**：low
 - **入口**：`src/test/java/dev/voidcore/upgrade/client/ClientTreeStateTest.java:25`（符号 `node`）
@@ -380,7 +353,7 @@ sequenceDiagram
 - 步骤：共 1 步，其中 1 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
 - 生成器备注：该入口没有解析到向下的调用边（可能是薄封装、或调用目标未被静态解析）。
 
-## 流程 12：公开 API：byId
+## 流程 11：公开 API：byId
 
 - **类型**：library ｜ **置信度**：low
 - **入口**：`src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:259`（符号 `byId`）
@@ -406,13 +379,39 @@ sequenceDiagram
 - 步骤：共 1 步，其中 1 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
 - 生成器备注：该入口没有解析到向下的调用边（可能是薄封装、或调用目标未被静态解析）。
 
+## 流程 12：公开 API：of
+
+- **类型**：library ｜ **置信度**：low
+- **入口**：`src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:61`（符号 `of`）
+- **流程证据**：`src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:61`
+
+```mermaid
+sequenceDiagram
+  participant n0 as "src/test/java/dev/voidcore/upgrade/layout/TreeL…"
+  autonumber
+  n0->>n0: of · src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:61 · entry
+  Note over n0: 置信度 low；步骤 1/1；该入口没有解析到向下的调用边（可能是薄封装、或调用目标未被静态解析）。
+```
+
+### 步骤表
+
+| 序号 | 位置 | 符号 | 作用 | 证据 |
+| --- | --- | --- | --- | --- |
+| 0 | `src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:61` | `of` | 进入流程（经 入口符号） | `src/test/java/dev/voidcore/upgrade/layout/TreeLayoutTest.java:61` |
+
+### 置信度与未解析说明
+
+- 置信度：low（来自流程分析（project-compass.json:flows））；调用链存在较多未解析跳转，请人工确认
+- 步骤：共 1 步，其中 1 步绑定到 IR 符号，0 步未绑定符号（跨文件解析失败或为外部调用）；来自流程分析（project-compass.json:flows）。
+- 生成器备注：该入口没有解析到向下的调用边（可能是薄封装、或调用目标未被静态解析）。
+
 > 只展开前 12 条流程，其余 2 条见 `project-compass.json`。
 
 ## 如何自行定位入口
 
 当自动识别的流程不足时，按下面的顺序手工定位入口（每一步都给出可直接执行的依据）：
 
-1. 从 `profile.entrypoints` 开始：本项目记录了 16 个入口，优先看 `diag_crossings.py`（cli，证据 if __name__ == '__main__' (行 364)）、`measure_tree.py`（cli，证据 if __name__ == '__main__' (行 101)）、`tools/CheckMekanismIsolation.java`（main，证据 public static void main (行 48)）。
+1. 从 `profile.entrypoints` 开始：本项目记录了 18 个入口，优先看 `diag_crossings.py`（cli，证据 if __name__ == '__main__' (行 364)）、`measure_tree.py`（cli，证据 if __name__ == '__main__' (行 101)）、`tools/CheckMekanismIsolation.java`（main，证据 public static void main (行 48)）。
 2. IR 中没有路由记录：若项目是 CLI/库，入口在 `main` 导出或命令注册处；若是服务，搜索 `listen` / `createServer` / `app.run` 之类调用。
 3. 从枢纽节点反推：`src/main/java/dev/voidcore/VoidCore.java`、`src/main/java/dev/voidcore/blockentity/PowerCoreBlockEntity.java`、`src/main/java/dev/voidcore/upgrade/UpgradeNode.java` 被依赖最多，通常是流程汇聚点（来自 `graph.metrics.hubs`）。
 4. 用检索兜底：`compass ask <项目> "请求进来之后经过哪些模块？"`，回答会带 `path:line` 引用。
