@@ -12,6 +12,7 @@ import java.util.List;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * 升级材料双通道支付（PLAN §6.3）：① 扣 ME 网络；② 扣玩家背包。
@@ -167,6 +168,117 @@ public final class Payments {
             takenAmounts.add(got);
         }
         return true;
+    }
+
+    /**
+     * <b>只读</b>判断：ME 通道能否付清整单。
+     *
+     * <p>与 {@link #payFromMe} 的区别只有「不写」：本方法只跑它的阶段 1
+     * （逐项 {@link Actionable#SIMULATE}），<b>绝不</b>调用 MODULATE。
+     * 因此它可以被 {@code QueueContext#canAffordNow} 每轮安全调用 ——
+     * 那个接口的契约明令「不得有副作用」，否则同一轮的前后两次求值会自相矛盾。</p>
+     *
+     * <p><b>为什么不能简单用「背包 + 网络总量够」来回答</b>：{@link #pay} 的两条通道
+     * 都是<b>整单</b>成功的（ME 一条、背包一条），不存在「ME 出一半、背包出一半」。
+     * 所以「5 个在 ME、5 个在背包、需要 10 个」的答案是<b>付不起</b>，
+     * 而按总量相加会算成够 —— 那种错误只有在真正扣料时才暴露，属于最坏的一类。</p>
+     *
+     * @return 能付清为 {@code true}；未接网 / 无权访问 / 任一项不足均为 {@code false}
+     */
+    public static boolean canPayFromMe(Player player, PowerCoreBlockEntity core, UpgradeCost cost) {
+        if (player == null || core == null || cost == null) {
+            return false;
+        }
+        if (player.getAbilities().instabuild) {
+            return true;   // 创造模式：与 pay 一致，视为无限材料
+        }
+        MEStorage storage = meStorageOf(player, core);
+        if (storage == null) {
+            return false;
+        }
+        IActionSource source = IActionSource.ofPlayer(player);
+        for (ItemStack need : cost.items()) {
+            if (need == null || need.isEmpty()) {
+                return false;   // 空成本项 = 无效成本，绝不当作免费
+            }
+            AEItemKey key = AEItemKey.of(need);
+            if (key == null) {
+                return false;
+            }
+            if (storage.extract(key, need.getCount(), Actionable.SIMULATE, source) < need.getCount()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * <b>只读</b>：某物品此刻在 ME 网络里可被本玩家提取的数量。
+     *
+     * <p>供队列上下文计算「还差多少」用。返回 0 而不是抛异常的那几种情况
+     * （未接网 / 无存储 / 无权访问 / 非法物品）含义都是「这个通道拿不到料」，
+     * 对调用方是同一个结论。</p>
+     */
+    public static long meAmountOf(Player player, PowerCoreBlockEntity core, ItemStack need) {
+        if (player == null || core == null || need == null || need.isEmpty()) {
+            return 0L;
+        }
+        MEStorage storage = meStorageOf(player, core);
+        if (storage == null) {
+            return 0L;
+        }
+        AEItemKey key = AEItemKey.of(need);
+        if (key == null) {
+            return 0L;
+        }
+        // 只问需求量，绝不传 Integer.MAX_VALUE（MEStorage#extract 完全忽略堆叠上限，
+        // 传一个大数只会让返回值失去意义，见 payFromMe 阶段 1 的同一条注释）。
+        return storage.extract(key, need.getCount(), Actionable.SIMULATE, IActionSource.ofPlayer(player));
+    }
+
+    /**
+     * 取本玩家可用的 ME 存储；不可用时返回 {@code null}。
+     *
+     * <p>三个前置（在线 / 网格存在 / 存储存在）合在这里，是为了让
+     * {@link #canPayFromMe} 与 {@link #meAmountOf} 不会对「能不能扣」给出两个答案 ——
+     * 两份前置判断迟早会漂移，而漂移的表现是「显示够、扣不到」。</p>
+     */
+    @Nullable
+    private static MEStorage meStorageOf(Player player, PowerCoreBlockEntity core) {
+        if (!core.isOnline()) {
+            return null;
+        }
+        IGrid grid = core.getMainNode().getGrid();
+        if (grid == null) {
+            return null;
+        }
+        if (!canAccessGrid(player)) {
+            return null;
+        }
+        return grid.getStorageService().getInventory();
+    }
+
+    /**
+     * <b>只读</b>：某物品此刻在玩家背包里的总数（只看物品身份，不看 NBT）。
+     *
+     * <p>匹配口径必须与 {@link #planInventoryPayment} 完全一致（{@code stack.is(need.getItem())}），
+     * 否则「缺口显示 3 个」与「实际扣不到」会不一致 —— 而那种不一致只会让玩家
+     * 反复去凑一份其实已经够了的材料。</p>
+     */
+    public static long inventoryAmountOf(Player player, ItemStack need) {
+        if (player == null || need == null || need.isEmpty()) {
+            return 0L;
+        }
+        Inventory inventory = player.getInventory();
+        int slots = inventory.getContainerSize();
+        long total = 0L;
+        for (int s = 0; s < slots; s++) {
+            ItemStack stack = inventory.getItem(s);
+            if (!stack.isEmpty() && stack.is(need.getItem())) {
+                total += stack.getCount();
+            }
+        }
+        return total;
     }
 
     /** 把已经扣过的材料逆序塞回网络（防部分支付）；塞不回去只记日志，不再尝试其它补偿。 */

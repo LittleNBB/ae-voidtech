@@ -96,7 +96,7 @@ class CraftOrphanPolicyTest {
         @Test
         @DisplayName("UNKNOWN 不自动释放活动槽（恢复之后槽必须看起来是占着的）")
         void unknownHoldsSlot() {
-            CraftTicketRegistry registry = new CraftTicketRegistry();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             UUID craftId = restoreUnknown(registry);
 
             assertEquals(CraftTicketState.UNKNOWN, findById(registry, craftId).state(),
@@ -110,7 +110,7 @@ class CraftOrphanPolicyTest {
         @Test
         @DisplayName("ORPHANED 同样不自动释放活动槽（隔离 ≠ 放行）")
         void orphanedHoldsSlot() {
-            CraftTicketRegistry registry = new CraftTicketRegistry();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             UUID craftId = restoreOrphan(registry);
 
             assertEquals(CraftTicketState.ORPHANED, findById(registry, craftId).state());
@@ -122,7 +122,7 @@ class CraftOrphanPolicyTest {
         @Test
         @DisplayName("DONE 正确释放活动槽")
         void doneReleasesSlot() {
-            CraftTicketRegistry registry = new CraftTicketRegistry();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             UUID craftId = restoreSubmitted(registry);
             assertTrue(registry.hasActiveTicket(), "前提：提交中确实占槽");
 
@@ -137,7 +137,7 @@ class CraftOrphanPolicyTest {
         @Test
         @DisplayName("CANCELED 正确释放活动槽")
         void canceledReleasesSlot() {
-            CraftTicketRegistry registry = new CraftTicketRegistry();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             UUID craftId = restoreSubmitted(registry);
 
             assertTrue(registry.onStateChanged(craftId, CraftTicketState.CANCELED));
@@ -148,7 +148,7 @@ class CraftOrphanPolicyTest {
         @Test
         @DisplayName("终局 > cancelRequested：点过取消的单收到 DONE 后 occupiesSlot() 为 false")
         void terminalBeatsCancelRequest() {
-            CraftTicketRegistry registry = new CraftTicketRegistry();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             UUID craftId = restoreUnknown(registry);
             assertTrue(registry.requestCancel(craftId), "前提：取消请求落下");
             assertTrue(registry.hasActiveTicket(),
@@ -177,7 +177,7 @@ class CraftOrphanPolicyTest {
         @Test
         @DisplayName("Grid 不可用时不误判 ORPHANED（返回空列表，状态仍是 UNKNOWN）")
         void gridUnavailableDoesNotOrphan() {
-            CraftTicketRegistry registry = new CraftTicketRegistry();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             UUID craftId = restoreUnknown(registry);
 
             List<CraftTicket> newly = registry.diagnoseOrphans(false);
@@ -193,7 +193,7 @@ class CraftOrphanPolicyTest {
         @Test
         @DisplayName("诊断前提满足才升级：返回被标记的单，其 state 是 ORPHANED")
         void preconditionsMetOrphans() {
-            CraftTicketRegistry registry = new CraftTicketRegistry();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             UUID craftId = restoreUnknown(registry);
 
             List<CraftTicket> newly = registry.diagnoseOrphans(true);
@@ -210,7 +210,7 @@ class CraftOrphanPolicyTest {
         @Test
         @DisplayName("只升级 UNKNOWN：SUBMITTED 的单不被改成 ORPHANED")
         void onlyUnknownIsUpgraded() {
-            CraftTicketRegistry registry = new CraftTicketRegistry();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             UUID submittedId = restoreSubmitted(registry);
 
             List<CraftTicket> newly = registry.diagnoseOrphans(true);
@@ -224,7 +224,7 @@ class CraftOrphanPolicyTest {
         @Test
         @DisplayName("无 tick 超时路径：反复诊断后 ORPHANED 仍占槽（永不自动放弃）")
         void orphanNeverAutoReleases() {
-            CraftTicketRegistry registry = new CraftTicketRegistry();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             UUID craftId = restoreOrphan(registry);
 
             for (int i = 0; i < 100; i++) {
@@ -243,7 +243,7 @@ class CraftOrphanPolicyTest {
         @Test
         @DisplayName("已 DONE 的单不会被诊断改成 ORPHANED")
         void terminalIsNotOrphaned() {
-            CraftTicketRegistry registry = new CraftTicketRegistry();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             UUID craftId = restoreSubmitted(registry);
             assertTrue(registry.onStateChanged(craftId, CraftTicketState.DONE));
 
@@ -265,7 +265,7 @@ class CraftOrphanPolicyTest {
         @Test
         @DisplayName("onStateChanged(orphanedId, DONE) 返回 false，状态仍是 ORPHANED")
         void onStateChangedRefusesOrphan() {
-            CraftTicketRegistry registry = new CraftTicketRegistry();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             UUID craftId = restoreOrphan(registry);
 
             assertFalse(registry.onStateChanged(craftId, CraftTicketState.DONE),
@@ -279,7 +279,7 @@ class CraftOrphanPolicyTest {
         @Test
         @DisplayName("onStateChanged(orphanedId, CANCELED) 同样返回 false")
         void onStateChangedRefusesCanceledForOrphan() {
-            CraftTicketRegistry registry = new CraftTicketRegistry();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             UUID craftId = restoreOrphan(registry);
 
             assertFalse(registry.onStateChanged(craftId, CraftTicketState.CANCELED),
@@ -318,7 +318,7 @@ class CraftOrphanPolicyTest {
         @Test
         @DisplayName("人工解除只对孤儿生效：普通单返回 null 且仍在表里")
         void refusesNonOrphan() {
-            CraftTicketRegistry registry = new CraftTicketRegistry();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             UUID craftId = restoreUnknown(registry);
 
             assertNull(registry.acknowledgeOrphan(craftId),
@@ -331,7 +331,7 @@ class CraftOrphanPolicyTest {
         @Test
         @DisplayName("人工解除成功：返回该单，之后不占槽且表里没有它")
         void releasesOrphan() {
-            CraftTicketRegistry registry = new CraftTicketRegistry();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             UUID craftId = restoreOrphan(registry);
 
             CraftTicket removed = registry.acknowledgeOrphan(craftId);
@@ -347,7 +347,7 @@ class CraftOrphanPolicyTest {
         @Test
         @DisplayName("解除后不伪装成 CANCELED：被移除的单 state 仍是 ORPHANED")
         void releaseDoesNotFakeCanceled() {
-            CraftTicketRegistry registry = new CraftTicketRegistry();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             UUID craftId = restoreOrphan(registry);
 
             CraftTicket removed = registry.acknowledgeOrphan(craftId);
@@ -371,7 +371,7 @@ class CraftOrphanPolicyTest {
         @Test
         @DisplayName("解除后不再接受任何回调（表里已无此单）")
         void removedOrphanIgnoresCallbacks() {
-            CraftTicketRegistry registry = new CraftTicketRegistry();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             UUID craftId = restoreOrphan(registry);
             registry.acknowledgeOrphan(craftId);
 
@@ -385,7 +385,7 @@ class CraftOrphanPolicyTest {
         @Test
         @DisplayName("对 null / 不存在的 craftId → null（不抛异常）")
         void nullAndUnknownReturnNull() {
-            CraftTicketRegistry registry = new CraftTicketRegistry();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             assertNull(registry.acknowledgeOrphan(null),
                     "命令层可能拿到未解析的参数；这里抛 NPE 会变成一个难看的命令报错");
             assertNull(registry.acknowledgeOrphan(UUID.randomUUID()),
@@ -410,7 +410,7 @@ class CraftOrphanPolicyTest {
             // ORPHANED 是「已经诊断过、且等玩家处理」的状态。降级成 UNKNOWN 会让
             // 待处理提示在每次重启后消失一次（要等下次诊断才回来），而队列仍然卡着——
             // 玩家会看到一个「没有任何提示但就是不动」的队列，比看到「需要你处理」更糟。
-            CraftTicketRegistry registry = new CraftTicketRegistry();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             UUID craftId = UUID.randomUUID();
             registry.restore(new CraftTicket(craftId, "A", "minecraft:iron_ingot", 16L,
                     CraftTicketState.ORPHANED, false));
@@ -426,7 +426,7 @@ class CraftOrphanPolicyTest {
         @Test
         @DisplayName("restore 仍会把非 ORPHANED 的状态强制成 UNKNOWN（盘上终局不可信）")
         void nonOrphanStatesStillResetToUnknown() {
-            CraftTicketRegistry registry = new CraftTicketRegistry();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             UUID craftId = UUID.randomUUID();
             // 盘上写着 SUBMITTED（保存瞬间的快照），但 nexus 不持久化，
             // 恢复后不能相信它还活着 —— 也不能相信它结束了。一律 UNKNOWN。
@@ -435,7 +435,7 @@ class CraftOrphanPolicyTest {
             assertEquals(CraftTicketState.UNKNOWN, findById(registry, craftId).state());
             // 盘上写着 DONE 同理：AE2 可能是在区块卸载期间完成的，
             // 那个 DONE 是旧快照，必须由 nexus 重新确认。
-            CraftTicketRegistry r2 = new CraftTicketRegistry();
+            CraftTicketRegistry r2 = new CraftTicketRegistry(1);
             UUID id2 = UUID.randomUUID();
             r2.restore(new CraftTicket(id2, "A", "minecraft:iron_ingot", 16L,
                     CraftTicketState.DONE, false));
@@ -454,7 +454,7 @@ class CraftOrphanPolicyTest {
             // 而玩家读到的诊断信息（「查过了，查不到结论」）是假的。
             //
             // 现在它抛 IllegalArgumentException —— 这是编程错误，不是可恢复情况。
-            CraftTicketRegistry registry = new CraftTicketRegistry();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             UUID craftId = restoreUnknown(registry);
 
             assertThrows(IllegalArgumentException.class,

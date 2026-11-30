@@ -27,4 +27,24 @@ public final class ClientSetup {
         // 虚空升级终端（M2-046）：升级树 GUI
         event.register(ModMenus.UPGRADE_TREE.get(), UpgradeTreeScreen::new);
     }
+
+    /**
+     * 断开连接时清空客户端队列视图。
+     *
+     * <p><b>为什么必须清</b>：{@code ClientQueueState} 是静态的，
+     * 不清它就会把上一个服务器的队列显示到下一个服务器 —— 玩家会看到
+     * 一堆自己的队列里根本没有的项，点删除也没反应（因为服务端确实没有它们）。</p>
+     *
+     * <p><b>为什么挂在客户端类上</b>：{@code ClientPlayerNetworkEvent} 是
+     * 客户端专用类型。放在 {@code VoidCore}（两端都加载）里会让专用服务器
+     * 在类加载阶段就 {@code NoClassDefFoundError}。</p>
+     *
+     * <p>用 {@code LoggingOut} 而不是 {@code LoggedOut}：后者在断开<b>之后</b>才发，
+     * 那时界面可能已经拆了；LoggingOut 在断开前，清状态不会打断任何进行中的绘制。</p>
+     */
+    @SubscribeEvent
+    public static void onLoggingOut(
+            net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) {
+        dev.voidcore.upgrade.client.ClientQueueState.clear();
+    }
 }

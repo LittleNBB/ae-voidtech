@@ -69,6 +69,11 @@ public final class VoidCore {
         // 必须是 mod 事件总线：RegisterPayloadHandlersEvent 是 IModBusEvent。
         modEventBus.addListener(dev.voidcore.upgrade.net.UpgradeBuyRequestHandler::registerPayloads);
 
+        // 队列操作通道（playToServer）：加入 / 移除 / 移动。
+        // 三个包共用一个处理器 —— 它们的服务端前置校验完全相同，
+        // 抄三遍就是三份会各自漂移的校验（详见 QueueOpsHandler 类注释）。
+        modEventBus.addListener(dev.voidcore.upgrade.net.QueueOpsHandler::registerPayloads);
+
         // 同步的「发送时机」全部收敛在 UpgradeTreeSyncSender 里，这里只做挂载：
         // 玩家登录 → 发当前已发布快照；发布成功 → 由 publish 内部广播。
         NeoForge.EVENT_BUS.addListener(UpgradeTreeSyncSender::onPlayerJoin);
@@ -125,6 +130,28 @@ public final class VoidCore {
         // 避免上一个世界的升级树残留到下一个世界。
         // 注意：只在这一个时机清理 —— 重载失败时**不能**清（那是「保留旧快照」的场景）。
         NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> UpgradeTreeHolder.clear());
+
+        // ---- 阶段 2B-C：管理命令 + 核心绑定生命周期 ----
+        //
+        // 命令注册挂在 RegisterCommandsEvent（它在 ReloadableServerResources 重建时触发，
+        // 已核验其 javadoc；注意它属于游戏总线而不是 mod 总线）。
+        NeoForge.EVENT_BUS.addListener(dev.voidcore.command.VoidCoreCommands::register);
+
+        // 断线时清除玩家→核心的会话绑定（按裁决：关闭菜单不清，断线才清）。
+        // 用 PlayerLoggedOutEvent 而不是 PlayerLoggedInEvent：后者没有"离开"语义。
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent event) -> {
+            if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp) {
+                dev.voidcore.upgrade.queue.craft.CoreAccessService.get().clear(sp.getUUID());
+            }
+        });
+
+        // 服务器停止时清空全部绑定：跨世界的会话绑定没有意义。
+        NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) ->
+                dev.voidcore.upgrade.queue.craft.CoreAccessService.get().clearAll());
+
+        // 客户端队列视图的清空**不在这里**：ClientPlayerNetworkEvent 是客户端专用类，
+        // 在 VoidCore（两端都加载）里 import 它会让专用服务器 NoClassDefFoundError。
+        // 它挂在 ClientSetup 上（Dist.CLIENT）。
 
         LOGGER.info("{} loaded (modId={})", MOD_NAME, MODID);
     }

@@ -37,7 +37,25 @@ import net.minecraft.resources.ResourceLocation;
 public record UpgradeTreeSyncPayload(
         int generation,
         boolean available,
-        List<UpgradeNode> nodes) implements CustomPacketPayload {
+        List<UpgradeNode> nodes,
+        List<QueueItemWire> queue,
+        String queueAction,
+        String pauseReason,
+        int queueLimit,
+        boolean autoResearchPaused) implements CustomPacketPayload {
+
+    /**
+     * 队列项数上限（线格式侧的保护）。
+     *
+     * <p>服务端的队列上限是 {@code AutoResearch.DEFAULT_MAX_QUEUE_SIZE = 8}，
+     * 但手动 {@code add} 没有硬上限。这里给线格式一个宽松但明确的上界：
+     * 超过它说明服务端数据异常（或包被构造坏了），拒绝解码而不是尝试分配。</p>
+     *
+     * <p><b>为什么是 64 而不是 8</b>：手动加队列不受 8 的限制，
+     * 而「先拒绝合法数据」比「多传几个」坏得多 —— 玩家会看到整个面板空白。
+     * 64 足够容纳任何现实的手动队列，同时把「读到 10 万个项」这种攻击挡住。</p>
+     */
+    public static final int MAX_QUEUE_ITEMS = 64;
 
     /**
      * 单包最多接受的节点数。超限视为恶意/损坏包，直接解码失败。
@@ -129,6 +147,22 @@ public record UpgradeTreeSyncPayload(
      * <p>升号让 NeoForge 在握手阶段就拒绝不一致的客户端（见下），
      * 而不是等玩家点开升级树才发现某个节点点了没反应。</p>
      *
+     * <h2>为什么升到 "5"（队列 GUI，2026-12-03）</h2>
+     * <p>在 {@code nodes} <b>之后</b>追加了队列段：{@code queue} 列表、
+     * {@code queueAction}、{@code pauseReason}、{@code queueLimit}。
+     * 这是纯追加，但同样必须升号 —— 旧客户端读完 {@code nodes} 就把队列段的字节
+     * 当成「包结束」，于是它收到的是一份<b>看起来完全正常但没有队列</b>的数据，
+     * 玩家看到的是「队列面板永远是空的」而不是「连接被拒绝」。
+     * 那种症状最难排查，因为它像业务 bug 而不像协议问题。</p>
+     *
+     * <h2>为什么升到 "6"（自动研究暂停标志，2026-12-04）</h2>
+     * <p>在 {@code queueLimit} 之后追加 {@code autoResearchPaused}（一个 bool）。</p>
+     *
+     * <p><b>为什么必须让客户端知道它</b>：玩家执行 {@code queue clear} 之后，
+     * 队列变空且自动研究暂停。若客户端收不到这个标志，面板只会显示「队列为空」——
+     * 而玩家会以为「系统马上就又会填满」（那正是他遇到的问题）。
+     * 看不到「已暂停」这三个字，他的操作就像是没生效。</p>
+     *
      * <h2>版本不一致时框架会拒绝连接（无需自写兼容层）</h2>
      * <p>NeoForge 在握手阶段协商通道版本：{@code NetworkComponentNegotiator} 发现
      * 两端版本字符串不等就判定协商失败（{@code version.mismatch}），下发
@@ -136,7 +170,7 @@ public record UpgradeTreeSyncPayload(
      * 读到错位的数据 —— 它在世界加载前就被挡在门外了。这也是本模组不需要
      * 「按版本分支解码」的原因：版本号本身就是拒绝条件。</p>
      */
-    public static final String PROTOCOL_VERSION = "4";
+    public static final String PROTOCOL_VERSION = "6";
 
     // -----------------------------------------------------------------------
     // 单个节点的线格式
@@ -291,7 +325,24 @@ public record UpgradeTreeSyncPayload(
                     for (int i = 0; i < count; i++) {
                         nodes.add(NODE_CODEC.decode(buf));
                     }
-                    return new UpgradeTreeSyncPayload(generation, available, List.copyOf(nodes));
+
+                    // ---- 队列段（PROTOCOL_VERSION 4 新增，必须在 nodes 之后读写）----
+                    int queueCount = ByteBufCodecs.VAR_INT.decode(buf);
+                    if (queueCount < 0 || queueCount > MAX_QUEUE_ITEMS) {
+                        throw new IllegalArgumentException(
+                                "队列同步项数非法：" + queueCount + "（上限 " + MAX_QUEUE_ITEMS + "）");
+                    }
+                    List<QueueItemWire> queue = new ArrayList<>(queueCount);
+                    for (int i = 0; i < queueCount; i++) {
+                        queue.add(QueueItemWire.STREAM_CODEC.decode(buf));
+                    }
+                    String queueAction = ByteBufCodecs.STRING_UTF8.decode(buf);
+                    String pauseReason = ByteBufCodecs.STRING_UTF8.decode(buf);
+                    int queueLimit = ByteBufCodecs.VAR_INT.decode(buf);
+                    boolean autoPaused = ByteBufCodecs.BOOL.decode(buf);
+
+                    return new UpgradeTreeSyncPayload(generation, available, List.copyOf(nodes),
+                            List.copyOf(queue), queueAction, pauseReason, queueLimit, autoPaused);
                 }
 
                 @Override
@@ -309,21 +360,94 @@ public record UpgradeTreeSyncPayload(
                     for (UpgradeNode node : nodes) {
                         NODE_CODEC.encode(buf, node);
                     }
+
+                    // ---- 队列段 ----
+                    List<QueueItemWire> queue = payload.queue();
+                    if (queue.size() > MAX_QUEUE_ITEMS) {
+                        throw new IllegalArgumentException(
+                                "队列同步项数超限：" + queue.size() + "（上限 " + MAX_QUEUE_ITEMS + "）");
+                    }
+                    ByteBufCodecs.VAR_INT.encode(buf, queue.size());
+                    for (QueueItemWire item : queue) {
+                        QueueItemWire.STREAM_CODEC.encode(buf, item);
+                    }
+                    ByteBufCodecs.STRING_UTF8.encode(buf, payload.queueAction());
+                    ByteBufCodecs.STRING_UTF8.encode(buf, payload.pauseReason());
+                    ByteBufCodecs.VAR_INT.encode(buf, payload.queueLimit());
+                    ByteBufCodecs.BOOL.encode(buf, payload.autoResearchPaused());
                 }
             };
 
     public UpgradeTreeSyncPayload {
         nodes = nodes == null ? List.of() : List.copyOf(nodes);
+        queue = queue == null ? List.of() : List.copyOf(queue);
+        queueAction = queueAction == null ? "" : queueAction;
+        pauseReason = pauseReason == null ? "" : pauseReason;
     }
 
     /** 构造一个「服务器没有可用升级树」的包（用户裁决 §1：不能伪装成空树）。 */
     public static UpgradeTreeSyncPayload unavailable(int generation) {
-        return new UpgradeTreeSyncPayload(generation, false, List.of());
+        return new UpgradeTreeSyncPayload(generation, false, List.of(),
+                List.of(), "", "", 0, false);
     }
 
-    /** 构造一个正常快照包。 */
+    /** 构造一个正常快照包（不带队列数据 —— 仅测试与旧调用点用）。 */
     public static UpgradeTreeSyncPayload of(int generation, List<UpgradeNode> nodes) {
-        return new UpgradeTreeSyncPayload(generation, true, nodes);
+        return new UpgradeTreeSyncPayload(generation, true, nodes, List.of(), "", "", 0, false);
+    }
+
+    /** 构造一个带队列数据的完整包（不含暂停标志 —— 仅测试用）。 */
+    public static UpgradeTreeSyncPayload of(int generation, List<UpgradeNode> nodes,
+                                            List<QueueItemWire> queue, String queueAction,
+                                            String pauseReason, int queueLimit) {
+        return new UpgradeTreeSyncPayload(generation, true, nodes, queue, queueAction,
+                pauseReason, queueLimit, false);
+    }
+
+    /** 构造一个带队列数据与暂停标志的完整包（生产路径用）。 */
+    public static UpgradeTreeSyncPayload of(int generation, List<UpgradeNode> nodes,
+                                            List<QueueItemWire> queue, String queueAction,
+                                            String pauseReason, int queueLimit,
+                                            boolean autoResearchPaused) {
+        return new UpgradeTreeSyncPayload(generation, true, nodes, queue, queueAction,
+                pauseReason, queueLimit, autoResearchPaused);
+    }
+
+    /**
+     * 队列可见内容 + 本轮动作 + 暂停原因的<b>指纹</b>，用于「变了才发包」的比对。
+     *
+     * <p><b>为什么需要它</b>：队列状态每 20 tick 重算一次（材料可能自己到齐），
+     * 若只在「玩家操作时」同步，面板会一直显示「缺材料」而实际早就够了。
+     * 而每 20 tick 无脑发包又会在玩家挂机时持续占流量。</p>
+     *
+     * <p><b>覆盖范围（用户裁决逐条对应）</b>：状态、缺口及数量、阻塞原因、
+     * 探测进度、活动/待删除状态、本轮动作、暂停原因。<b>不含</b> {@code sequence} ——
+     * 顺序变化必然导致 {@code queue} 列表的内容顺序变化，而已有字段的拼接
+     * 对顺序敏感（列表是按序列化顺序拼的），所以它被间接覆盖了。</p>
+     *
+     * <p>刻意不含 {@code generation}：那是升级树的版本，变化时有专门的广播路径。</p>
+     *
+     * @return 可直接用 {@code equals} 比对的字符串
+     */
+    public String queueFingerprint() {
+        // 全部规则搬到纯 JDK 的 QueueFingerprint —— 本 record 实现 CustomPacketPayload
+        // （MC 类型），若规则留在这里就永远进不了零 MC 的 test 源集，
+        // 而「漏掉某类变化导致永不重发」恰恰只能靠测试抓。
+        List<dev.voidcore.upgrade.queue.QueueFingerprint.Item> items = new ArrayList<>(queue.size());
+        for (QueueItemWire item : queue) {
+            List<dev.voidcore.upgrade.queue.QueueFingerprint.Gap> gaps =
+                    new ArrayList<>(item.gaps().size());
+            for (QueueItemWire.GapWire gap : item.gaps()) {
+                gaps.add(new dev.voidcore.upgrade.queue.QueueFingerprint.Gap(
+                        gap.itemId(), gap.amount()));
+            }
+            items.add(new dev.voidcore.upgrade.queue.QueueFingerprint.Item(
+                    item.nodeId(), item.status(), item.reasonText(),
+                    item.probesDone(), item.probesRequired(), item.inFlight(),
+                    item.gapOverflow(), gaps));
+        }
+        return dev.voidcore.upgrade.queue.QueueFingerprint.of(
+                items, queueAction, pauseReason, queueLimit, autoResearchPaused);
     }
 
     @Override

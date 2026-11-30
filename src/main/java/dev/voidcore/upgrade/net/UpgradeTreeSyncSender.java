@@ -193,7 +193,9 @@ public final class UpgradeTreeSyncSender {
         if (player == null) {
             return;
         }
-        PacketDistributor.sendToPlayer(player, buildCurrentPayload());
+        // 走带队列的版本（PROTOCOL_VERSION 5 起）：单发是「玩家刚开界面」或
+        // 「队列刚被改动」这两条路径，两者都需要队列数据。
+        PacketDistributor.sendToPlayer(player, buildPayloadFor(player));
     }
 
     /**
@@ -213,6 +215,17 @@ public final class UpgradeTreeSyncSender {
      * </ol>
      */
     private static UpgradeTreeSyncPayload buildCurrentPayload() {
+        return buildCurrentPayloadPublic();
+    }
+
+    /**
+     * 构造「此刻」的升级树载荷（不含队列）。
+     *
+     * <p>暴露给 {@code PowerCoreBlockEntity} 是为了让「队列指纹」与「真正的发送」
+     * 用<b>同一份</b>基础载荷 —— 若指纹基于另一份构造，两处对 generation 或
+     * available 的理解可能不同，而去重就会基于错误的前提。</p>
+     */
+    public static UpgradeTreeSyncPayload buildCurrentPayloadPublic() {
         // 读当前快照：在这里读、不在调用方读，返回后不再持有旧引用
         UpgradeTreeSnapshot snapshot = UpgradeTreeHolder.current();
 
@@ -228,5 +241,54 @@ public final class UpgradeTreeSyncSender {
 
         List<UpgradeNode> nodes = snapshot.validNodes();
         return UpgradeTreeSyncPayload.of(generation, nodes);
+    }
+
+    /**
+     * 为<b>某个玩家所在的核心</b>构造载荷 —— 含该核心的队列视图。
+     *
+     * <h2>为什么队列必须按核心取，而不是全局</h2>
+     * <p>队列属于核心，不属于玩家也不属于终端（{@code AUTO_UPGRADE_QUEUE_DESIGN} §8.1）。
+     * 同一个玩家可能在不同维度有多个核心，所以「他看到哪一条队列」取决于
+     * 他此刻绑定的是哪个核心 —— 那正是 {@code CoreAccessService} 记录的东西。</p>
+     *
+     * <h2>哪些情况会退化成「没有队列数据」</h2>
+     * <ul>
+     *   <li>玩家没有绑定记录（还没开过界面）→ 空队列 + {@code queueLimit = 0}；</li>
+     *   <li>绑定失效（核心被拆 / 终端不再指向它）→ 同上；</li>
+     *   <li>核心读不到队列求值（快照缺失）→ 空队列，但 {@code pauseReason} 会说明原因。</li>
+     * </ul>
+     * <p>三种情况都不报错：升级树本身仍然要发（那是玩家开界面的前提），
+     * 只是队列面板显示为空。把整个包拒发会让玩家连树都看不到。</p>
+     *
+     * @param player 目标玩家；{@code null} 时退化成不带队列的版本
+     * @return 完整载荷（永不为 {@code null}）
+     */
+    public static UpgradeTreeSyncPayload buildPayloadFor(@org.jetbrains.annotations.Nullable
+                                                         net.minecraft.server.level.ServerPlayer player) {
+        UpgradeTreeSyncPayload base = buildCurrentPayload();
+        dev.voidcore.blockentity.PowerCoreBlockEntity core = resolveCoreOf(player);
+        if (core == null || !base.available()) {
+            return base;
+        }
+        try {
+            return core.buildSyncPayloadWithQueue(base);
+        } catch (RuntimeException e) {
+            // 队列数据出问题（求值异常等）不该让玩家连升级树都收不到。
+            // 降级成「树正常、队列为空」，并留一条日志。
+            VoidCore.LOGGER.warn("[voidcore] 构造队列同步数据失败，本次只发升级树", e);
+            return base;
+        }
+    }
+
+    /** 解析玩家的绑定核心；没有绑定 / 绑定失效返回 {@code null}。 */
+    @org.jetbrains.annotations.Nullable
+    private static dev.voidcore.blockentity.PowerCoreBlockEntity resolveCoreOf(
+            @org.jetbrains.annotations.Nullable net.minecraft.server.level.ServerPlayer player) {
+        if (player == null) {
+            return null;
+        }
+        var resolved = dev.voidcore.upgrade.queue.craft.CoreAccessService.get().resolve(player);
+        return resolved instanceof dev.voidcore.upgrade.queue.craft.CoreAccessService.Ok ok
+                ? ok.core() : null;
     }
 }

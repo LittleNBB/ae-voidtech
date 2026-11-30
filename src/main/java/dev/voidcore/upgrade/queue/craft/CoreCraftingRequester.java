@@ -148,6 +148,25 @@ public final class CoreCraftingRequester implements ICraftingRequester {
     private final java.util.function.Supplier<@Nullable IGrid> gridSupplier;
 
     /**
+     * 本轮生命周期里，{@link #restoreFromTag} 是否<b>正常跑完</b>（没有中途抛异常）。
+     *
+     * <h2>它守的是什么（不要把它理解成「有没有存过单」）</h2>
+     * <p>{@code loadTag} 对<b>每一个</b>区块加载的 BE 都会调用，包括全新放置、
+     * 从没存过任何合成单的核心（那时 tag 是空的，{@code saveToTag} 一个键都没写）。
+     * 所以本字段<b>不能</b>用来区分「老核有单」与「新核无单」—— 两者都会把它置真。</p>
+     *
+     * <p>它真正守的是 <b>fail-closed</b>：{@code restoreFromTag} 内部有多处可能抛异常
+     * （缓冲区解码、批次解码兜底之外的意外、自检等）。若恢复中途炸了，
+     * 我们<b>不该</b>在 {@code create()} 之后宣称「恢复已完成」——
+     * 那会让孤儿诊断在一个数据其实没读全的核上通过前提。
+     * 把赋值放在方法<b>末尾</b>，就是让「中途抛异常 → 不置真」这条性质由控制流保证，
+     * 而不是靠调用方记得检查。</p>
+     *
+     * <p><b>不落盘、不跨生命周期</b>：{@link #invalidateRecovery()} 会复位它。</p>
+     */
+    private boolean restoredThisLifecycle;
+
+    /**
      * 取动作来源的钩子（真实实现是 {@code IActionSource.ofMachine(core)}）。
      *
      * <p>产物落网时必须带一个 machine 来源，否则 AE2 的存储层不会记录追溯信息。</p>
@@ -166,16 +185,53 @@ public final class CoreCraftingRequester implements ICraftingRequester {
      */
     private final java.util.function.Supplier<@Nullable IGridNode> nodeSupplier;
 
+    /**
+     * 合成单到终局时的通知回调（参数是该单归属的队列项 nodeId）。
+     *
+     * <p><b>它解决什么问题</b>：玩家删掉一个正在合成的队列项时，我们只能标记
+     * 「待移除」—— 因为那时产物可能还在 CPU 里、退款可能还在路上。
+     * 真正能删的时刻是「AE2 给出权威终局」的那一刻，而那个时刻只在这里发生
+     * （{@link #jobStateChange}）。没有这个回调，被标记的队列项会<b>永远</b>停在
+     * 待移除状态 —— 玩家看到一项删不掉，且没有任何提示。</p>
+     *
+     * <p><b>为什么是 {@code Consumer<String>} 而不是直接持有 UpgradeQueue</b>：
+     * 本包（{@code ...queue.craft}）不能反向依赖 {@code ...queue} 包（包间环），
+     * 而且 requester 也不该知道「队列」这个概念存在。它只负责说一句
+     * 「这一单（属于某节点）结束了」，怎么处理由 BE 决定。</p>
+     *
+     * <p><b>可以为 {@code null}</b>：测试与纯逻辑场景不需要队列。调用点已做判空。</p>
+     *
+     * <p><b>调用时机是"终局"而不是"每次状态变化"</b>：中间态（SUBMITTED →
+     * CANCEL_REQUESTED）不该触发它 —— 取消还没确认，那时删队列项正是要避免的事。</p>
+     */
+    @Nullable
+    private final java.util.function.Consumer<String> onTerminal;
+
     public CoreCraftingRequester(CraftTicketRegistry registry,
                                  CraftIngestBuffer ingestBuffer,
                                  java.util.function.Supplier<@Nullable IGrid> gridSupplier,
                                  java.util.function.Supplier<IActionSource> sourceSupplier,
                                  java.util.function.Supplier<@Nullable IGridNode> nodeSupplier) {
+        this(registry, ingestBuffer, gridSupplier, sourceSupplier, nodeSupplier, null);
+    }
+
+    /**
+     * 带终局回调的构造器。
+     *
+     * @param onTerminal 合成单到终局时收到它的 nodeId；{@code null} = 不通知
+     */
+    public CoreCraftingRequester(CraftTicketRegistry registry,
+                                 CraftIngestBuffer ingestBuffer,
+                                 java.util.function.Supplier<@Nullable IGrid> gridSupplier,
+                                 java.util.function.Supplier<IActionSource> sourceSupplier,
+                                 java.util.function.Supplier<@Nullable IGridNode> nodeSupplier,
+                                 @Nullable java.util.function.Consumer<String> onTerminal) {
         this.registry = java.util.Objects.requireNonNull(registry, "registry 不能为空");
         this.ingestBuffer = java.util.Objects.requireNonNull(ingestBuffer, "ingestBuffer 不能为空");
         this.gridSupplier = java.util.Objects.requireNonNull(gridSupplier, "gridSupplier 不能为空");
         this.sourceSupplier = java.util.Objects.requireNonNull(sourceSupplier, "sourceSupplier 不能为空");
         this.nodeSupplier = java.util.Objects.requireNonNull(nodeSupplier, "nodeSupplier 不能为空");
+        this.onTerminal = onTerminal;
     }
 
     // ---------------------------------------------------------------------------------------
@@ -390,7 +446,35 @@ public final class CoreCraftingRequester implements ICraftingRequester {
             return;
         }
 
+        // nodeId 必须在 retire 之前取：retire 会把这张单从登记表移除，
+        // 之后就再也查不到它属于哪个队列项了。
+        String currentNodeId = nodeIdOf(craftId);
+
         VoidCore.LOGGER.info("[voidcore] 合成单结束：craftId={} → {}", craftId, newState);
+
+        // ---- 队列侧收尾：把「待移除」的队列项真正删掉 ----
+        //
+        // 【为什么在这里，而不是在 registry 里】
+        // 这一层是 MC/AE2 适配层，它同时认识「合成单」与「队列」（通过 onTerminal 回调），
+        // 而 registry 是纯 JDK 层，它不认识 UpgradeQueue，也不该认识。
+        //
+        // 【为什么必须在 retire 之前】
+        // 紧接着的 retire 会把这张单从登记表移除，之后就再也查不到它的 nodeId 了。
+        // 顺序反了 = 找不到该删哪一项 = 队列项永远停在「待移除」。
+        //
+        // 【为什么传节点 id 而不是 craftId】
+        // 队列项的身份是 nodeId（队列按 nodeId 去重），craftId 只是这次合成任务的编号。
+        if (onTerminal != null) {
+            try {
+                onTerminal.accept(currentNodeId);
+            } catch (RuntimeException e) {
+                // 队列收尾失败不该影响 AE2 那边的状态推进（那张单已经结束了）。
+                // 记下来，让「队列项卡在待移除」变成一条可查的日志，而不是静默失败。
+                VoidCore.LOGGER.error(
+                        "[voidcore] 合成单结束时通知队列失败（nodeId={}），该队列项可能停在「待移除」",
+                        currentNodeId, e);
+            }
+        }
 
         // 终局后把这张单从登记表移除（释放活动槽），并从 links 里摘掉。
         //
@@ -401,6 +485,21 @@ public final class CoreCraftingRequester implements ICraftingRequester {
         if (newState.isTerminal() && registry.retire(craftId)) {
             links.remove(craftId);
         }
+    }
+
+    /**
+     * 按 craftId 查它归属的队列项 nodeId；查不到（已被移除 / 未知）返回 {@code null}。
+     *
+     * <p>「查不到」是正常路径而不是错误：回调可能重复送达，而第一次已经把它 retire 了。</p>
+     */
+    @Nullable
+    private String nodeIdOf(UUID craftId) {
+        for (CraftTicket t : registry.allTickets()) {
+            if (t.craftId().equals(craftId)) {
+                return t.nodeId();
+            }
+        }
+        return null;
     }
 
     // ---------------------------------------------------------------------------------------
@@ -457,6 +556,95 @@ public final class CoreCraftingRequester implements ICraftingRequester {
     }
 
     /**
+     * 重新探测当前内存中已有 link 的真实状态。
+     *
+     * <h2>⚠ 它不是「恢复」，是「探测」—— 这一点决定了它的全部能力边界</h2>
+     * <p>两条已核验的硬事实把它压到了这个范围：</p>
+     * <ol>
+     *   <li><b>运行时没有 link 的数据来源</b>。{@link CraftTicket} 只存身份与状态，
+     *       <b>不含 link NBT</b>；link 对象只在 {@link #restoreFromTag} 时从 NBT 反序列化
+     *       并放进 {@link #links}。所以对「内存里 UNKNOWN 且 {@code links} 里没有对象」的单，
+     *       {@code StorageHelper.loadCraftingLink} <b>没有参数可喂</b> —— 无从恢复，
+     *       只能等下次重启后从落盘数据再试一次。</li>
+     *   <li><b>运行时没有重挂 API</b>。{@code addLink} 只存在于内部类
+     *       {@code appeng.me.service.CraftingService}（不在 {@code ICraftingService} 接口上）。
+     *       而 AE2 本来就会在节点加入网格时（{@code CraftingService#addNode}）
+     *       遍历 {@code getRequestedJobs()} 自动重挂 —— 所以我们不需要、也不应该自己调它。</li>
+     * </ol>
+     *
+     * <h2>它做什么</h2>
+     * <p>遍历参与观测的单，对每个 link 读 {@code isDone()} / {@code isCanceled()}，
+     * <b>只把它们报出来</b>。仅此而已 —— 一个字节都不写。</p>
+     *
+     * <h2>它绝不做什么（按 2026-12-02 裁决逐条）</h2>
+     * <ul>
+     *   <li><b>不改任何状态</b>：不调 {@code registry.onStateChanged}。观察到终局不等于
+     *       这是一个可以据以行动的证据 —— 裁决要求「不得伪造终局回调」。</li>
+     *   <li><b>不 retire、不摘 link</b>：原实现仅凭一次 {@code isDone()} 采样就执行
+     *       {@code retire + links.remove}，这被明确否决。理由是无法证明 {@code isDone()}
+     *       的时机已晚于所有必须保留的交付与收尾操作；而一旦摘掉，若 AE2 后续还要投料或
+     *       收尾，那张 link 就再也接不到回调了 —— <b>产物会真的丢失</b>。
+     *       现在终局清理只由权威路径 {@link #jobStateChange} 负责。</li>
+     *   <li><b>不释放活动槽</b>：活动槽的释放只发生在 {@code retire} 里，而 retire 只有
+     *       权威回调与人工确认两条路。观测命令不是第三条。</li>
+     *   <li>不调用 {@code diagnoseOrphans}：<b>探测与诊断是两件事</b>。
+     *       玩家跑一次 retry 不会顺带把 UNKNOWN 转成 ORPHANED。</li>
+     *   <li>不重注册 link、不调 {@code addLink}。</li>
+     *   <li>不降级 {@link CraftTicketState#ORPHANED}。</li>
+     *   <li>不清除 {@code CANCEL_REQUESTED} 的取消意图。</li>
+     * </ul>
+     *
+     * <h2>观测范围为什么排除 ORPHANED</h2>
+     * <p>ORPHANED 已经是一个「等人工裁决」的终态，它没有可被观测改变的未来。
+     * 把它放进参与观测的集合还有第二个害处：原实现用 {@code continue} 跳过它、
+     * 却不计入任何计数器，于是「三类之和 == 总数」这条不变式立刻被破坏。
+     * 现在从集合构建处就排除，每个进入循环的单<b>必然</b>恰好落进一个计数桶。</p>
+     *
+     * @return 结果之一（见 {@link RetryResult}），禁止把「无数据」与「探测后未知」混为一谈
+     */
+    public RetryResult retryRecovery() {
+        // ---- 前提：网格可用 + 节点就绪 ----
+        //
+        // 失败时什么都不做 —— 不探测、不改状态、不释放活动槽。
+        // 这是 fail-closed：证不了能安全探测，就一个字节都不碰。
+        IGrid grid = gridSupplier.get();
+        if (grid == null) {
+            return new RetryResult.NotReady("ME 网格不可用（离线或未接通）");
+        }
+        if (nodeSupplier.get() == null) {
+            return new RetryResult.NotReady("网格节点尚未就绪");
+        }
+
+        // 判定全部交给纯 JDK 的 RetryObservation：本方法在这里只做
+        // 「AE2 link → 两个布尔」的机械采样，不参与任何分类决策。
+        //
+        // 这样安排的价值不只是好测：RetryObservation **拿不到 registry**，
+        // 所以「观测不推进状态」在结构上就不可能被违反 ——
+        // 而不是靠这段代码的作者记得不要写 onStateChanged。
+        RetryResult result = RetryObservation.observe(
+                registry.allTickets(),
+                craftId -> {
+                    ICraftingLink link = links.get(craftId);
+                    if (link == null) {
+                        return new RetryObservation.LinkProbe.Absent();
+                    }
+                    // 只读采样。注意 tie == null 时 isDone/isCanceled 都返回 false
+                    // （已核验 CraftingLink:90-99），那是「我们这边没有 nexus 关联」，
+                    // 不是「任务还在跑」—— 所以采样结果原样上报，绝不据此推断结论。
+                    return new RetryObservation.LinkProbe.Present(
+                            link.isDone(), link.isCanceled());
+                });
+
+        if (result instanceof RetryResult.Probed p) {
+            VoidCore.LOGGER.info(
+                    "[voidcore] retry-recovery 观测完成（只读，未改任何状态）："
+                            + "共 {} 条，观察到终局 {}，仍未知 {}，无 link 数据 {}",
+                    p.total(), p.observedTerminal(), p.stillUnknown(), p.noLinkData());
+        }
+        return result;
+    }
+
+    /**
      * 把字符串 item id 解析成 {@link AEItemKey}。
      *
      * <p>用 {@code ResourceLocation.tryParse} + {@code BuiltInRegistries.ITEM.get}：
@@ -474,6 +662,21 @@ public final class CoreCraftingRequester implements ICraftingRequester {
             return null;
         }
         return AEItemKey.of(item);
+    }
+
+    /**
+     * 把整个 {@link TagNode} 适配器工厂暴露给 BE。
+     *
+     * <p><b>为什么需要这个公开入口</b>：队列（{@code VoidCoreUpgradeQueue}）的持久化
+     * 也要走同一套 {@link TagNode} 抽象与同一个 {@link CompoundTagNode} 实现。
+     * 若各自写一份适配器，两份的「缺键返回什么」「类型不符怎么办」迟早漂移 ——
+     * 而漂移的表现是「合成单能存、队列存不了」这类极难归因的现象。</p>
+     *
+     * <p>返回的是工厂而不是类本身：调用方只需要「给我一个包着这个 CompoundTag 的 TagNode」，
+     * 不需要知道实现细节。</p>
+     */
+    public static TagNode wrap(net.minecraft.nbt.CompoundTag tag) {
+        return new CompoundTagNode(tag);
     }
 
     /** 供 {@code QueueContext} / 诊断命令用：缓冲区当前状态。 */
@@ -604,6 +807,99 @@ public final class CoreCraftingRequester implements ICraftingRequester {
         if (!problems.isEmpty()) {
             VoidCore.LOGGER.error("[voidcore] 合成单恢复后自检失败：{}", problems);
         }
+
+        // ---- ④ 恢复数据已读入内存 ----
+        //
+        // 【注意这里不标记「恢复完成」】
+        // 原来的实现在这里调 markRecoveryCompleted()，条件是
+        // "gridSupplier.get() != null && nodeSupplier.get() != null"。
+        // 该条件在 loadTag 时刻**必然为假**，因为 AE2 的加载时序是：
+        //
+        //   AEBaseBlockEntity#loadAdditional(:166)   ← 同步，区块加载时立刻执行
+        //     └→ loadTag → 本方法                       ← 此刻节点还没 create
+        //
+        //   AENetworkedBlockEntity#clearRemoved(:121)
+        //     └→ scheduleInit() → GridHelper.onFirstTick
+        //          └→ 首个 tick 才 onReady(:83) → create(...)
+        //
+        // 于是它每次都会走 else 分支、打一句「等真正连上再说」，
+        // 而**没有任何代码会再补这一次** —— loadTag 只被调用一次。
+        // 结果标记永远为假，孤儿诊断的第三前提恒假、永不触发。
+        //
+        // 现在标记由 {@link #onGridReadyAndClaimed()} 负责，时机是 create() 返回之后。
+        // 本方法只负责「把数据读进内存」这一件事。
+        this.restoredThisLifecycle = true;
+    }
+
+    /**
+     * 网格节点已 {@code create()} 完毕，且 AE2 已通过 {@code getRequestedJobs()}
+     * 认领过我们持有的 link —— 标记「本轮生命周期的恢复已完成」。
+     *
+     * <h2>为什么这个时机是对的（已从 AE2 19.2.20 源码逐步核验）</h2>
+     * <p>调用链全程同步，没有任何 tick 队列或延迟派发：</p>
+     * <pre>
+     * AENetworkedBlockEntity#onReady:83
+     *   └→ IManagedGridNode#create(level, pos)              ManagedGridNode:149
+     *        ├→ this.initData = null                        （此后 addService 会抛）
+     *        └→ createNode(initData)                        ManagedGridNode:161
+     *             ├→ node.loadFromNBT(tagName, data)        ← 重放持久化的 link 数据
+     *             └→ node.markReady()                       GridNode:396
+     *                  └→ updateState()                     GridNode:262
+     *                       ├→ findInWorldConnections()
+     *                       └→ getInternalGrid()            GridNode:213
+     *                            └→ Grid.create(this)       Grid:86
+     *                                 └→ center.setGrid(grid) Grid:90
+     *                                      └→ Grid.add(node)  Grid:132
+     *                                           └→ service.addNode(...)  Grid:137  ← 每个服务
+     *                                                └→ CraftingService#addNode  CraftingService:242
+     *                                                     └→ for (link : requester.getRequestedJobs())
+     *                                                          addLink(link)      :258-261
+     * </pre>
+     * <p>关于 {@code addService(ICraftingRequester.class, ...)} 必须先于
+     * {@code create()} 注册一事：{@code CraftingService#addNode:256} 取的是
+     * {@code gridNode.getService(ICraftingRequester.class)}，没注册就取到 null、
+     * 整段认领逻辑被跳过。本类由 BE 在<b>构造器末尾</b>注册（那里 initData 还在），
+     * 因此必然早于 onReady。</p>
+     *
+     * <h2>为什么不用生命周期 generation</h2>
+     * <p>裁决要求评估「旧生命周期的延迟回调是否会跨生命周期设置标记」。
+     * 已核验：{@code TickHandler:380} 在调用延迟的 {@code onReady} 之前会检查
+     * {@code !info.blockEntity().isRemoved()} —— 已被销毁的 BE 不会收到 {@code onReady}。
+     * 而同一个 BE 实例的 {@code create()} 只可能成功一次（{@code getInitData()} 在
+     * {@code initData} 被置 null 后抛异常）。所以不存在「旧回调落到新生命周期」的路径，
+     * 引入 generation 只会是无人验证的额外状态。销毁路径统一由
+     * {@link #invalidateRecovery()} 复位。</p>
+     *
+     * <h2>fail-closed</h2>
+     * <p>若本轮 {@code restoreFromTag} 没有正常跑完（{@code restoredThisLifecycle == false}），
+     * 什么都不做。注意这个判据<b>不是</b>「有没有存过单」——
+     * 没有单的空 tag 也会把该字段置真（见其字段注释）。它防的是「恢复中途抛异常」：
+     * 那种情况下我们连自己读到了什么都没把握，更不该宣称 AE2 已完成认领。</p>
+     */
+    public void onGridReadyAndClaimed() {
+        if (!restoredThisLifecycle) {
+            // restoreFromTag 没正常跑完（或本实例还没被 loadTag 触碰过）。
+            // 保守地不置真：孤儿诊断的第三前提保持为假。
+            return;
+        }
+        registry.markRecoveryCompleted();
+        VoidCore.LOGGER.debug(
+                "[voidcore] 本轮恢复已完成（create 返回，AE2 已通过 getRequestedJobs 认领 link）");
+    }
+
+    /**
+     * 作废「恢复已完成」标记。
+     *
+     * <p><b>必须在网格重建 / chunk 卸载 / 服务重新注册时调用。</b>
+     * 理由见 {@link CraftTicketRegistry#isRecoveryCompleted()}：那个标记只在
+     * 同一轮生命周期内有效；跨生命周期沿用会让孤儿诊断在一个其实还没恢复的核上
+     * 通过前置条件。</p>
+     */
+    public void invalidateRecovery() {
+        registry.invalidateRecovery();
+        // 「本轮读过档」也要一并复位：下一次 create 若发生在没有读档的情况下，
+        // onGridReadyAndClaimed 不该凭上一轮的印象去置真。
+        this.restoredThisLifecycle = false;
     }
 
     /**
@@ -859,5 +1155,49 @@ public final class CoreCraftingRequester implements ICraftingRequester {
     /** 供测试与诊断：当前持有的 link 数。 */
     public int linkCount() {
         return links.size();
+    }
+
+    /**
+     * 把某张单对应 link 的只读状态交给回调（{@code inspect} 用）。
+     *
+     * <p>只调三个纯 getter：{@code isDone / isCanceled / isStandalone}。
+     * <b>不触发任何 AE2 状态变更</b> —— inspect 必须只读。</p>
+     *
+     * <p>没有 link 对象时回调 {@code link=<none>}：那本身是重要信息，
+     * 说明这条单在运行期无数据可探测（见 {@link #retryRecovery} 的边界说明）。</p>
+     */
+    public void describeLinkStateForDiagnostics(UUID craftId,
+                                                java.util.function.BiConsumer<String, String> sink) {
+        if (craftId == null || sink == null) {
+            return;
+        }
+        ICraftingLink link = links.get(craftId);
+        if (link == null) {
+            sink.accept("present", "<none>（无 link 对象：运行期无法探测，只能等重启后从存档恢复）");
+            return;
+        }
+        sink.accept("present", "true");
+        sink.accept("done", String.valueOf(link.isDone()));
+        sink.accept("canceled", String.valueOf(link.isCanceled()));
+        sink.accept("standalone", String.valueOf(link.isStandalone()));
+    }
+
+    /**
+     * 忘掉某张单的 link 对象（{@code acknowledge-orphan} 用）。
+     *
+     * <p><b>为什么必须摘掉</b>：{@link #getRequestedJobs()} 会把 {@link #links} 里的
+     * 全部对象交回 AE2，而 AE2 在节点加入网格时会自动 {@code addLink} 重挂它们。
+     * 若人工放弃一张孤儿单之后没有摘掉它的 link，下次网格重连会让那张单「复活」——
+     * 玩家已经确认过「不要它了」，它却又回到 AE2 的跟踪里。</p>
+     *
+     * <p>本方法<b>只</b>摘对象，不改 registry 状态（那由调用方先完成）。</p>
+     */
+    public void forgetLink(UUID craftId) {
+        if (craftId == null) {
+            return;
+        }
+        if (links.remove(craftId) != null) {
+            VoidCore.LOGGER.debug("[voidcore] 已摘除合成单 {} 的 link 对象（人工放弃孤儿）", craftId);
+        }
     }
 }

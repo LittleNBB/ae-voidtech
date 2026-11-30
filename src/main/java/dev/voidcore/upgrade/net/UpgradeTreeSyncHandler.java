@@ -54,6 +54,21 @@ public final class UpgradeTreeSyncHandler {
      * </ul>
      */
     public static void handle(UpgradeTreeSyncPayload payload, IPayloadContext context) {
+        // ---- 队列段：无条件接受（与树的代数判定完全独立）----
+        //
+        // 【为什么必须放在最前面且不看 available】
+        // 队列更新与 generation 无关：玩家加入一项、材料到齐、合成进度推进，
+        // 都不会改变 generation。若把队列数据塞进下面「只接受更大代数」的判定，
+        // 第二次以后的队列更新会全部被当成过期包丢掉 ——
+        // 表现是「队列面板只在 reload 后变一次，之后永远不动」。
+        //
+        // available=false（树不可用）时队列仍然要收：那时玩家可能正看着
+        // 「升级树不可用」的提示，而队列里还有他排好的项 —— 清掉它会让计划消失。
+        dev.voidcore.upgrade.client.ClientQueueState.accept(
+                new dev.voidcore.upgrade.client.ClientQueueState.Snapshot(
+                        payload.queue(), payload.queueAction(), payload.pauseReason(),
+                        payload.queueLimit(), payload.autoResearchPaused()));
+
         if (!payload.available()) {
             ClientTreeState.markUnavailable(payload.generation());
             VoidCore.LOGGER.info("[voidcore] 服务端报告升级树不可用（generation {}）",

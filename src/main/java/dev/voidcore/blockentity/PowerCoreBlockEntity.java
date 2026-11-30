@@ -68,6 +68,25 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
 
     // ---- NBT 键（PLAN §7.2，键名固定，M2 迁移依赖它）--------------------------------------
     private static final String NBT_CONTACT = "contact";
+
+    /**
+     * 自动研究能力位所对应的升级节点 id。
+     *
+     * <p><b>为什么是一个「节点 id」而不是一个独立开关</b>：自动研究必须是玩家
+     * 在升级树上主动买下的能力（见 {@code AutoResearch#isUnlocked}）。
+     * 做成配置文件开关会让「谁打开了自动研究」在存档之外漂移 ——
+     * 玩家会发现自己没买却已经在自动跑。</p>
+     *
+     * <h2>2026-12-04 裁决：从 {@code ae_extract} 改为专用节点</h2>
+     * <p>此前这里指向 {@code ae_extract}（「虚空抽取：解锁从 ME 网络主动抽取」），
+     * 那是一个<b>能力语义错误</b>：玩家花 40 钻石买「抽料」，结果自动研究也一起开了。
+     * 他的购买意图与得到的东西不一致，而那条注释当时只写成「临时锚点」，
+     * 掩盖了它其实是个产品缺陷。</p>
+     *
+     * <p>现在 {@code auto_research} 是独立节点（{@code gen_tree.py} 中有定义），
+     * 而 {@code ae_extract} 恢复为纯粹的抽料节点 —— 两者互不牵连。</p>
+     */
+    private static final String AUTO_RESEARCH_NODE_ID = "auto_research";
     private static final String NBT_EMA = "ema";
     private static final String NBT_WASTE = "waste";
     /** 联系度下降的起始 tick；缺失或 -1 表示没有下降在进行（旧存档兼容）。 */
@@ -242,6 +261,136 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      */
     private final dev.voidcore.upgrade.queue.craft.CoreCraftingRequester craftingRequester;
 
+    // ---- 管理命令的诊断访问器（阶段 2B-C）----------------------------------------------------
+    //
+    // 为什么给命令开这些「后门」而不是让命令自己去摸字段：
+    // 命令必须能在**不改变任何状态**的前提下读到队列、合成单、缓冲区与门禁。
+    // 直接暴露可变对象是最简单的写法，但那会让「inspect 是只读的」这条承诺
+    // 只能靠纪律维持。这里全部返回**只读视图或纯查询结果**，
+    // 且不提供任何 set 方法 —— 让「只读」变成类型层面的事实。
+    //
+    // 注意：这些方法只给 /voidcore queue 系列命令用。游戏逻辑不该走它们。
+
+    /** 队列只读视图（命令诊断用）。{@link dev.voidcore.upgrade.queue.UpgradeQueue} 自身的方法都是只读或受控的。 */
+    public dev.voidcore.upgrade.queue.UpgradeQueue upgradeQueueForDiagnostics() {
+        return this.upgradeQueue;
+    }
+
+    /** 合成单登记表只读视图（命令诊断用）。 */
+    public dev.voidcore.upgrade.queue.craft.CraftTicketRegistry craftTicketsForDiagnostics() {
+        return this.craftTickets;
+    }
+
+    /** 产物缓冲区只读视图（命令诊断用）。 */
+    public dev.voidcore.upgrade.queue.craft.CraftIngestBuffer ingestBufferForDiagnostics() {
+        return this.ingestBuffer;
+    }
+
+    /**
+     * 合成提交门禁是否开启（命令诊断用）。
+     *
+     * <p>让 {@code inspect} 能明确显示「门禁是关闭的」——
+     * 这是给运维的一个硬信号：看到「开启」就说明有人改了
+     * {@code CraftTicketRegistry.SUBMIT_GATE_OPEN} 常量。</p>
+     */
+    public boolean isSubmitGateOpen() {
+        // 直接问注册表会更好，但那是一个 private static final 常量。
+        // 这里用「是否能接受提交」的语义间接回答：门禁关着时它恒为 false。
+        // 注意：已有活动单时也为 false，所以本方法只在**没有活动单**时才严格等价于门禁状态。
+        // inspect 会同时显示活动单，两者合起来语义完整。
+        //
+        // 【为什么传 ingestBufferEmpty=true】本方法回答的是「门禁开关这个状态」，
+        // 不该被「缓冲区恰好非空」干扰 —— 那会让 inspect 在两种无关原因下都显示「关闭」，
+        // 排查时就分不清到底是门禁关了还是缓冲区满了。
+        return this.craftTickets.canAcceptSubmission(true);
+    }
+
+    /**
+     * CraftingService 是否已在本核心的网格上注册（命令诊断用）。
+     *
+     * <p>它是孤儿诊断的第二条前提。为 true 说明 AE2 已经能通过
+     * {@code getRequestedJobs()} 找到我们 —— 那是「恢复确实有机会生效」的前提。</p>
+     */
+    public boolean isCraftingServiceRegistered() {
+        appeng.api.networking.IGrid grid = getMainNode().getGrid();
+        if (grid == null) {
+            return false;
+        }
+        try {
+            // 能问到 service 且不为 null 即视为已注册。
+            // grid.getCraftingService() 是 IGrid 的 default 方法（已核验），不会抛。
+            return grid.getCraftingService() != null;
+        } catch (RuntimeException e) {
+            // 网格正在销毁等竞态：如实回答「没有」。
+            return false;
+        }
+    }
+
+    /**
+     * 把某张合成单对应 link 的只读状态交给回调（命令诊断用）。
+     *
+     * <p>只调 {@code isDone/isCanceled/isStandalone} 三个纯 getter，
+     * <b>不触发任何 AE2 状态变更</b> —— {@code inspect} 必须是只读的。</p>
+     *
+     * <p>若该 craftId 没有 link 对象，回调收到 {@code link=<none>}：
+     * 那本身就是重要信息（说明这条单在运行期无数据可探测）。</p>
+     */
+    public void describeEmptyLinkState(java.util.UUID craftId,
+                                       java.util.function.BiConsumer<String, String> sink) {
+        if (craftId == null || sink == null) {
+            return;
+        }
+        this.craftingRequester.describeLinkStateForDiagnostics(craftId, sink);
+    }
+
+    /**
+     * 重新探测合成单状态（{@code /voidcore queue retry-recovery}）。
+     *
+     * <p>委托给 requester；能力边界全在那边注释里（它是探测，不是恢复）。</p>
+     */
+    public dev.voidcore.upgrade.queue.craft.RetryResult retryCraftRecovery() {
+        return this.craftingRequester.retryRecovery();
+    }
+
+    /**
+     * 人工解除孤儿隔离（{@code /voidcore queue acknowledge-orphan}）。
+     *
+     * <p>只做转发，<b>不做任何额外的状态判断</b>：判定必须在命令层
+     * （它要给出「为什么拒绝」的具体原因），而真正的状态校验在
+     * {@link dev.voidcore.upgrade.queue.craft.CraftTicketRegistry#acknowledgeOrphan}
+     * 里再做一次 —— 两道都要有，因为命令层与注册表层之间可能隔了几行代码。</p>
+     *
+     * @return 被解除的单；不是孤儿 / 不存在时返回 {@code null}
+     */
+    public dev.voidcore.upgrade.queue.craft.CraftTicket acknowledgeCraftOrphan(java.util.UUID craftId) {
+        dev.voidcore.upgrade.queue.craft.CraftTicket removed =
+                this.craftTickets.acknowledgeOrphan(craftId);
+        if (removed != null) {
+            // 摘掉对应 link 对象，避免它继续出现在 getRequestedJobs() 里
+            // 被 AE2 重新挂接（那会让一个已被人工放弃的单「复活」）。
+            this.craftingRequester.forgetLink(craftId);
+
+            // ---- 队列侧收尾：人工解除孤儿同样要放行被标记的队列项 ----
+            //
+            // 【为什么这条路径不能漏】玩家删一个正在合成的项 → 我们标记「待移除」
+            // → 那张单卡成孤儿 → 玩家用 acknowledge-orphan 确认放弃。
+            // 若这里不收尾，队列项会停在「待移除」状态，而活动槽已经空了 ——
+            // 于是它既不在合成、也删不掉，只能开存档改 NBT。
+            //
+            // 【为什么用 confirmRemoval 而不是 remove】
+            // 玩家当初的意图是「删掉它」，而它此刻正被标记为待移除；
+            // confirmRemoval 正好表达「那条意图现在可以兑现了」。
+            // 若玩家从没要求删除，isPendingRemoval 为 false，这里什么都不做。
+            if (this.upgradeQueue.isPendingRemoval(removed.nodeId())) {
+                this.upgradeQueue.confirmRemoval(removed.nodeId());
+                VoidCore.LOGGER.debug(
+                        "[voidcore] 孤儿单被人工解除，同时把队列项 {} 移出队列", removed.nodeId());
+            }
+            setChanged();
+        }
+        return removed;
+    }
+
     /**
      * 读档时发现旧格式等级（{@code "upg"} 的 {@code int[]}）就原样记下，写档时再搬回去
      * （M2-006，契约 §2.4「迁移后保留旧键不删」）。
@@ -375,9 +524,53 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
                 this.ingestBuffer,
                 () -> getMainNode().getGrid(),
                 () -> appeng.api.networking.security.IActionSource.ofMachine(this),
-                this::getActionableNode);
+                this::getActionableNode,
+                // 合成单到终局 → 队列侧收尾。
+                //
+                // 这是「执行中删除保护」的第二段：玩家删一个正在合成的项时只能标记
+                // 「待移除」，真正能删的时刻是 AE2 给出权威结论的那一刻，即这里。
+                //
+                // 无条件的 confirmRemoval 是安全的：它对「没被标记的 id」什么都不做
+                // （见 UpgradeQueue#confirmRemoval 的注释），所以正常完成的项、
+                // 以及玩家根本没删过的项都不会受影响。
+                this::onCraftTicketTerminal);
         getMainNode().addService(
                 appeng.api.networking.crafting.ICraftingRequester.class, this.craftingRequester);
+    }
+
+    /**
+     * 合成单到终局时的队列收尾：把玩家此前标记「待移除」的队列项真正删掉。
+     *
+     * <h2>为什么这个方法只做一件事</h2>
+     * <p>它由 AE2 的回调链驱动（{@code jobStateChange} → 本方法），
+     * 而那条链上的状态推进已经由 {@code CraftTicketRegistry} 处理完了。
+     * 在这里再做任何「顺手」的事（例如改等级、扣料、重排队列）都会让
+     * 「一次回调引发多处副作用」，而回调是可能重复送达的。</p>
+     *
+     * <h2>为什么 confirmRemoval 是无条件调用的</h2>
+     * <p>{@code confirmRemoval} 内部只在 {@code pendingRemoval} 含该 id 时才真删
+     * （见 {@link dev.voidcore.upgrade.queue.UpgradeQueue#confirmRemoval}），
+     * 所以「没被标记」的项绝不受影响。反过来，若在这里先判 {@code isPendingRemoval}
+     * 再调，就等于把那条保护抄了第二遍 —— 两份判断迟早不一致。</p>
+     *
+     * <h2>为什么 nodeId 可能是 null</h2>
+     * <p>重复送达的回调、以及「单已被 retire 之后又收到一次」的场景都会查不到 nodeId。
+     * 那不是错误，什么都不做即可。</p>
+     */
+    private void onCraftTicketTerminal(@Nullable String nodeId) {
+        if (nodeId == null || nodeId.isBlank()) {
+            return;
+        }
+        if (!this.upgradeQueue.isPendingRemoval(nodeId)) {
+            // 绝大多数情况走这里：这一项没人要求删除，正常结束。
+            // 不记日志 —— 每次合成完成都刷一行「无需收尾」只是噪音。
+            return;
+        }
+        this.upgradeQueue.confirmRemoval(nodeId);
+        // 队列存在 BE 里，删除必须落盘（否则重启后被标记的项会回来）。
+        setChanged();
+        VoidCore.LOGGER.debug(
+                "[voidcore] 合成结束，已按玩家先前的请求把队列项 {} 移出队列", nodeId);
     }
 
     // ---- tick（§5.3 第 1–9 步 + §5.6 第 10 步）--------------------------------------------
@@ -395,6 +588,622 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         core.tickServer();
     }
 
+    /**
+     * 每 20 tick 的孤儿诊断。
+     *
+     * <p><b>三个前提必须同时成立</b>，否则传 {@code false} 让诊断什么都不做：</p>
+     * <ol>
+     *   <li>网格可用；</li>
+     *   <li>CraftingService 已注册（AE2 已能通过 {@code getRequestedJobs} 找到我们）；</li>
+     *   <li>本轮生命周期的恢复已完成。</li>
+     * </ol>
+     *
+     * <p>三前提的分工是刻意的：前两条由本类直接观测，第三条来自
+     * {@link dev.voidcore.upgrade.queue.craft.CraftTicketRegistry#isRecoveryCompleted()}。
+     * 把它们组合成<b>一个 boolean</b> 再传下去，而不是让 registry 自己去问 ——
+     * registry 是纯 JDK 层，它碰不到网格；把组合放在这里，纯逻辑层仍可被穷举测试。</p>
+     *
+     * <p><b>为什么前提不满足时不能「先判着」</b>：那时「恢复不了」的原因可能是
+     * 区块还没加载、网格还没连上，而不是任务真的没了。把「还没轮到」判成孤儿，
+     * 会让玩家去做一次并不必要的高风险人工确认。</p>
+     */
+    private void tickOrphanDiagnosis() {
+        boolean gridOk = getMainNode().getGrid() != null;
+        boolean serviceOk = gridOk && isCraftingServiceRegistered();
+        boolean recoveryOk = this.craftTickets.isRecoveryCompleted();
+        boolean preconditionsMet = gridOk && serviceOk && recoveryOk;
+
+        var newly = this.craftTickets.diagnoseOrphans(preconditionsMet);
+        if (!newly.isEmpty()) {
+            // 孤儿是需要人处理的状态，必须让它出现在日志里 —— 玩家不一定看得到命令输出。
+            //
+            // 【D18】这里的措辞比旧版更重要：新策略下「转孤儿」是**正常路径**的一部分
+            // （等了 20 次仍无结论就会走到这儿），不是异常。所以要：
+            //   ① 说清「我们查过了但没结论」，不是「出 bug 了」；
+            //   ② 给出明确的两条出路（确认解除 / 去看详情），而不是只甩一个 craftId。
+            // 玩家自己会想办法解决 —— 前提是我们把「现在是什么情况」讲清楚。
+            int required = this.craftTickets.requiredProbes();
+            for (var t : newly) {
+                VoidCore.LOGGER.warn(
+                        "[voidcore] 合成单需要人工确认：craftId={} 节点={} 物品={}x{}"
+                                + "（已连续观测 {} 次仍无结论；前提：网格={} 服务={} 恢复完成={}）。"
+                                + "查看详情：/voidcore queue inspect ；"
+                                + "确认不再跟踪它：/voidcore queue acknowledge-orphan {} confirm",
+                        t.craftId(), t.nodeId(), t.amount(), t.itemId(),
+                        required, gridOk, serviceOk, recoveryOk, t.craftId());
+            }
+            setChanged();
+        }
+    }
+
+    /**
+     * 网格节点已 create 完毕后的钩子。
+     *
+     * <p><b>为什么标记放这里，而不是 restoreFromTag 里</b>：AE2 的加载时序是
+     * {@code loadAdditional(:166)} <b>同步</b>调用 {@code loadTag}（→ 我方
+     * {@code restoreFromTag}），而 {@code create()} 要等到
+     * {@code clearRemoved → scheduleInit → GridHelper.onFirstTick} 之后的首个 tick 才发生。
+     * 所以 restoreFromTag 里读到的 grid 必然是 null，那里置真永远失败。</p>
+     *
+     * <p>{@code super.onReady()} 内部执行 {@code getMainNode().create(level, pos)}，
+     * 该调用<b>同步</b>完成建网与 {@code CraftingService#addNode → getRequestedJobs}
+     * 的 link 认领（调用链见 {@code CoreCraftingRequester#onGridReadyAndClaimed} 的 javadoc）。
+     * 因此 super 返回之后置真才有依据。</p>
+     *
+     * <p><b>顺序不能反</b>：先 {@code super} 后标记。反了就是在「还没 create」时置真，
+     * 与旧实现的错误同类。</p>
+     */
+    @Override
+    public void onReady() {
+        super.onReady();
+        // super 已跑完 create()，此刻 AE2 已完成本轮认领。
+        this.craftingRequester.onGridReadyAndClaimed();
+    }
+
+    /**
+     * chunk 卸载：网格节点会被基类 destroy（{@code AENetworkedBlockEntity#onChunkUnloaded}），
+     * 这意味着本轮「Grid/服务生命周期」结束 —— 必须作废恢复完成标记。
+     *
+     * <p>为什么要在这里：那个标记表示「<b>这一轮</b>生命周期内 AE2 已认领过我们的 link」。
+     * chunk 卸载后 AE2 会重新 create 节点并再次走 {@code addNode → getRequestedJobs}
+     * 重挂 link，旧的「已完成」结论不再有意义。忘一次作废，孤儿诊断就会在一个
+     * 其实还没恢复的核上通过前置条件。</p>
+     *
+     * <p>先调 {@code super} 再作废：基类的 destroy 可能触发回调，
+     * 让状态在「已经拆了」的上下文里被读到时应该是「未完成」，
+     * 而不是「上一次的完成」。</p>
+     */
+    @Override
+    public void onChunkUnloaded() {
+        super.onChunkUnloaded();
+        this.craftingRequester.invalidateRecovery();
+    }
+
+    /**
+     * 方块实体被移除：同样意味着生命周期结束。
+     *
+     * <p>与 {@link #onChunkUnloaded} 的区别是它也会在方块被破坏时触发。
+     * 两者都覆写是因为它们并不总是成对出现（例如世界卸载只走 setRemoved）。</p>
+     */
+    @Override
+    public void setRemoved() {
+        super.setRemoved();
+        this.craftingRequester.invalidateRecovery();
+    }
+
+    /** 队列被改动后标脏，让改动能落盘（队列存在 BE 里）。 */
+    public void markQueueChanged() {
+        setChanged();
+    }
+
+    /** 把「玩家拒绝过的节点」并入阻塞集合，供自动研究统一过滤。 */
+    private java.util.Set<String> mergeBlockedWithRejected(java.util.Set<String> blocked) {
+        java.util.Set<String> merged = new java.util.LinkedHashSet<>(blocked);
+        merged.addAll(this.upgradeQueue.playerRejected());
+        return merged;
+    }
+
+    /**
+     * 自动研究的心跳：把「当前可买且尚未拥有」的节点自动补进队列。
+     *
+     * <h2>为什么放在 tick 里而不是每次打开界面时算</h2>
+     * <p>界面只有一个人在看，而队列是全队共享的状态。若只在开界面时补，
+     * 玩家关掉界面后队列就停止生长了 —— 那不是「自动」，是「开界面才自动」。</p>
+     *
+     * <h2>为什么每 20 tick 而不是每 tick</h2>
+     * <p>这个动作要遍历整棵树的候选集合并查等级，每 tick 做没有意义：
+     * 节点买下来是秒级事件，20 tick（1 秒）的延迟玩家感知不到。
+     * 与孤儿诊断保持同一频率，让「每 tick 干什么」只有一种节奏。</p>
+     *
+     * <h2>它<b>不</b>做什么</h2>
+     * <p>不执行购买、不扣材料、不改等级 —— 只往队列里加条目。
+     * 真正的执行仍然由 {@code QueuePlanner} + 玩家可见的队列驱动。
+     * 这是「自动研究」与「自动购买」的分界线：前者替玩家省去反复点，
+     * 后者会让玩家失去对开销的控制。</p>
+     */
+    private void tickAutoResearch() {
+        // 玩家主动暂停 → 完全不动作（裁决 2026-12-04）。
+        //
+        // 【为什么这条排在能力位判定之前】
+        // 「暂停」是玩家对这个功能的显式关闭，它应当先于「他有没有买这个能力」生效：
+        // 买过但暂停了，系统就该安静；而如果先判能力位，一个已买的玩家会看到
+        // 「暂停了但日志里还在说能力未解锁」这种自相矛盾的状态。
+        //
+        // 【它只影响自动填充，不影响手动】
+        // /voidcore queue add 与 GUI 的「加入队列」都直接调 addByPlayer，
+        // 不经过本方法 —— 暂停期间玩家仍然能自己排项。
+        if (this.upgradeQueue.isAutoResearchPaused()) {
+            return;
+        }
+
+        // 能力未解锁 → 完全不动作。
+        // 用一个独立的升级节点当作能力位（见 AutoResearch#isUnlocked 的说明）。
+        // 等级表的键是 ResourceLocation（M2 重构后不再用裸字符串），
+        // 而配置里写的是裸 id —— 转换统一走 NodeIds.idOf，避免各处各写一套解析。
+        if (!dev.voidcore.upgrade.queue.AutoResearch.isUnlocked(
+                this.levels.levelOf(NodeIds.idOf(AUTO_RESEARCH_NODE_ID)))) {
+            return;
+        }
+
+        dev.voidcore.upgrade.UpgradeTreeSnapshot snapshot =
+                dev.voidcore.upgrade.UpgradeTreeHolder.current();
+        if (snapshot == null || snapshot.isEmpty()) {
+            return;   // 树还没加载完：什么都不做，等下一轮
+        }
+
+        // 候选集 = 「判定为可购买」且「尚未拥有」的节点。
+        //
+        // 用 UpgradeUnlockEvaluator 而不是自己查前置：那是项目里判定
+        // 「能不能买」的唯一权威（含隔离 / enabled / 满级 / 前置 AND-OR-NOT）。
+        // 自己拼一套条件必然与它漂移，而漂移的后果是「队列认为能买、购买时被拒」。
+        dev.voidcore.upgrade.UpgradePlayerState state =
+                dev.voidcore.upgrade.UpgradePlayerState.of(
+                        stringKeyedLevels(), computeEra(snapshot, state0(stringKeyedLevels())));
+        java.util.List<String> candidates = new java.util.ArrayList<>();
+        // 候选的排序依据单独收集：判定器只回答「能不能买」，
+        // 而「先买哪个」需要 era/layer 这两个字段（见 AutoResearch.order 的注释）。
+        java.util.List<dev.voidcore.upgrade.queue.AutoResearch.Candidate> ranked =
+                new java.util.ArrayList<>();
+        java.util.Set<String> blocked = new java.util.LinkedHashSet<>();
+
+        // 遍历 validNodes 而非 allNodes：被隔离的节点不在候选里，
+        // 它们由下面单独归入 blocked（这样 AutoResearch 的规则仍然只有一处）。
+        for (String nodeId : snapshot.quarantined().keySet()) {
+            blocked.add(nodeId);
+        }
+        for (dev.voidcore.upgrade.UpgradeNode node : snapshot.validNodes()) {
+            String nodeId = node.id();
+            if (this.levels.isUnlocked(NodeIds.idOf(nodeId))) {
+                continue;   // 已拥有
+            }
+            var result = dev.voidcore.upgrade.UpgradeUnlockEvaluator.evaluate(
+                    snapshot, state, nodeId);
+            if (result.canPurchase()) {
+                ranked.add(new dev.voidcore.upgrade.queue.AutoResearch.Candidate(
+                        nodeId, node.eraRank(), node.layer()));
+            }
+        }
+        // ---- 按「时代 → 层级 → id」排序（裁决 2026-12-04）----
+        //
+        // 【为什么必须排】validNodes() 的顺序来自资源加载（ResourceLocation 字典序），
+        // 也就是纯字母序 —— `ae_extract` 会排在 `thr_2` 前面，与「先打基础再往上」
+        // 完全相反。不排的话，队列顺序（= 执行顺序）就是字母序。
+        //
+        // 【它只影响首次填充】已入队的项在 alreadyQueued 里，不会进入 plan() 的输出，
+        // 所以玩家手动调整过的顺序绝不被推翻。
+        for (dev.voidcore.upgrade.queue.AutoResearch.Candidate c
+                : dev.voidcore.upgrade.queue.AutoResearch.order(ranked)) {
+            candidates.add(c.nodeId());
+        }
+
+        java.util.List<String> toAdd = dev.voidcore.upgrade.queue.AutoResearch.plan(
+                candidates,
+                this.upgradeQueue.entries().stream()
+                        .map(dev.voidcore.upgrade.queue.QueueEntry::nodeId)
+                        .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new)),
+                // 玩家拒绝过的节点视为「不可自动加入」，与永久阻塞同一道门。
+                // 不这样做的话，玩家 queue remove 掉的项会在 20 tick 后被原样加回来 ——
+                // 那会让他以为删除功能坏了。
+                mergeBlockedWithRejected(blocked),
+                this.upgradeQueue.size(),
+                dev.voidcore.upgrade.queue.AutoResearch.DEFAULT_MAX_QUEUE_SIZE);
+
+        if (toAdd.isEmpty()) {
+            return;
+        }
+        // ---- 入队参数（裁决：不修改 ownerChanged 的全局语义）----
+        //
+        // addedBy = null：自动研究确实没有「点按钮的玩家」，这是审计字段，
+        //                 允许为空（见 QueueEntry 的字段分工表）。
+        //
+        // ownerAtEnqueue = 核心当前所有者：**必须记下来**。
+        //   这不是「顺手填一个值」，而是这一项能不能被执行的前提：
+        //   QueueContext#ownerChanged 的既有语义是「ownerAtEnqueue == null → 视为已变更」，
+        //   若这里也传 null，自动研究加进来的每一项第一轮就会变成
+        //   UNREACHABLE / OwnerChanged，永远跑不起来。
+        //
+        //   但正确的解法是**如实记录当时的所有者**，而不是去放宽
+        //   ownerChanged 对 null 的判定 —— 后者会把「不替一个不知道是谁的人花料」
+        //   这条所有权保护一起拆掉。
+        //
+        // 无主核心（所有者读不出来）时仍然传 null：那一项会被判成已变更并阻塞，
+        // 这是既有保守规则的正常结果。是否允许无主核心自动研究，是独立的产品规则，
+        // 不在本次改动里顺手放开。
+        java.util.UUID ownerNow = currentOwnerIdOrNull();
+        boolean changed = false;
+        for (String nodeId : toAdd) {
+            if (this.upgradeQueue.add(nodeId, null, ownerNow)) {
+                changed = true;
+            }
+        }
+        if (changed) {
+            setChanged();
+            VoidCore.LOGGER.debug("[voidcore] 自动研究：补入 {} 个节点 {}", toAdd.size(), toAdd);
+        }
+    }
+
+    /** 核心当前所有者的 UUID；节点尚未 create 完或读不到时返回 {@code null}。 */
+    @Nullable
+    private java.util.UUID currentOwnerIdOrNull() {
+        var node = getMainNode().getNode();
+        if (node == null) {
+            return null;
+        }
+        try {
+            return node.getOwningPlayerProfileId();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * 队列调度心跳：算一轮 {@link dev.voidcore.upgrade.queue.QueuePlanner.Plan}，执行那一个动作。
+     *
+     * <h2>为什么每 20 tick 而不是每 tick</h2>
+     * <p>与孤儿诊断、自动研究同一节奏。一次升级操作远慢于 1 秒，20 tick 的延迟
+     * 玩家感知不到；而每 tick 求值会带来两个真实代价：</p>
+     * <ul>
+     *   <li>{@code canAffordNow} / {@code missingFor} 要展开成本表并逐项模拟抽取
+     *       （{@code SIMULATE} 不做真实扣减，但仍是一次网络查询）；</li>
+     *   <li>{@code Craft} 占位分支会每 tick 刷一行 debug 日志。</li>
+     * </ul>
+     *
+     * <h2>为什么「没有 READY」也必须走到 planner</h2>
+     * <p>不能在外面加一道「队列为空就早退」之外的短路：{@link QueueAction.Remove}
+     * 正是「已购项出队」的唯一来源，而它是从 planner 的 {@code toRemove} 产出的。
+     * 早退规则只留「队列为空」这一条，其余一律交给 planner 判断。</p>
+     *
+     * <h2>支付主体从哪来</h2>
+     * <p>裁决是「必须所有者在线上，离线就等」：所以这里按核心记的所有者 UUID
+     * 去玩家列表里找人，找不到就让 {@code payer} 为 {@code null}，
+     * 由 {@code CoreQueueContext#globalPause} 返回非 NONE 让整队挂起 ——
+     * 而不是在这里写一个「离线就跳过」的静默分支。</p>
+     */
+    /**
+     * 只读地跑一轮队列调度，把结论交给诊断命令。
+     *
+     * <p><b>为什么这个入口必须存在，而不是让命令自己拼一个上下文</b>：
+     * {@code inspect} 显示「为什么这一项没动」，而那个答案只在
+     * {@link dev.voidcore.upgrade.queue.QueuePlanner} 的结论里。若命令自己
+     * 另拼一个简化上下文（例如只查库存、不看所有者、不算时代），显示出来的原因
+     * 就会与真正执行时不同 —— 那比不显示更糟：玩家会照着错误的提示去修东西。</p>
+     *
+     * <p><b>它与 {@link #tickUpgradeQueue} 共用同一个构造序列</b>（支付主体解析、
+     * 快照、等级表转换）。两处若各写一遍，漂移只是时间问题。</p>
+     *
+     * <p><b>只读</b>：{@code QueueContext} 的实现契约禁止副作用，所以这里
+     * 不扣料、不下单、不改队列。诊断命令的唯一代价是查一次库存。</p>
+     *
+     * @return 本轮结论；队列为空时也返回一个合法的空 Plan（不是 null）
+     */
+    public dev.voidcore.upgrade.queue.QueuePlanner.Plan planQueueForDiagnostics() {
+        return buildQueuePlan();
+    }
+
+    /**
+     * 构造并求解一轮队列计划（tick 与诊断命令共用）。
+     *
+     * <p>抽成私有方法是为了让「支付主体怎么找、快照从哪来、等级表怎么转」
+     * 只有一份实现 —— 诊断看到的世界必须与调度器看到的一致。</p>
+     */
+    private dev.voidcore.upgrade.queue.QueuePlanner.Plan buildQueuePlan() {
+        Player payer = resolveOwnerPlayer();
+        dev.voidcore.upgrade.UpgradeTreeSnapshot snapshot =
+                dev.voidcore.upgrade.UpgradeTreeHolder.current();
+        dev.voidcore.upgrade.queue.CoreQueueContext ctx =
+                new dev.voidcore.upgrade.queue.CoreQueueContext(
+                        this, payer, snapshot, stringKeyedLevels());
+        return dev.voidcore.upgrade.queue.QueuePlanner.plan(this.upgradeQueue.entries(), ctx);
+    }
+
+    private void tickUpgradeQueue() {
+        // 队列为空时不做任何事：planner 对空列表只会返回 Wait，
+        // 但构造上下文要展开等级表、查快照，全是白做的。
+        if (this.upgradeQueue.isEmpty()) {
+            return;
+        }
+        dev.voidcore.upgrade.queue.QueuePlanner.Plan plan = buildQueuePlan();
+        dev.voidcore.upgrade.queue.QueueExecutor.apply(this, plan.action(), resolveOwnerPlayer());
+    }
+
+    /**
+     * 找到核心所有者对应的在线玩家；不在线 / 无主返回 {@code null}。
+     *
+     * <p>用 UUID 而不是名字查：名字可以改，UUID 不会。AE2 的所有者记的也是 UUID
+     * （{@code IGridNode#getOwningPlayerProfileId}）。</p>
+     *
+     * <p>用 {@code getServer()} 而不是缓存一个 ServerLevel 引用：核心可能在任意维度，
+     * 而玩家可能在别的维度。跨维度时仍然可以让他在线付钱 ——
+     * 材料走 ME 网络，不需要玩家物理上站在机器旁边（这与 GUI 购买路径不同，
+     * 那条路径必须校验距离，因为它接受客户端请求）。</p>
+     */
+    @Nullable
+    private Player resolveOwnerPlayer() {
+        java.util.UUID owner = currentOwnerIdOrNull();
+        if (owner == null || this.level == null || this.level.getServer() == null) {
+            return null;
+        }
+        return this.level.getServer().getPlayerList().getPlayer(owner);
+    }
+
+    /** 核心当前所有者的 UUID；节点尚未 create 完或读不到时返回 {@code null}。 */
+    @Nullable
+    public java.util.UUID currentOwnerIdOrNullPublic() {
+        return currentOwnerIdOrNull();
+    }
+
+    /**
+     * 这个节点是否已被购买（供队列操作做「已购买不入队」的前置判断）。
+     *
+     * <p>与 {@code NodeIds.isUnlocked(levels, id)} 等价，抽出来只是为了让网络层
+     * 不必自己拼 {@code NodeIds.idOf} —— 那个转换错过一次就会有「已买节点被重复入队」。</p>
+     */
+    public boolean isPurchasedForQueue(String nodeId) {
+        if (nodeId == null) {
+            return false;
+        }
+        return this.levels.isUnlocked(NodeIds.idOf(nodeId));
+    }
+
+    /**
+     * 玩家把某个节点移出队列的<b>唯一业务逻辑</b>（命令与 GUI 共用）。
+     *
+     * <h2>为什么必须共用</h2>
+     * <p>「活动任务保护」这条规则如果写两遍，迟早出现「命令会保护、GUI 不会」这种缺口 ——
+     * 而那一缺口的后果是「玩家在 GUI 里删掉一个正在合成的项，产物回网时找不到归属」。
+     * 所以判定只写在这里，{@code /voidcore queue remove} 与网络包都调它。</p>
+     *
+     * <h2>三种结果</h2>
+     * <table border="1">
+     *   <caption>返回值含义</caption>
+     *   <tr><th>结果</th><th>含义</th><th>调用方该怎么提示</th></tr>
+     *   <tr><td>{@code REMOVED}</td><td>已真删，并记入拒绝名单</td><td>「已移除」</td></tr>
+     *   <tr><td>{@code MARKED_PENDING}</td><td>正在合成，已标记待移除</td>
+     *       <td>「合成中，等 AE2 给出结论后才移除」</td></tr>
+     *   <tr><td>{@code NOT_PRESENT}</td><td>队列里本来就没有（但仍记了拒绝）</td>
+     *       <td>「本来就不在队列里」</td></tr>
+     * </table>
+     *
+     * @param nodeId   节点 id
+     * @param addedBy  执行删除的玩家（可为 {@code null}：命令路径可能不记名）
+     * @return 三种结果之一
+     */
+    public QueueRemoveResult removeFromQueueByPlayer(String nodeId, @Nullable java.util.UUID addedBy) {
+        if (nodeId == null || nodeId.isBlank()) {
+            return QueueRemoveResult.NOT_PRESENT;
+        }
+        // ---- 活动任务保护（判定依据是 occupiesSlot，不是状态名）----
+        //
+        // 只判「正在合成」会漏掉 CANCEL_REQUESTED / UNKNOWN / ORPHANED 三种占槽状态，
+        // 而那三种恰恰都不能直接删（材料可能还没退、任务可能还在 AE2 那边跑）。
+        var activeForNode = this.craftTickets.activeTicketFor(nodeId);
+        if (activeForNode != null) {
+            this.upgradeQueue.markPendingRemoval(nodeId);
+            VoidCore.LOGGER.debug(
+                    "[voidcore] 队列项 {} 正在合成（{}），已标记待移除",
+                    nodeId, activeForNode.state());
+            return QueueRemoveResult.MARKED_PENDING;
+        }
+        boolean removed = this.upgradeQueue.removeByPlayer(nodeId);
+        return removed ? QueueRemoveResult.REMOVED : QueueRemoveResult.NOT_PRESENT;
+    }
+
+    /** {@link #removeFromQueueByPlayer} 的三种结果。 */
+    public enum QueueRemoveResult {
+        /** 已真删（并记入「玩家拒绝」名单）。 */
+        REMOVED,
+        /** 正在合成，已标记待移除，等 AE2 权威结论后才删。 */
+        MARKED_PENDING,
+        /** 队列里本来就没有这一项（拒绝名单仍然记了）。 */
+        NOT_PRESENT
+    }
+
+    /**
+     * 恢复自动研究 —— <b>命令与 GUI 共用的唯一业务逻辑</b>（裁决 2026-12-04）。
+     *
+     * <h2>为什么必须共用</h2>
+     * <p>「恢复」看起来只有一行 {@code setAutoResearchPaused(false)}，
+     * 但它还有两个必须一起做的收尾：标脏（让暂停标志落盘）与重发同步包
+     * （让面板上的 ⏸ 消失）。三件事分散在命令层和网络层各写一遍，
+     * 迟早出现「命令恢复后面板还在显示暂停」这种缺口。</p>
+     *
+     * <h2>它<b>只</b>做这三件事</h2>
+     * <p>不碰 {@code playerRejected}、不改任何队列项、不改顺序、不扣材料、不碰合成单。
+     * 「恢复自动研究」不是「清空我的拒绝记录」，那两件事的意图完全不同。</p>
+     *
+     * @param player 触发的玩家（用于即时同步；{@code null} 表示只广播）
+     * @return {@code true} 表示状态真的从「暂停」变成了「运行」；
+     *         {@code false} 表示本来就在运行（幂等，不是错误）
+     */
+    public boolean resumeAutoResearch(@Nullable net.minecraft.world.entity.player.Player player) {
+        boolean changed = this.upgradeQueue.setAutoResearchPaused(false);
+        if (!changed) {
+            // 本来就在跑：不标脏、不重发。但调用方仍需要知道这一点以便给出正确提示。
+            return false;
+        }
+        // 暂停标志存在 BE 里，改动必须落盘（否则重启后又变回暂停）。
+        setChanged();
+        // 立刻同步：面板上的 ⏸ 要马上消失，不要等下一轮指纹比对。
+        if (player instanceof net.minecraft.server.level.ServerPlayer sp) {
+            syncQueueToPlayer(sp);
+        }
+        VoidCore.LOGGER.debug("[voidcore] 自动研究已恢复");
+        return true;
+    }
+
+    /**
+     * 把一个玩家的队列视图重新同步（队列变化后立刻调用）。
+     *
+     * <p><b>为什么不广播给所有人</b>：队列属于核心，而能操作它的人是「打开了这个终端的人」。
+     * 广播会让同服的其他人收到大量与自己无关的包，而他们根本看不到这个面板。
+     * 玩家打开界面时会主动同步一次（覆盖「别人改了队列」这种情况）。</p>
+     */
+    public void syncQueueToPlayer(net.minecraft.server.level.ServerPlayer player) {
+        if (player == null) {
+            return;
+        }
+        try {
+            dev.voidcore.upgrade.net.UpgradeTreeSyncSender.sendTo(player);
+        } catch (RuntimeException e) {
+            // 同步失败不该影响业务操作本身（队列已经改好了）。
+            // 玩家下次打开界面会重新同步，所以降级成一条日志即可。
+            VoidCore.LOGGER.warn("[voidcore] 队列同步失败（玩家 {}）",
+                    player.getGameProfile().getName(), e);
+        }
+    }
+
+    /**
+     * 用本核心的队列视图填充一份同步载荷（供 {@code UpgradeTreeSyncSender} 调用）。
+     *
+     * <h2>为什么要在这里做，而不是让发送器自己去问队列</h2>
+     * <p>队列求值需要：等级表、所有者、快照、活动单、待移除集合 —— 全是本对象的私有状态。
+     * 让发送器逐个去摸等于把这些内部结构暴露成公开 API，而它只是要一份「给客户端看的数据」。</p>
+     *
+     * <h2>只读</h2>
+     * <p>{@link #buildQueuePlan()} 是只读求值（{@code QueueContext} 契约禁止副作用），
+     * 所以同步路径不会改动任何状态。这一点很重要：同步可能每 20 tick 触发一次，
+     * 若它顺手改了队列，就会变成「看一眼就改变世界」。</p>
+     *
+     * @param base 已构造好的升级树载荷（本方法只填队列字段）
+     * @return 填好队列字段的新载荷
+     */
+    public dev.voidcore.upgrade.net.UpgradeTreeSyncPayload buildSyncPayloadWithQueue(
+            dev.voidcore.upgrade.net.UpgradeTreeSyncPayload base) {
+        var entries = this.upgradeQueue.entries();
+        var plan = entries.isEmpty() ? null : buildQueuePlan();
+        var active = this.craftTickets.activeTicket();
+
+        int probesDone = 0;
+        int probesRequired = 0;
+        if (active != null) {
+            // 探测进度只对活动单有意义（其它项没有在等的合成单）。
+            probesDone = this.craftTickets.probesOf(active.craftId());
+            probesRequired = this.craftTickets.requiredProbes();
+        }
+
+        var wire = dev.voidcore.upgrade.net.QueueWireMapper.toWire(
+                entries, plan, active, this.upgradeQueue.pendingRemoval(),
+                probesDone, probesRequired);
+
+        String action = dev.voidcore.upgrade.net.QueueWireMapper.describeAction(plan);
+        String pause = dev.voidcore.upgrade.net.QueueWireMapper.describePause(currentPauseCause());
+
+        return dev.voidcore.upgrade.net.UpgradeTreeSyncPayload.of(
+                base.generation(), base.nodes(), wire, action, pause,
+                dev.voidcore.upgrade.net.QueueWireMapper.queueLimit(),
+                // 自动研究暂停状态必须下发：玩家执行 queue clear 之后，
+                // 面板要显示「已暂停」。收不到这个标志时界面只会显示「队列为空」，
+                // 而玩家会以为系统马上又会填满 —— 那正是他遇到的问题。
+                this.upgradeQueue.isAutoResearchPaused());
+    }
+
+    /**
+     * 此刻的整队暂停原因（供同步与面板显示）。
+     *
+     * <p>用一个独立查询而不是从 {@code plan.action()} 反推：Tree 的暂停与
+     * 「队列为空」是两件事，而 {@code Wait} 同时代表多种含义
+     * （暂停 / 冷却 / 全在等材料）。从动作反推会让面板在「全在等材料」时
+     * 错误地显示「暂停中」。</p>
+     */
+    public dev.voidcore.upgrade.queue.PauseCause currentPauseCause() {
+        var payer = resolveOwnerPlayer();
+        var snapshot = dev.voidcore.upgrade.UpgradeTreeHolder.current();
+        // 复用上下文的判定，避免「面板说暂停、调度器说在跑」这种分叉。
+        // 构造上下文的代价是几次 map 查找，可以忽略。
+        var ctx = new dev.voidcore.upgrade.queue.CoreQueueContext(
+                this, payer, snapshot, stringKeyedLevels());
+        return ctx.globalPause();
+    }
+
+    /**
+     * 上一轮同步给客户端的队列指纹（{@code UpgradeTreeSyncPayload#queueFingerprint()}）。
+     *
+     * <p><b>它解决什么问题</b>：队列状态每 20 tick 重算一次（材料可能自己到齐），
+     * 若只在「玩家操作时」同步，面板会一直显示「缺材料」而实际早就够了。
+     * 而每 20 tick 无脑发包又会在玩家挂机时持续占流量。</p>
+     *
+     * <p>所以做法是<b>比对指纹，变了才发</b>。指纹覆盖状态、缺口及数量、阻塞原因、
+     * 探测进度、活动状态、本轮动作、暂停原因（见 {@code queueFingerprint} 的实现）。</p>
+     *
+     * <p><b>不落盘</b>：它是「我上次发了什么」的记忆，重启后客户端会重新同步，
+     * 所以恢复成 {@code null}（表示「还没发过」，下一次必定发）。</p>
+     *
+     * <p><b>按玩家不按核心</b>：这里只记「最后播报的队列状态」，
+     * 因为面板内容对同一核心的所有观察者是同一份（队列属于核心）。</p>
+     */
+    @Nullable
+    private String lastSyncedQueueFingerprint;
+
+    /**
+     * 把本核心当前队列视图同步给所有正在看着它的玩家 —— <b>仅当内容真的变了</b>。
+     *
+     * <h2>为什么需要「正在看着它的玩家」这个概念</h2>
+     * <p>队列变化时需要推送的范围是「打开了这个终端的人」，而不是全服。
+     * 但服务端不记录「谁正开着哪个界面」（那是客户端的视角），
+     * 所以这里退一步：<b>给所有在线玩家发</b>，由客户端自己判断要不要用
+     * （它只在自己开着升级树界面时消费队列段，否则丢弃）。</p>
+     *
+     * <p>这个取舍的代价是轻微流量，收益是不需要维护一份「谁在看什么」的服务端状态 ——
+     * 而那份状态本身就是个容易失同步的缓存（关界面事件可能丢、断线可能不触发）。</p>
+     *
+     * <h2>为什么用全量包而不是增量</h2>
+     * <p>队列最多几十项，全量包体积可控（实测 < 1 KB），而增量需要序号 + 确认 + 重传，
+     * 那是一整套协议。全量 + 指纹去重已经能做到「不发无意义的包」。</p>
+     *
+     * @param force {@code true} 表示跳过指纹比对强制发送（玩家刚打开界面时用）
+     */
+    public void syncQueueIfChanged(boolean force) {
+        if (this.level == null || this.level.getServer() == null) {
+            return;
+        }
+        var players = this.level.getServer().getPlayerList().getPlayers();
+        if (players.isEmpty()) {
+            return;
+        }
+        // 构造一次载荷就够了：面板内容对所有观察者是同一份。
+        String fingerprint;
+        try {
+            var base = dev.voidcore.upgrade.net.UpgradeTreeSyncSender.buildCurrentPayloadPublic();
+            fingerprint = buildSyncPayloadWithQueue(base).queueFingerprint();
+        } catch (RuntimeException e) {
+            VoidCore.LOGGER.warn("[voidcore] 队列指纹计算失败，跳过本轮同步", e);
+            return;
+        }
+        if (!force && fingerprint.equals(this.lastSyncedQueueFingerprint)) {
+            return;   // 内容没变：不发包。这是「变了才同步」的实现点。
+        }
+        this.lastSyncedQueueFingerprint = fingerprint;
+        for (var player : players) {
+            try {
+                dev.voidcore.upgrade.net.UpgradeTreeSyncSender.sendTo(player);
+            } catch (RuntimeException e) {
+                // 单个玩家发送失败（断线竞态）不该中断对其余玩家的同步。
+                VoidCore.LOGGER.debug("[voidcore] 队列同步跳过玩家 {}",
+                        player.getGameProfile().getName());
+            }
+        }
+    }
+
     private void tickServer() {
         // ---- 阶段 2B：产物缓冲区转存 ----
         //
@@ -407,6 +1216,43 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 本方法是幂等的：网络离线时直接返回、不扣账；部分插入时只扣成功的部分。
         // 因此每 tick 调用的代价可控，且不会重复产生物品。
         this.craftingRequester.flushIngestBuffer();
+
+        // ---- 阶段 2B-C：孤儿诊断（唯一会产生 ORPHANED 的地方）----
+        //
+        // 【为什么必须在这里】在 2B-C 之前，`diagnoseOrphans` 在主代码里**零调用点** ——
+        // 它只在注释与测试里出现。于是 ORPHANED 实际只能由「落盘数据里已经是 ORPHANED」
+        // 经 restore 保留而出现，而那条路径本身又要求先前已经是孤儿 ——
+        // 一个自举不了的环。诊断三前提与标记全都在描述一个从不发生的事。
+        //
+        // 现在把它接到 tick 里，三前提才真正开始起作用：
+        //   ① 网格可用           → getMainNode().getGrid() != null
+        //   ② CraftingService 已注册 → isCraftingServiceRegistered()
+        //   ③ 本轮恢复已完成      → registry.isRecoveryCompleted()
+        // 任一为假 → 传 false，generate 什么都不做（保持 UNKNOWN，绝不据此判孤儿）。
+        //
+        // 【频率】每 20 tick 一次就够：它只在「状态确实卡住」时才产出结论，
+        // 而卡住是一种持续状态，不需要每 tick 精查。放在 flushIngestBuffer 之后，
+        // 因为缓冲区转存成功可能让某些项恢复可执行，不该在这一 tick 内被判孤儿。
+        if (this.level != null && this.level.getGameTime() % 20 == 0) {
+            tickOrphanDiagnosis();
+            // 自动研究：把「现在可买且还没买」的节点补进队列。
+            //
+            // 放在诊断**之后**：诊断可能把某个卡住的单转成孤儿（释放前不需要动作），
+            // 而自动研究会读队列状态。先处理异常再生长，语义更清楚 ——
+            // 反过来会让「刚补进去的节点」立刻参与这一轮诊断，多一次无意义的遍历。
+            tickAutoResearch();
+            // 队列调度：算一轮、执行一个动作。
+            //
+            // 放在自动研究**之后**：同一 tick 里刚补进来的节点可以立刻参与求值，
+            // 玩家不必多等一秒。顺序反过来只是让新项晚一轮，但会让
+            // 「自动研究加完了却不见动静」看起来像卡住。
+            tickUpgradeQueue();
+            // 队列状态同步：仅当可见内容真的变了才发包（裁决 1）。
+            //
+            // 放在调度**之后**：调度可能刚执行了 Execute/Remove 而改变了队列，
+            // 同步应当反映执行后的状态，而不是执行前的。
+            syncQueueIfChanged(false);
+        }
 
         // 每 tick 取一次 config 快照（只取非输出侧字段：联系度映射、追随、吞吐基线）。
         // M2-059 Step 3a：不再经 applyEffects 折算——输出侧全部由因子承载。
@@ -1039,6 +1885,21 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 是 AE2 完全不认识的「这单是给哪个队列项的」，必须我们记。
         // 没有这张单时不写键（新档 / 从没合成过），保持零字节产生。
         this.craftingRequester.saveToTag(tag);
+
+        // ---- 自动升级队列 ----
+        //
+        // 队列是**玩家排的计划表**，不属于任何一个终端（终端可能丢失、可能有多把、
+        // 可能跨维度），所以它跟核心一起落盘。
+        //
+        // 【为什么本轮才补】在此之前 upgradeQueue 从未进过 NBT —— 重启即丢。
+        // 那等于「每次开服都要重排」，而自动研究与队列调度的全部工作
+        // 都会在服务器重启后静默归零。
+        //
+        // 复用 CoreCraftingRequester 的 CompoundTagNode 适配器（见 wrap 的注释）：
+        // 两份 TagNode 实现迟早在「缺键/类型不符」上漂移。
+        dev.voidcore.upgrade.queue.UpgradeQueueCodec.encode(
+                dev.voidcore.upgrade.queue.craft.CoreCraftingRequester.wrap(tag),
+                this.upgradeQueue);
     }
 
     @Override
@@ -1110,6 +1971,45 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 且 nexus 关联不持久化），但它仍占用活动槽，所以调度器不会重复提交。
         // 真正的结论由 AE2 在网格重连后通过 jobStateChange 给出。
         this.craftingRequester.restoreFromTag(tag);
+
+        // ---- 自动升级队列（放在合成单恢复之后）----
+        //
+        // 顺序理由：合成单恢复会重建「某个队列项正在合成」这一事实，
+        // 而队列恢复决定「还有哪些项待办」。先恢复单、再恢复队列，
+        // 让「活动单对应的那一行」在队列里找到位置时已经存在 ——
+        // 反过来则会在头几 tick 出现「有一单在跑，但队列里查不到它属于哪一项」。
+        //
+        // 不恢复 pendingRemoval（运行期事实，见 UpgradeQueue#restore 的注释）。
+        java.util.List<String> droppedQueueEntries = new java.util.ArrayList<>();
+        int restoredQueue = dev.voidcore.upgrade.queue.UpgradeQueueCodec.decodeInto(
+                dev.voidcore.upgrade.queue.craft.CoreCraftingRequester.wrap(tag),
+                this.upgradeQueue,
+                droppedQueueEntries);
+        for (String reason : droppedQueueEntries) {
+            VoidCore.LOGGER.warn("[voidcore] {}", reason);
+        }
+        if (restoredQueue > 0) {
+            VoidCore.LOGGER.debug("[voidcore] 队列已恢复 {} 项", restoredQueue);
+        }
+
+        // ---- 重启之后「待移除」标记的去向（刻意不重建）----
+        //
+        // pendingRemoval 不落盘（它是运行期事实）。所以重启后可能出现这种状态：
+        // 玩家删过一项 → 标记丢失 → 队列项还在 → 活动单被恢复成 UNKNOWN 占着槽。
+        //
+        // 【为什么**不**在恢复时把它重建成「待移除」】
+        // 那样做看起来更「记得住玩家意图」，但它有一个更坏的失败模式：
+        // 若那张单最终被判成 ORPHANED（等人工处理，可能永远等不到），
+        // 队列项就会**永久停在待移除**——玩家既删不掉它，也没有任何命令能解开，
+        // 只能手动改存档。而 pendingRemoval 一旦存在，remove()/removeByPlayer()
+        // 都会被拒绝（那是两段式的核心保护，不能为这种情况开口子）。
+        //
+        // 正确的恢复方式是**让玩家再说一次**：他再执行一次 queue remove，
+        // 命令层会看到活动单仍在，于是重新标记待移除 —— 意图被如实重放，
+        // 而不是由一个猜测性重建来代表。
+        //
+        // 代价是玩家可能发现「我删过的项又回来了」。但那最多是一次重复操作，
+        // 而永久卡死的项是不可恢复的。两害相权，选择可重复操作的那一侧。
     }
 
     /**
@@ -1603,6 +2503,26 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     }
 
     /**
+     * 当前时代等级（供队列上下文复用<b>同一套</b>推算）。
+     *
+     * <p><b>为什么必须公开这一个数</b>：{@code CoreQueueContext} 需要包一份
+     * {@code UpgradePlayerState} 去问判定器「这个节点能不能买」，而那份状态里的
+     * {@code era} 必须与购买时用的完全一致。若让上下文自己再算一遍，
+     * 就会出现「队列认为前置/时代都满足、点下去被闸门拒」—— 两份推算迟早漂移。</p>
+     *
+     * <p>快照缺失时返回 {@link UpgradePlayerState#FIRST_ERA}：那时
+     * {@code globalPause()} 已经返回 {@code SNAPSHOT_NOT_READY} 整队挂起，
+     * 本值不会被真正使用，给一个保守的初始时代即可。</p>
+     */
+    public int currentEraRank() {
+        UpgradeTreeSnapshot snapshot = ServerUpgradeAccess.snapshot();
+        if (snapshot == null) {
+            return UpgradePlayerState.FIRST_ERA;
+        }
+        return computeEra(snapshot, state0(stringKeyedLevels()));
+    }
+
+    /**
      * 把「节点 id → 等级」映射包成状态视图，<b>仅用于时代推算</b>（其时参数此刻无意义）。
      *
      * <p>单独抽出来是为了让 {@link #computeEra} 的入参只有一个「能查等级」的东西 ——
@@ -1611,6 +2531,28 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      */
     private static UpgradePlayerState state0(Map<String, Integer> levels) {
         return UpgradePlayerState.of(levels, UpgradePlayerState.FIRST_ERA);
+    }
+
+    /**
+     * 把 {@link UpgradeLevels} 的 {@code Map<ResourceLocation, Integer>} 转成
+     * {@link UpgradePlayerState} 期望的 {@code Map<String, Integer>}。
+     *
+     * <p><b>为什么需要这层转换</b>：等级表在 M2 重构后以 {@link ResourceLocation} 为键
+     * （这样节点表怎么排序都不影响已存等级），而 {@code UpgradePlayerState}
+     * 与 {@code UpgradeUnlockEvaluator} 仍然按裸字符串 id 判定 ——
+     * 那是为了让它留在零 MC 依赖的测试源集里。</p>
+     *
+     * <p><b>为什么用 {@code path()} 而不是 {@code toString()}</b>：
+     * {@code NodeIds.idOf} 给裸 id 加的是 {@code voidcore:} 命名空间，
+     * 而 {@code UpgradeNode.id()} 是裸 id（如 {@code capbr_1}）。
+     * 只取 {@code path()} 才能还原成判定器认得的那个字符串。
+     * 用 {@code toString()} 会得到 {@code voidcore:capbr_1}，
+     * 判定器会认为「一个节点都没拥有」，于是已经买过的节点被重复入队。</p>
+     */
+    private Map<String, Integer> stringKeyedLevels() {
+        // 转换实现已抽到 CoreQueueContext#toBareKeys —— 队列上下文与自动研究都要用同一份，
+        // 两处各写一遍正是「已买节点被重复入队」那类 bug 的来源。
+        return dev.voidcore.upgrade.queue.CoreQueueContext.toBareKeys(this.levels);
     }
 
     /**

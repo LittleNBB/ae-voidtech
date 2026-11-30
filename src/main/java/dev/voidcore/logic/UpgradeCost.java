@@ -39,10 +39,31 @@ public final class UpgradeCost {
     private final List<CostEntry> entries;
     private final List<ItemStack> preResolved;
 
-    /** 旧构造方式：已经展开好的 ItemStack 列表。 */
+    /** 旧构造方式：已经展开好的 ItemStack 列表。<b>同样会按物品聚合</b>（见 {@link #items()}）。 */
     public UpgradeCost(List<ItemStack> items) {
         this.entries = List.of();
-        this.preResolved = List.copyOf(items);
+        this.preResolved = List.copyOf(mergeByItem(items));
+    }
+
+    /**
+     * 把物品列表按 {@link Item} 聚合成「每个物品一条需求」。
+     *
+     * <p>两条构造路径（懒展开 / 预展开）必须走同一套聚合规则，
+     * 否则「从代码构造的成本」与「从数据包构造的成本」在重复物品上行为不一致 ——
+     * 那种不一致只在特定整合包里才暴露，极难排查。</p>
+     */
+    private static List<ItemStack> mergeByItem(List<ItemStack> items) {
+        java.util.Map<Item, Integer> merged = new java.util.LinkedHashMap<>();
+        for (ItemStack stack : items) {
+            if (stack == null || stack.isEmpty()) {
+                continue;
+            }
+            long sum = (long) merged.getOrDefault(stack.getItem(), 0) + stack.getCount();
+            merged.put(stack.getItem(), (int) Math.min(Integer.MAX_VALUE, sum));
+        }
+        List<ItemStack> out = new ArrayList<>(merged.size());
+        merged.forEach((item, count) -> out.add(new ItemStack(item, count)));
+        return out;
     }
 
     private UpgradeCost(List<CostEntry> entries, boolean lazy) {
@@ -70,30 +91,49 @@ public final class UpgradeCost {
     }
 
     /**
-     * 展开后的物品列表。
+     * 展开后的物品列表，<b>同一物品已聚合成一条</b>。
      *
      * <p><b>每次调用都会重新展开标签</b>，所以不要在热路径上反复调用
      * （支付路径每级只调一次，可以接受）。</p>
      *
-     * <p><b>标签展开为空时返回一条「不可满足」的占位项</b>：调用方会因库存不足
-     * 而支付失败。这比返回空列表安全 —— 空列表等于「免费升级」。</p>
+     * <p><b>标签展开为空时返回空列表</b>：调用方会因库存不足而支付失败。
+     * 这比返回空列表安全 —— 空列表等于「免费升级」。见 {@link #unusable()}。</p>
+     *
+     * <h2>为什么必须聚合（阶段 3 / M-2B-3）</h2>
+     * <p>标签展开会产出多个 {@code ItemStack}，而**不同成本项可能展开出同一个物品**。
+     * 例如某个节点同时要 {@code c:gems/diamond ×40} 和 {@code minecraft:diamond ×10}，
+     * 或者两个 tag 在整合包里存在交集。</p>
+     *
+     * <p>不聚合的后果是<b>静默的账目错误</b>：</p>
+     * <ul>
+     *   <li>预检阶段对每个 {@code ItemStack} 单独 {@code SIMULATE(10)} ——
+     *       库存 40 时两次都通过，于是认为「够付 50」，**实际不够**；</li>
+     *   <li>扣款阶段第一次扣走 40，第二次只扣到 0，于是<b>部分扣款</b>，
+     *       触发回滚，玩家看到「材料不足」但库存已被动过（回滚可能失败）。</li>
+     * </ul>
+     *
+     * <p>聚合之后，「这个物品总共要多少」是一个数，预检和扣款都只需要问一次。</p>
+     *
+     * <p><b>聚合是按物品身份（{@code Item}）而非 {@code ItemStack.equals}</b>：
+     * 不同 count 的同一个物品必须合并；而带 NBT 组件差异的物品在本模组里不出现
+     * （成本只声明 item 或 tag，不带组件），所以不需要更细的键。</p>
      */
     public List<ItemStack> items() {
         if (preResolved != null) {
-            return preResolved;
+            return preResolved;   // 构造时已聚合
         }
-        List<ItemStack> out = new ArrayList<>(entries.size());
+        List<ItemStack> raw = new ArrayList<>(entries.size());
         for (CostEntry entry : entries) {
             List<ItemStack> expanded = expandOne(entry);
             if (expanded.isEmpty()) {
                 // 标签为空/未定义 → 无法支付。返回空列表会让整单「零需求」而成功，
-                // 所以这里保持空，由 isEmpty() 之外的调用方按「不足」处理。
+                // 所以这里保持空，由调用方按「不足」处理。
                 // 但为了不误判成免费，整张表要标记不可用 —— 见 unusable()。
                 return List.of();
             }
-            out.addAll(expanded);
+            raw.addAll(expanded);
         }
-        return List.copyOf(out);
+        return List.copyOf(mergeByItem(raw));
     }
 
     /**

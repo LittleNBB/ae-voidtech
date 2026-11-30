@@ -62,6 +62,33 @@ public final class VoidPalette {
     }
 
     /**
+     * 加高的物品格：同一套 AE 配方，只把填充区纵向拉伸（队列面板用）。
+     *
+     * <p><b>为什么不给 {@link #drawSlot} 加一个高度参数</b>：它现在被 37 个槽位
+     * （卡槽 + 36 个背包格）共用，而那些槽位的 16×15 填充是逐像素对过 AE 源码的规格。
+     * 加参数会让调用方有可能传错高度，而「某一格比别的格高 1px」这种偏差
+     * 肉眼几乎看不出、却会让整个面板显得不齐。独立方法保住原配方的不可变性。</p>
+     *
+     * <p><b>沿用哪三条比值</b>（与 {@link #drawSlot} 逐项对应）：</p>
+     * <ul>
+     *   <li>高光跨 <b>18</b>、画在 {@code top-1}；</li>
+     *   <li>内凹跨 <b>16</b>、画在 {@code top}；</li>
+     *   <li>填充跨 <b>16</b>，高度 = 总高 - 2（扣掉高光与内凹各 1px）。</li>
+     * </ul>
+     * <p>所以「18 宽 / 16 内容宽 / top-1 起高光」这三条不变量在任何高度下都成立，
+     * 队列行与物品格并排时上沿仍然对齐。</p>
+     *
+     * @param height 整格总高（含高光与内凹）。小于 3 时按 3 处理 ——
+     *               低于这个高度就没有可填充区，画出来是一条线。
+     */
+    public static void drawSlotTall(GuiGraphics g, int left, int top, int height) {
+        final int h = Math.max(3, height);
+        g.fill(left, top - 1, left + 18, top, VoidPalette.HIGHLIGHT);        // ① 高光 18×1
+        g.fill(left, top, left + 16, top + 1, VoidPalette.INNER);            // ② 内凹 16×1
+        g.fill(left, top + 1, left + 16, top + h - 1, VoidPalette.SLOT);     // ③ 填充 16×(h-2)
+    }
+
+    /**
      * 卡槽底板：复刻 AE 的 {@code UpgradesPanel} 28×28 面板（契约 §5）。
      *
      * <p>尺寸来源（{@code UpgradesPanel.java:98-104}，1 个槽时）：

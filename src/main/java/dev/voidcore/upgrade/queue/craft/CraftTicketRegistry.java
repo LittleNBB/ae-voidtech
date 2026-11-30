@@ -77,6 +77,78 @@ public final class CraftTicketRegistry {
     private boolean hasActive;
 
     /**
+     * 「当前 Grid / 服务生命周期内，恢复流程已完成」。
+     *
+     * <p><b>⚠ 它不是一个永久事实。</b>它回答的是「<b>这一轮</b>生命周期里，
+     * 我们从落盘数据恢复过合成单」，而不是「这个核心曾经恢复过」。
+     * 所以网格重建、chunk 卸载、服务重新注册之后必须 {@link #invalidateRecovery()}
+     * 复位 —— 那些时刻之后 AE2 侧会重新走一遍 {@code addNode → getRequestedJobs}，
+     * 旧的「已完成」结论不再有意义。</p>
+     *
+     * <p>它是 {@code diagnoseOrphans} 第三条前置条件的可观测载体
+     * （另外两条是「网格可用」与「服务已注册」，由 MC 侧判断）。
+     * 没有它，「恢复流程已执行」就只能靠人肉约定，而约定会在某次重构里悄悄消失。</p>
+     *
+     * <p><b>为什么必须在真实恢复之后才置真</b>：它的唯一用途是让孤儿诊断成立。
+     * 若在 {@code create()} 刚跑完就置真，那诊断的前置条件就变成恒真 ——
+     * 等于把「三条安全门」削成两条，而这正是它要防的事。</p>
+     */
+    private boolean recoveryCompleted;
+
+    /**
+     * 判定孤儿前，一个 {@code UNKNOWN} 单需要被连续观测多少次。
+     *
+     * <p><b>D18（2026-12-02 裁决）的核心参数</b>：恢复策略改为「可用性优先」后，
+     * 不再要求原单必须无损恢复，而改成「有限等待 + 重试探测」。这个数字就是「有限」的量化。</p>
+     *
+     * <p>为什么需要它：旧实现只要三前提成立就<b>立刻</b>把 UNKNOWN 判成孤儿。
+     * 但三前提成立 ≠ 任务真的没了 —— 它只说明「我们这边准备好了」。
+     * AE2 的 CPU 侧恢复时机不受我们控制（{@code ExecutingCraftingJob} 由多方块计算触发），
+     * 可能比我们晚若干 tick。立刻判孤儿等于不给它机会。</p>
+     *
+     * <p>为什么是 20：诊断本身每 20 tick 跑一次，20 次 ≈ 400 tick ≈ 20 秒。
+     * 这是一个「玩家能接受地等一下」的量级，同时比任何合理的 CPU 恢复延迟都长得多。</p>
+     *
+     * <p><b>它不改变三条底线</b>：超限后仍只是转 ORPHANED（隔离，不是放弃），
+     * 活动槽继续占着，绝不自动重提新单。</p>
+     */
+    public static final int DEFAULT_REQUIRED_PROBES = 20;
+
+    /**
+     * 每个 {@code UNKNOWN} 单已被连续观测的次数（craftId → 次数）。
+     *
+     * <p>只对 {@code UNKNOWN} 有意义：其他状态要么还在正常跑（不该计数），
+     * 要么已经终局（计数该清掉）。</p>
+     *
+     * <p><b>何时清除</b>：单被 retire / 被人工确认 / 变成非 UNKNOWN 状态时。
+     * 不清会有一个隐蔽后果 —— 同一个 craftId 若因某种原因重新回到 UNKNOWN，
+     * 会带着上次的计数立刻被判孤儿，等于跳过了等待。</p>
+     */
+    private final Map<UUID, Integer> unknownProbes = new LinkedHashMap<>();
+
+    /** 判定孤儿所需的观测次数（见 {@link #DEFAULT_REQUIRED_PROBES}）。 */
+    private final int requiredProbes;
+
+    public CraftTicketRegistry() {
+        this(DEFAULT_REQUIRED_PROBES);
+    }
+
+    /**
+     * 指定判定孤儿所需的观测次数。
+     *
+     * <p><b>只给测试用</b>：生产路径一律走无参构造（20 次）。
+     * 测试需要「立刻判定」时传 1，避免为了测一个状态转移而循环 20 次。</p>
+     */
+    public CraftTicketRegistry(int requiredProbes) {
+        if (requiredProbes < 1) {
+            throw new IllegalArgumentException(
+                    "requiredProbes 必须 >= 1（0 会让 UNKNOWN 永远无法升级，"
+                            + "那正是 D18 要避免的「永久卡死」）: " + requiredProbes);
+        }
+        this.requiredProbes = requiredProbes;
+    }
+
+    /**
      * 当前是否已有活动单占用着槽位。
      *
      * <p>「活动」的口径是 {@link CraftTicket#occupiesSlot()}：状态为
@@ -113,15 +185,40 @@ public final class CraftTicketRegistry {
     /**
      * 是否允许向 AE2 提交**新的**合成单。
      *
-     * <p>两道独立闸门，任一关闭即拒绝：</p>
+     * <p>三道独立闸门，任一关闭即拒绝：</p>
      * <ol>
      *   <li>{@link #SUBMIT_GATE_OPEN}（阶段 2A 恒 {@code false}）；</li>
-     *   <li>没有活动单（串行策略）。</li>
+     *   <li>没有活动单（串行策略）；</li>
+     *   <li><b>产物缓冲区为空</b>（D18 新增）。</li>
      * </ol>
      *
-     * <p><b>调用方必须检查本方法，并且不得自己复制这两条判断</b> ——
+     * <p><b>第 3 条为什么必要</b>：缓冲区里是「已经到手但还没转存进网」的产物。
+     * 若此刻提交新单，新单的产物会和旧产物混在一起，而缓冲区按 itemId 聚合、
+     * <b>不记录归属</b>——一旦混了，就再也说不清哪件属于哪一单。</p>
+     *
+     * <p>这也直接服务于 D18 底线 3（「产物交付必须尽量避免重复，无法保证时明确提示」）：
+     * 与其在混账之后提示玩家，不如在混账之前拒绝提交。</p>
+     *
+     * <p><b>调用方必须检查本方法，并且不得自己复制这三条判断</b> ——
      * 复制出去就会有两个真相，而「以为可以提交」的代价是同时跑两单、两条账改同一份库存。</p>
+     *
+     * @param ingestBufferEmpty 产物缓冲区是否为空（由 MC 侧传入 —— 本类是纯 JDK 层，
+     *                          拿不到 {@code CraftIngestBuffer} 实例）
      */
+    public boolean canAcceptSubmission(boolean ingestBufferEmpty) {
+        return SUBMIT_GATE_OPEN && !hasActive && ingestBufferEmpty;
+    }
+
+    /**
+     * 旧签名：<b>不带缓冲区检查</b>，仅用于不需要关心产物的场景（如纯状态查询）。
+     *
+     * <p><b>真实提交路径不得使用本方法</b> —— 它会放过「缓冲区还有未转存产物」的情况。
+     * 保留它只是为了让既有的诊断/测试代码不必全部改动；
+     * 生产路径请用 {@link #canAcceptSubmission(boolean)}。</p>
+     *
+     * @deprecated 用 {@link #canAcceptSubmission(boolean)}，显式传入缓冲区状态
+     */
+    @Deprecated
     public boolean canAcceptSubmission() {
         return SUBMIT_GATE_OPEN && !hasActive;
     }
@@ -256,6 +353,9 @@ public final class CraftTicketRegistry {
             return false;
         }
         tickets.put(craftId, current.withState(newState));
+        // 状态一变，连续观测就断了。不清会让计数跨状态累积 ——
+        // 详见 diagnoseOrphans 的「为什么必须连续」。
+        unknownProbes.remove(craftId);
         recomputeActive();
         return true;
     }
@@ -274,6 +374,14 @@ public final class CraftTicketRegistry {
      * 把「还没轮到」判成孤儿，等于给玩家一个假的告警，还可能诱发他去做
      * 一次并不必要的「确认孤儿」高风险操作。</p>
      *
+     * <p><b>D18 改动（2026-12-02）</b>：不再「三前提成立就立刻判孤儿」，
+     * 改为「连续观测满 {@link #requiredProbes} 次才判」。理由与参数选择见
+     * {@link #DEFAULT_REQUIRED_PROBES}。超限前只是<b>累积计数</b>，不改任何状态。</p>
+     *
+     * <p><b>为什么必须「连续」</b>：若中途某次该单不再是 UNKNOWN（例如 AE2 迟到的回调
+     * 把它推进成 DONE），计数必须清零。否则「曾经等过 19 次」会跨状态累积，
+     * 下次再回到 UNKNOWN 时第 20 次立刻判死 —— 那不是等待，那是一次性的倒计时。</p>
+     *
      * @param preconditionsMet 诊断前提是否全部满足（网格可用 + 服务已注册 + 恢复已执行）
      * @return 本次被新标记为孤儿的单（空 = 什么都没做）
      */
@@ -281,20 +389,48 @@ public final class CraftTicketRegistry {
         if (!preconditionsMet) {
             return List.of();   // 前提不足：保持 UNKNOWN，绝不据此判孤儿
         }
+
+        // 先清掉「已不再是 UNKNOWN」的单的计数：连续观测的前提是状态一直没变。
+        unknownProbes.keySet().removeIf(craftId -> {
+            CraftTicket t = tickets.get(craftId);
+            return t == null || t.state() != CraftTicketState.UNKNOWN;
+        });
+
         List<CraftTicket> newlyOrphaned = new ArrayList<>();
         for (Map.Entry<UUID, CraftTicket> e : List.copyOf(tickets.entrySet())) {
             CraftTicket t = e.getValue();
             if (t.state() != CraftTicketState.UNKNOWN) {
                 continue;   // 只在 UNKNOWN 上升级：SUBMITTED/CANCEL_REQUESTED 还在等回调
             }
+            int probes = unknownProbes.merge(e.getKey(), 1, Integer::sum);
+            if (probes < requiredProbes) {
+                // 还没等够：累积计数，不动状态。这是「有限等待」的核心 ——
+                // 不是不给它机会，也不是无限等下去。
+                continue;
+            }
             CraftTicket orphaned = t.withState(CraftTicketState.ORPHANED);
             tickets.put(e.getKey(), orphaned);
             newlyOrphaned.add(orphaned);
+            unknownProbes.remove(e.getKey());   // 已转孤儿：计数使命结束
         }
         if (!newlyOrphaned.isEmpty()) {
             recomputeActive();
         }
         return List.copyOf(newlyOrphaned);
+    }
+
+    /**
+     * 某个 UNKNOWN 单当前的连续观测次数（诊断命令显示进度用）。
+     *
+     * @return 尚未计入时返回 0
+     */
+    public int probesOf(UUID craftId) {
+        return unknownProbes.getOrDefault(craftId, 0);
+    }
+
+    /** 判定孤儿所需的观测次数（诊断命令显示「x / N」用）。 */
+    public int requiredProbes() {
+        return requiredProbes;
     }
 
     /**
@@ -323,6 +459,7 @@ public final class CraftTicketRegistry {
             return null;
         }
         tickets.remove(craftId);
+        unknownProbes.remove(craftId);   // 单已不在表里，计数必须一起清
         recomputeActive();
         return current;
     }
@@ -356,6 +493,36 @@ public final class CraftTicketRegistry {
     }
 
     /**
+     * 这个节点是否<b>正是</b>当前活动单的归属项。
+     *
+     * <p><b>为什么按 nodeId 查而不是让调用方拿 activeTicket() 自己比</b>：
+     * 「哪个队列项在被合成」这件事只能有一个答案。若调用点各自写
+     * {@code activeTicket().nodeId().equals(...)}，某处忘了判 null 就会 NPE，
+     * 而 NPE 会发生在 tick 或命令处理里，堆栈指不到任何有用的地方。</p>
+     *
+     * <p><b>判定依据是 {@link CraftTicket#occupiesSlot()} 而不是状态枚举</b>：
+     * 只判「正在合成」会漏掉 {@code CANCEL_REQUESTED}（已请求取消、等权威回调）、
+     * {@code UNKNOWN}（重启恢复后等结论）与 {@code ORPHANED}（等人工处理）。
+     * 这几种都占着活动槽，都意味着「这一项的账还没结」，因此都不能直接删队列项。</p>
+     *
+     * <p>活动槽全局至多一个（串行策略），所以最多命中一张单。</p>
+     *
+     * @param nodeId 队列项节点 id（{@code null} 返回 {@code null}）
+     * @return 占槽且归属该节点的单；没有则 {@code null}
+     */
+    @Nullable
+    public CraftTicket activeTicketFor(@Nullable String nodeId) {
+        if (nodeId == null) {
+            return null;
+        }
+        CraftTicket active = activeTicket();
+        if (active == null) {
+            return null;   // activeTicket() 已保证 occupiesSlot()
+        }
+        return nodeId.equals(active.nodeId()) ? active : null;
+    }
+
+    /**
      * AE2 侧已确认终局后，把这张单从登记表里移除。
      *
      * <p>只在 {@link CraftTicketState#isTerminal()} 时允许移除：否则会出现
@@ -376,6 +543,7 @@ public final class CraftTicketRegistry {
             return false;   // 还活着 / 状态未知：不许移除
         }
         tickets.remove(craftId);
+        unknownProbes.remove(craftId);   // 单已终局移除，计数使命结束
         recomputeActive();
         return true;
     }
@@ -385,10 +553,49 @@ public final class CraftTicketRegistry {
         return List.copyOf(tickets.values());
     }
 
+    /**
+     * 标记「本轮生命周期的恢复流程已完成」。
+     *
+     * <p><b>调用入口只有一个：{@code CoreCraftingRequester#onGridReadyAndClaimed()}。</b>
+     * 该方法在 {@code create()} 返回后调用，那一刻 AE2 已通过
+     * {@code CraftingService#addNode → getRequestedJobs()} 认领过我们的 link
+     * （调用链已逐步核验，见那边的 javadoc）。</p>
+     *
+     * <p><b>刻意不暴露给 BE 或命令层</b>：这个标记只是一个 boolean，
+     * 任何持有注册表的人都能把它置真 —— 而置真的后果是「孤儿诊断的三条前提被削成两条」。
+     * 把生命周期判断留在 requester 里、这里只留一个受控写入口，
+     * 是为了让「谁在什么证据下认为 AE2 已认领」这件事只有一个答案。
+     * 裁决原文：「收敛调用入口不等于把生命周期判断也藏进一个无法审计的 boolean setter。
+     * 调用点必须清楚表达它为什么知道 AE2 已完成认领。」</p>
+     *
+     * <p>幂等：重复调用没有副作用。</p>
+     */
+    public void markRecoveryCompleted() {
+        recoveryCompleted = true;
+    }
+
+    /**
+     * 作废「恢复已完成」标记。**必须**在网格重建 / chunk 卸载 / 服务重新注册时调用。
+     *
+     * <p>理由见 {@link #recoveryCompleted}：那个标记只在同一轮生命周期内有效。
+     * 忘一次复位，孤儿诊断就会在一个其实还没恢复的核上通过前置条件。</p>
+     */
+    public void invalidateRecovery() {
+        recoveryCompleted = false;
+    }
+
+    /** 本轮生命周期内恢复是否已完成（{@code diagnoseOrphans} 的第三条前提）。 */
+    public boolean isRecoveryCompleted() {
+        return recoveryCompleted;
+    }
+
     /** 清空（服务器停止 / 世界卸载时用；正常路径靠 {@link #retire}）。 */
     public void clear() {
         tickets.clear();
+        unknownProbes.clear();
         hasActive = false;
+        // 连同生命周期标记一起清：世界卸载之后这一轮就结束了。
+        recoveryCompleted = false;
     }
 
     /** 供日志：一行描述当前活动单，或「无」。 */

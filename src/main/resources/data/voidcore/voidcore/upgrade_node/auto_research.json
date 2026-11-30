@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "layer": 3,
+  "kind": "system",
+  "role": "junction",
+  "pacing": "minor_unlock",
+  "category": "convenience",
+  "enabled": true,
+  "note": "自动研究：解锁系统自动把可购买的升级排入队列（机制节点）",
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 16
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "con_2"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

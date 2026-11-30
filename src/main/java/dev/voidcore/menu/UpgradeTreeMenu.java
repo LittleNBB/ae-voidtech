@@ -310,6 +310,22 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
         // 数据槽一次性全部登记：vanilla 按 data.getCount() 建 DataSlot，
         // 我们已断言它等于 DATA_COUNT，所以客户端的下标与服务端逐一对应。
         this.addDataSlots(data);
+
+        // ---- 阶段 2B-C：记录「玩家最近一次有效操作的核心」 ----
+        //
+        // 为什么在这里记：这是**唯一**同时握有 core + terminalPos + side + 玩家 的地方，
+        // 且它只在服务端跑（客户端构造器传 core = null）。管理命令需要这份绑定，
+        // 但它们执行时菜单通常已经关了 —— 所以记录之后不在关窗时清除。
+        //
+        // 只在 core 与 side 都非 null 时记：缺任一项说明这次开窗本来就没建立完整绑定，
+        // 记下来会让命令拿到一个"看起来有、实际不可校验"的核心。
+        if (this.core != null && this.side != null && playerInventory != null
+                && playerInventory.player instanceof net.minecraft.server.level.ServerPlayer sp
+                && sp.level() != null) {
+            dev.voidcore.upgrade.queue.craft.CoreAccessService.get().record(
+                    sp, this.core, this.terminalPos, this.side,
+                    sp.level().getGameTime());
+        }
     }
 
     // ---- 数据访问（GUI 用）----------------------------------------------------------------

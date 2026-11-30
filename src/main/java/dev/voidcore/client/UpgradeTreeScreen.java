@@ -130,6 +130,16 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
     /** 底部提示行占用的高度。 */
     private static final int FOOTER_H = 12;
 
+    /**
+     * 自动升级队列抽屉（AE 风格的底部面板）。
+     *
+     * <p><b>为什么是抽屉而不是右侧一栏</b>：面板宽度被
+     * {@code clamp(width - 12, 200, 420)} 限死最多 420px，切两栏后树画布
+     * 不足 200px，而树有 142 个节点需要横向展开。底部抽屉是同一个意图
+     * 在真实空间里的可行形态（详见 {@link QueuePanel} 类注释）。</p>
+     */
+    private final QueuePanel queuePanel = new QueuePanel();
+
     // ---- 树空间度量（世界单位；乘 zoom 后才是像素）---------------------------------------
 
     /** 层间距：每层 44 个世界单位。层号越大越靠上（{@code worldY} 为负）。 */
@@ -143,20 +153,27 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
 
     // ---- 缩放 ---------------------------------------------------------------------------
 
-    /** 最小 / 最大缩放（玩家手动滚轮的范围）。 */
-    private static final float MIN_ZOOM = 0.5F;
-    private static final float MAX_ZOOM = 2.0F;
-
     /**
-     * 自动适配缩放的下限。
+     * 缩放下限 —— <b>自动适配与手动滚轮共用同一个值</b>。
      *
-     * <p>比手动缩放的 {@link #MIN_ZOOM} 更低：整棵 134 节点的树要一屏看全，
-     * 0.5 根本不够。但也不能无限低 —— 节点上的首字在 0.1x 时完全没法辨认。
-     * 这个值是「概览可行」与「文字可辨」的折中；</p>
+     * <h2>为什么必须共用一个常量（曾经是两个，后果是「一滚就跳」）</h2>
+     * <p>早期有两个常量：手动 {@code MIN_ZOOM = 0.5}、自动适配 {@code FIT_MIN_ZOOM = 0.12}。
+     * 于是打开界面时 {@code centerOnTree} 把 143 节点的树压到 0.34x 才装得下，
+     * 但玩家一滚轮，{@link #zoomAt} 把它夹到 {@code ≥ 0.5} —— <b>视图瞬间放大 47%</b>，
+     * 而且再也缩不回 0.34（滚轮下限就是 0.5）。玩家看到的是「进来看 0.34，
+     * 滚一下就变 0.50 且回不去了」。</p>
      *
-     * <p>⚠ 它是<b>测试值</b>，需要按实际观感调（配合节点半径一起看）。</p>
+     * <p>根因不是滚轮写错了，而是<b>「视图当前所处的缩放」必须永远落在「滚轮能到达的区间」内</b>
+     * —— 这是任何缩放控件的不变量。自动适配是<b>设置</b>缩放的另一条写入路径，
+     * 它写了滚轮区间外的值，就等于制造了一个滚轮无法复现也无法回归的状态。
+     * 两条写入路径共用一个下限，不变量就恒成立。</p>
+     *
+     * <p>下限放到 0.12 而不是 0.5：整棵 143 节点的树要一屏看全，0.5 装不下。
+     * 也不能无限低 —— 节点上的字在 0.1x 时无法辨认。这个值是
+     * 「概览可行」与「文字可辨」的折中。</p>
      */
-    private static final float FIT_MIN_ZOOM = 0.12F;
+    private static final float MIN_ZOOM = 0.12F;
+    private static final float MAX_ZOOM = 2.0F;
 
     /** 自动适配时四周留白（像素）。 */
     private static final double FIT_MARGIN = 12.0D;
@@ -167,6 +184,9 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
 
     /** 左键的 button 值（{@code GLFW.GLFW_MOUSE_BUTTON_LEFT}；不引 GLFW 常量以免多一个依赖面）。 */
     private static final int MOUSE_LEFT = 0;
+
+    /** 右键：点节点 = 加入自动升级队列（见 {@code tryQueue}）。 */
+    private static final int MOUSE_RIGHT = 1;
 
     /** 当前缩放；0.5 ~ 2.0。 */
     private float zoom = 1.0F;
@@ -216,6 +236,24 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
     private boolean centered;
 
     /**
+     * 本帧要用的布局指纹（见 {@link dev.voidcore.upgrade.layout.TreeLayoutCache#key}）。
+     *
+     * <p>{@code null} = 还没投影过任何快照。它同时充当
+     * 「我正在等哪个指纹的布局结果」的凭据：{@link #syncLayout()} 拿着一份
+     * 指纹去 {@code peek}，指纹对不上就是「还没算好」，而不是「算错了」。</p>
+     */
+    @Nullable
+    private String layoutKey;
+
+    /**
+     * 上一次投影时用的规格表（与 {@link #layoutKey} 配套）。
+     *
+     * <p>必须留着：后台线程可能这一帧还没算完，下一帧要再次
+     * {@code request} 同一个指纹，就得把<b>同一份</b>输入再交出去。</p>
+     */
+    private List<dev.voidcore.upgrade.layout.TreeLayout.NodeSpec> layoutSpecs = List.of();
+
+    /**
      * 本帧悬停的节点（{@code null} = 没有）。
      *
      * <p>Phase 5 新增：{@link #drawHoverEdges} 要用它画跨层前置的虚线，
@@ -246,23 +284,33 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
         this.imageWidth = Mth.clamp(this.width - WINDOW_MARGIN, MIN_W, MAX_W);
         this.imageHeight = Mth.clamp(this.height - WINDOW_MARGIN, MIN_H, MAX_H);
         super.init();
+        // 投影同步做，求解丢后台（见 syncLayout 的注释）。首次打开时
+        // layout 为空 → 这一帧显示「布局中…」，下一次 render 命中后自动接上。
         this.syncLayout();
-        this.centered = false;
         this.centerOnTree();
     }
 
     // ---- 布局（⚠ 临时：layer 分层 + 同层 id 排序）-----------------------------------------
 
     /**
-     * 把快照里的节点排成树空间坐标。
+     * 把快照投影成布局输入，并<b>尽力</b>拿到对应的坐标。
      *
-     * <p><b>Phase 5：算法已搬到 {@link dev.voidcore.upgrade.layout.TreeLayout}</b>
-     * （纯 JDK，可单测、可被预览渲染复用）。本方法只做两件事：</p>
+     * <h2>为什么分成「投影」与「求解」两段</h2>
+     * <p>投影（{@link UpgradeNode} → {@link dev.voidcore.upgrade.layout.TreeLayout.NodeSpec}）
+     * 是百来次字段读取，微秒级，随便同步做；求解要跑模拟退火，<b>约 650 ms</b>。</p>
+     *
+     * <p>早期两段合在一起、每帧同步跑，于是 {@code init()} 里卡三秒多（见
+     * {@link dev.voidcore.upgrade.layout.TreeLayoutCache} 的类注释）。现在：</p>
      * <ol>
-     *   <li>把 {@link UpgradeNode} 投影成 {@link dev.voidcore.upgrade.layout.TreeLayout.NodeSpec}
-     *       （只取 id / layer / 前置 / 半径）；</li>
-     *   <li>把结果拷回本类的 {@code layout} / {@code drawOrder} / 包围盒。</li>
+     *   <li>投影永远同步做完 —— 它便宜，而且是「这棵树长什么样」的唯一真相；</li>
+     *   <li>用投影结果算指纹，去 {@link dev.voidcore.upgrade.layout.TreeLayoutCache} 取；</li>
+     *   <li><b>没取到就请求后台算，然后本帧直接返回</b>（{@code layout} 保持上一份 /
+     *       为空）。下一帧再取，直到命中。</li>
      * </ol>
+     *
+     * <p>取不到时不阻塞等待是<b>刻意的</b>：阻塞就等于把 650 ms 从后台搬回渲染线程，
+     * 一个字都没省。界面这几帧显示「布局中…」（见 {@link #blockedMessage}），
+     * 这比画面冻住但什么都不显示要诚实。</p>
      *
      * <h2>为什么不再用「同层按 id 字典序居中」</h2>
      * <p>那个临时方案有两个致命后果：横向位置与拓扑无关，于是
@@ -273,16 +321,18 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
      * <p><b>不承诺绝对零交叉</b>（那是 NP-hard）：优先级是
      * 节点不重叠 &gt; 分支可读 &gt; 交叉尽量少。布局确定性由 id 兜底保证。</p>
      */
-    private void buildLayout(List<UpgradeNode> nodes) {
-        // 槽位号 = 按 id 排序后的下标（与 ServerUpgradeAccess.all() 同一规则）。
-        // ⚠ 槽位号与「布局位置」是两件事：槽位号决定等级同步的下标，布局只决定坐标。
+    private void syncLayout() {
+        int version = ClientTreeState.changeVersion();
+        if (this.layoutBuilt && version == this.observedChangeVersion) {
+            return;
+        }
+        this.observedChangeVersion = version;
+        this.layoutBuilt = true;
+
+        // ---- 1. 投影（便宜，同步做）------------------------------------------------
+        List<UpgradeNode> nodes = ClientTreeState.snapshot().nodes();
         List<UpgradeNode> sortedById = new ArrayList<>(nodes);
         sortedById.sort(Comparator.comparing(UpgradeNode::id));
-
-        Map<String, Integer> slotById = new LinkedHashMap<>();
-        for (int i = 0; i < sortedById.size(); i++) {
-            slotById.put(sortedById.get(i).id(), i);
-        }
 
         List<dev.voidcore.upgrade.layout.TreeLayout.NodeSpec> specs =
                 new ArrayList<>(sortedById.size());
@@ -291,9 +341,50 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
                     node.id(), node.layer(), node.allPrereqIds(),
                     node.kind() == UpgradeNode.Kind.RULE ? RULE_RADIUS : NODE_RADIUS));
         }
+        this.layoutSpecs = List.copyOf(specs);
+        this.layoutNodes = List.copyOf(sortedById);
+        this.layoutKey = dev.voidcore.upgrade.layout.TreeLayoutCache.key(
+                this.layoutSpecs, LAYER_STEP, LANE_STEP);
 
+        // ---- 2. 求解（昂贵；命中缓存就用，否则请求后台）----------------------------
+        applyLayoutIfReady();
+    }
+
+    /**
+     * 缓存命中就把坐标拷进 {@link #layout}，否则请求后台计算。
+     *
+     * <p>{@code init()} 与每帧 {@link #render} 都会调它（后者负责「等后台算好」）。</p>
+     *
+     * <p><b>不持有任何一次性状态</b>：它每次都从 {@link #layoutKey} / {@link #layoutSpecs}
+     * 重新判断，所以「上一帧请求了但没算完」「算完了但还没装」「数据又变了导致指纹换代」
+     * 这几种情形都自然收敛，不需要额外的状态位。</p>
+     */
+    private void applyLayoutIfReady() {
+        if (this.layoutKey == null) {
+            return;
+        }
         dev.voidcore.upgrade.layout.TreeLayout.Result res =
-                dev.voidcore.upgrade.layout.TreeLayout.compute(specs, LAYER_STEP, LANE_STEP);
+                dev.voidcore.upgrade.layout.TreeLayoutCache.peek(this.layoutKey);
+        if (res == null) {
+            // 还没算好：请求（已在算则内部直接返回），本帧继续画旧布局 / 加载提示。
+            dev.voidcore.upgrade.layout.TreeLayoutCache.request(
+                    this.layoutKey, this.layoutSpecs, LAYER_STEP, LANE_STEP);
+            return;
+        }
+        // 同一份结果重复拷没有意义。用结果对象身份比对：缓存只留最近一份，
+        // 且每次重算都产生新对象，所以引用相同 ⟺ 内容相同，不会误判。
+        if (this.appliedResult == res) {
+            return;
+        }
+        this.appliedResult = res;
+
+        // 槽位号 = 按 id 排序后的下标（与 ServerUpgradeAccess.all() 同一规则）。
+        // ⚠ 槽位号与「布局位置」是两件事：槽位号决定等级同步的下标，布局只决定坐标。
+        List<UpgradeNode> sortedById = this.layoutNodes;
+        Map<String, Integer> slotById = new LinkedHashMap<>();
+        for (int i = 0; i < sortedById.size(); i++) {
+            slotById.put(sortedById.get(i).id(), i);
+        }
 
         Map<String, NodeView> views = new LinkedHashMap<>();
         List<NodeView> order = new ArrayList<>(sortedById.size());
@@ -311,7 +402,23 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
         this.boundsMaxX = res.maxX();
         this.boundsMinY = res.minY();
         this.boundsMaxY = res.maxY();
+        // 换了布局就要重新框一次视口（否则新树可能整个在视野外）。
+        this.centered = false;
     }
+
+    /** 已经装进 {@link #layout} 的那份结果（对象身份比对用；见 {@link #applyLayoutIfReady}）。 */
+    @Nullable
+    private dev.voidcore.upgrade.layout.TreeLayout.Result appliedResult;
+
+    /**
+     * 与 {@link #layoutKey} 同源的那份按 id 排序的节点表。
+     *
+     * <p>装布局时要用它算槽位号、按 id 反查 {@link UpgradeNode}，而那时
+     * {@code ClientTreeState} 的快照<b>可能已经被换掉了</b>（后台算完是异步的，
+     * 期间还收到同步包完全正常）。所以把当时那份节点表留着 ——
+     * 布局的坐标与它是配套的，用新快照的节点去配旧坐标会得到「节点顺序错乱」。</p>
+     */
+    private List<UpgradeNode> layoutNodes = List.of();
 
     /** 按 id 找节点（布局回填时用；节点数上百，建一次索引比线性查找划算）。 */
     private static UpgradeNode byId(List<UpgradeNode> sorted, String id) {
@@ -324,31 +431,14 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
     }
 
     /**
-     * 快照变了就重建布局（{@code /reload} 之后自觉跟上，不需要玩家关掉重开）。
-     *
-     * <p>用 {@link ClientTreeState#changeVersion()} 而不是每帧重排：树的形状只在数据变化时变，
-     * 玩家拖动/缩放时布局必须保持不变，否则「正在拖的图突然重排」。</p>
-     */
-    private void syncLayout() {
-        int version = ClientTreeState.changeVersion();
-        if (this.layoutBuilt && version == this.observedChangeVersion) {
-            return;
-        }
-        this.observedChangeVersion = version;
-        this.layoutBuilt = true;
-        buildLayout(ClientTreeState.snapshot().nodes());
-        this.centered = false;
-    }
-
-    /**
      * 把整棵树框进视口：<b>先算适配缩放，再居中</b>（只在首次布局 / 重建后调用，
      * 不覆盖玩家后来拖过的位置与缩放过的手感）。
      *
      * <h2>Phase 5：从「固定 0.5 下限 + 人工拖动」改成「自动适配」</h2>
-     * <p>节点从 9 个涨到 134 个之后，固定 {@code MIN_ZOOM=0.5} 根本框不下整棵树 ——
-     * 玩家最小只能缩到 0.5，还是看不全。现在的做法：
+     * <p>节点从 9 个涨到 143 个之后，固定下限根本框不下整棵树 ——
+     * 玩家最小只能缩到那个下限，还是看不全。现在的做法：
      * {@code zoom = min((W-2m)/treeW, (H-2m)/treeH)}，再夹到
-     * {@code [FIT_MIN_ZOOM, MAX_ZOOM]}。</p>
+     * {@code [MIN_ZOOM, MAX_ZOOM]}（与滚轮同一个下限，见 {@link #MIN_ZOOM}）。</p>
      *
      * <p><b>为什么还要有下限</b>（用户裁决）：一屏看全是<b>概览能力</b>，
      * 不代表概览时每个节点都必须清晰可读。若树极端宽高比导致缩放要低于下限，
@@ -364,7 +454,7 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
                         Map.of(), List.of(),
                         this.boundsMinX, this.boundsMaxX, this.boundsMinY, this.boundsMaxY),
                 viewRight() - viewLeft(), viewBottom() - viewTop(),
-                FIT_MARGIN, FIT_MIN_ZOOM, MAX_ZOOM);
+                FIT_MARGIN, MIN_ZOOM, MAX_ZOOM);
         this.zoom = fit;
 
         double worldCenterX = (this.boundsMinX + this.boundsMaxX) / 2.0D;
@@ -389,7 +479,33 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
     }
 
     private int viewBottom() {
-        return this.topPos + this.imageHeight - FOOTER_H;
+        // 队列抽屉展开时，视口底必须上移 —— 否则树的节点会画到抽屉底下，
+        // 而那看起来像「节点被面板切掉」而不是「面板占了空间」。
+        //
+        // 折叠时只让出 TITLE_H：标题栏始终可见，玩家才知道队列功能存在。
+        return this.topPos + this.imageHeight - FOOTER_H - queueDrawerHeight();
+    }
+
+    /**
+     * 队列抽屉的实际高度。
+     *
+     * <p><b>为什么夹到面板高度的一半</b>：面板最低 160px。若队列有 4 项，
+     * 抽屉要 12 + 4×22 + 10 = 110px，视口只剩 50px —— 树实际上看不见了。
+     * 而玩家的直觉是「我展开了队列，树被压扁」，不是「树消失了」。
+     * 夹取后抽屉可能少显示几行，{@code visibleRows} 会一致地处理。</p>
+     *
+     * <p><b>所有调用点必须用这个方法</b>（渲染 / 命中 / 视口收缩）：
+     * 三处各算一遍必然在某次改动后错位，而错位的表现是「点到了不对的行」。</p>
+     */
+    private int queueDrawerHeight() {
+        int max = Math.max(QueuePanel.TITLE_H, (this.imageHeight - HEADER_H - FOOTER_H) / 2);
+        return queuePanel.height(queueSize(), max);
+    }
+
+    /** 队列项数（供抽屉计算高度）。 */
+    private int queueSize() {
+        var snapshot = dev.voidcore.upgrade.client.ClientQueueState.snapshot();
+        return snapshot.items().size();
     }
 
     private double viewCenterX() {
@@ -457,6 +573,23 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
         // 原版 AbstractContainerScreen.mouseClicked 在「点在 GUI 内」时**总是返回 true**
         // （它要处理槽位点击与焦点），先调 super 会把每一次节点点击都吃掉，
         // 表现为「树能显示、怎么点都不买」。
+
+        // ---- ① 队列抽屉优先 ----
+        //
+        // 抽屉画在视口之下，而视口命中测试（inViewport）用的是缩小后的区域，
+        // 所以两者不会重叠。但抽屉**内部**的按钮必须比父类的槽位逻辑更早拿到事件。
+        if (button == MOUSE_LEFT) {
+            var snapshot = dev.voidcore.upgrade.client.ClientQueueState.snapshot();
+            int drawerH = queueDrawerHeight();
+            int drawerTop = this.topPos + this.imageHeight - FOOTER_H - drawerH;
+            var hit = queuePanel.hitAt(mouseX, mouseY, this.leftPos, drawerTop,
+                    this.imageWidth, drawerH, snapshot.items());
+            if (hit != null) {
+                handleQueueHit(hit);
+                return true;
+            }
+        }
+
         if (button == MOUSE_LEFT && this.treeVisible() && inViewport(mouseX, mouseY)) {
             NodeView hovered = nodeAt(mouseX, mouseY);
             if (hovered != null) {
@@ -470,7 +603,77 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
             this.lastDragY = mouseY;
             return true;
         }
+
+        // ---- ② 右键点节点 = 加入自动升级队列 ----
+        //
+        // 与左键「立即购买」并列的第二入口（用户裁决：两者必须独立）。
+        // 为什么用右键而不是「左键点两次」或「Alt+左键」：
+        //   · 左键连点会与既有购买路径冲突（双击本来就是常见误操作）；
+        //   · 组合键在没有提示的情况下玩家发现不了；
+        //   · 右键在「点节点」这个语境下是空的，不存在冲突。
+        if (button == MOUSE_RIGHT && this.treeVisible() && inViewport(mouseX, mouseY)) {
+            NodeView hovered = nodeAt(mouseX, mouseY);
+            if (hovered != null) {
+                this.tryQueue(hovered.node());
+                return true;
+            }
+        }
         return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    /**
+     * 处理队列抽屉里的点击。
+     *
+     * <h2>为什么只发包、不改本地状态（用户裁决：不做乐观更新）</h2>
+     * <p>每一类操作都要等服务端确认：</p>
+     * <ul>
+     *   <li>「移出队列」可能被拒绝 —— 那一项正在合成时服务端只会标记待移除；</li>
+     *   <li>「上移 / 下移」可能被拒绝 —— 已到边界或该项待移除；</li>
+     *   <li>加入队列可能被拒绝 —— 节点已购买、已在队列。</li>
+     * </ul>
+     * <p>若客户端先改显示，服务端拒绝后玩家会看到一个从未发生的状态，
+     * 而下一次同步包到达时它又跳回去 —— 那种「闪一下又变回来」比什么都不做更让人困惑。</p>
+     *
+     * <p>服务端在每次成功操作后都会重发同步包（{@code syncQueueToPlayer}），
+     * 所以「发包 → 等回包 → 界面更新」的延迟是一次网络往返，玩家感知不到。</p>
+     */
+    private void handleQueueHit(QueuePanel.Hit hit) {
+        var snapshot = dev.voidcore.upgrade.client.ClientTreeState.snapshot();
+        int generation = snapshot == null ? 0 : snapshot.generation();
+
+        switch (hit.kind()) {
+            case TOGGLE -> {
+                // 纯本地显示状态：不涉及任何权威数据，可以直接改。
+                queuePanel.setExpanded(!queuePanel.expanded());
+                // 展开后视口变小，树的居中基准变了 —— 重新框一次，
+                // 否则玩家会看到树被「挤」到一边。
+                this.centered = false;
+                this.centerOnTree();
+            }
+            case REMOVE -> {
+                net.neoforged.neoforge.network.PacketDistributor.sendToServer(
+                        new dev.voidcore.upgrade.net.QueueRemoveRequestPayload(
+                                generation,
+                                net.minecraft.resources.ResourceLocation
+                                        .fromNamespaceAndPath(
+                                                dev.voidcore.VoidCore.MODID, hit.nodeId())));
+            }
+            case RESUME -> {
+                // 只发包，不在本地改显示。服务端可能因权限/核心失效而拒绝，
+                // 那时面板上的 ⏸ 必须保持 —— 乐观更新会显示一个从未发生的状态。
+                net.neoforged.neoforge.network.PacketDistributor.sendToServer(
+                        new dev.voidcore.upgrade.net.QueueAutoResumeRequestPayload(generation));
+            }
+            case MOVE_UP, MOVE_DOWN -> {
+                net.neoforged.neoforge.network.PacketDistributor.sendToServer(
+                        new dev.voidcore.upgrade.net.QueueMoveRequestPayload(
+                                generation,
+                                net.minecraft.resources.ResourceLocation
+                                        .fromNamespaceAndPath(
+                                                dev.voidcore.VoidCore.MODID, hit.nodeId()),
+                                hit.delta()));
+            }
+        }
     }
 
     /** 拖动：只认「在空白处按下的左键」，节点上按下不会平移。 */
@@ -577,6 +780,42 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
         PacketDistributor.sendToServer(
                 new dev.voidcore.upgrade.net.UpgradeBuyRequestPayload(
                         generation, toResourceLocation(node.id()), expectedLevel));
+    }
+
+    /**
+     * 把节点<b>加入自动升级队列</b>（与「立即购买」是完全独立的操作）。
+     *
+     * <h2>为什么是独立方法而不是 {@link #tryBuy} 的一个分支</h2>
+     * <p>用户裁决明确：「立即购买不应该悄悄变成入队」。所以本方法
+     * <b>不读</b> {@code NodeState.isBuyable()}、<b>不发</b> {@code UpgradeBuyRequestPayload}、
+     * <b>不判</b>「材料够不够」—— 「加进队列」这个请求的意义就是「我先排着，等材料到了自己买」，
+     * 材料不够恰恰是它存在的理由。</p>
+     *
+     * <p>它与 {@code tryBuy} 共用同一个触发手势（左键点节点）是不可能的：
+     * 那样玩家无法表达「我要哪一个」。所以入口分开 ——
+     * <b>左键点节点 = 立即购买</b>（既有行为，未改），
+     * <b>右键点节点 = 加入队列</b>（新增）。</p>
+     *
+     * <h2>不做乐观更新</h2>
+     * <p>只发包。服务端可能拒绝（已购买 / 已在队列），那时界面不会有任何变化 ——
+     * 而错误的乐观更新会让玩家看到一个从未存在的队列项。</p>
+     */
+    private void tryQueue(UpgradeNode node) {
+        if (this.minecraft == null || this.minecraft.gameMode == null) {
+            return;
+        }
+        // 已购买的节点不入队：服务端也会拒，但在这里挡掉能省一次往返，
+        // 且玩家不会看到「点了没反应」（因为根本没有请求发出去）。
+        //
+        // ⚠ 用 MAXED 而不是「PURCHASED」：Phase 3 之后节点是一次可买，
+        // 「买过」在客户端就表现为「已达上限」，枚举里没有独立的 PURCHASED 值。
+        if (stateOf(node) == NodeState.MAXED) {
+            return;
+        }
+        int generation = ClientTreeState.snapshot().generation();
+        PacketDistributor.sendToServer(
+                new dev.voidcore.upgrade.net.QueueAddRequestPayload(
+                        generation, toResourceLocation(node.id())));
     }
 
     /**
@@ -856,7 +1095,18 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
             }
         }
 
-        // 5) 底部提示行（操作说明 + 节点数）。放最后，压在视口边上也不怕。
+        // 5) 自动升级队列抽屉。画在树之上、底部提示之前 ——
+        //    它是「覆盖在视口下部的独立面板」，而不是视口内容的一部分。
+        var queueSnapshot = dev.voidcore.upgrade.client.ClientQueueState.snapshot();
+        int drawerH = queueDrawerHeight();
+        int drawerTop = this.topPos + this.imageHeight - FOOTER_H - drawerH;
+        queuePanel.render(guiGraphics, this.font,
+                x, drawerTop, this.imageWidth, drawerH,
+                queueSnapshot.items(), queueSnapshot.action(),
+                queueSnapshot.pauseReason(), queueSnapshot.limit(),
+                queueSnapshot.autoResearchPaused(), mouseX, mouseY);
+
+        // 6) 底部提示行（操作说明 + 节点数）。放最后，压在视口边上也不怕。
         Component hint = Component.translatable("gui.voidcore.tree.hint");
         guiGraphics.drawString(this.font, hint, x + 6,
                 y + this.imageHeight - 10, VoidPalette.SHADOW, false);
@@ -883,12 +1133,21 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
      *
      * <p>「核心未连接时节点全部不绘制」是任务第 6 条的硬要求，也是 §1.6 裁决
      * （核心离线 → 终端显示「核心未连接网络」）：画一棵点不动的树比明确说「没连上」更糟。</p>
+     *
+     * <p><b>布局还在后台算时不画</b>（{@code layout} 为空）：此时画不了 ——
+     * 没有坐标就没有节点。{@link #blockedMessage} 会给出「正在布局…」而不是空画布。</p>
      */
     private boolean treeVisible() {
         return this.menu.isTerminalOnline() && this.menu.isCoreOnline() && !this.layout.isEmpty();
     }
 
-    /** 不画树时要说明<b>为什么</b>（四选一，不会出现空白画布）。 */
+    /**
+     * 不画树时要说明<b>为什么</b>（不会出现空白画布）。
+     *
+     * <p>顺序即优先级：链路问题 → 数据问题 → 布局计算中。
+     * 布局计算中<b>必须排最后</b>：若是核心掉线导致的重算，玩家该先看到「核心未连接」，
+     * 而不是一个「正在布局…」—— 后者会让他以为再等等就好了。</p>
+     */
     private Component blockedMessage() {
         if (!this.menu.isTerminalOnline()) {
             return Component.translatable("gui.voidcore.tree.no_network");
@@ -900,7 +1159,11 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
             case UNAVAILABLE -> Component.translatable("voidcore.msg.upgrade.unavailable");
             case LOADING -> Component.translatable("gui.voidcore.tree.loading");
             // READY 但零节点属于异常组合（服务端应发 UNAVAILABLE），仍要给一句话。
-            case READY -> Component.translatable("gui.voidcore.tree.empty");
+            case READY -> ClientTreeState.snapshot().nodes().isEmpty()
+                    ? Component.translatable("gui.voidcore.tree.empty")
+                    // 有节点但还没装上坐标 = 后台布局在算。这是**正常**的中间态，
+                    // 与上面三种「出问题了」并列但性质不同，所以文案也不同。
+                    : Component.translatable("gui.voidcore.tree.layouting");
         };
     }
 
@@ -1256,9 +1519,20 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
     public void render(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
         // 数据变了就重排（/reload 后自动跟上），但绝不在每帧都重排：
         // 那样玩家拖动中的树会在下一帧跳回初始位置。
+        //
+        // 这里同时承担「轮询后台布局结果」：syncLayout 只在数据变更时投影一次
+        // （observedChangeVersion 挡住了重复投影），但 applyLayoutIfReady 必须每帧跑
+        // —— 后台线程算完是异步的，没有回调能戳进渲染线程，轮询一个 volatile 引用
+        // 是这里唯一不离谱的做法（代价是一次引用比较）。
         this.syncLayout();
-        // 重建布局后（/reload、状态从 LOADING 转 READY）重新把整棵树框进视口；
-        // 数据没变时 centered 已为 true，这里什么都不做，不会干扰玩家拖过的位置。
+        // 未装上布局：每帧重试一次 peek（内部会重新 request，若上次失败）。
+        //
+        // ⚠ 判据是「当前指纹对应的结果还没装上」而不是「layout 为空」：
+        // /reload 之后 layout 里还是旧树（非空），但新指纹的结果还没算好 ——
+        // 用 isEmpty() 判断会让新树永远装不进来，玩家一直看着旧树点不动。
+        this.applyLayoutIfReady();
+        // 重建布局后（/reload、状态从 LOADING 转 READY、或后台刚算完）重新把整棵树
+        // 框进视口；数据没变时 centered 已为 true，这里什么都不做，不会干扰玩家拖过的位置。
         this.centerOnTree();
         // 每帧重置一次时代缓存：等级可能在这一帧之前刚被同步包改掉。
         this.frameEra = -1;
