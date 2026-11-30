@@ -9,12 +9,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -444,7 +442,7 @@ class CraftPersistCodecTest {
             MapTagNode parent = root();
             parent.putString(CraftPersistCodec.K_TICKETS, "这不是列表，而是被改坏的存档");
 
-            CraftPersistCodec.DecodeResult result = assertDoesNotThrowDecode(parent);
+            CraftPersistCodec.DecodeResult result = CraftPersistCodec.decodeTickets(parent);
 
             assertTrue(result.tickets().isEmpty(),
                     "类型不符当缺键：一个被改过的存档不该让核心在加载时崩掉");
@@ -465,18 +463,25 @@ class CraftPersistCodecTest {
             // 该条必须被丢弃并报告，而不是让整次加载炸掉。
             // 注意这条路径曾经不可达：MapTagNode#getList 末尾用过 List.copyOf（它拒绝 null，
             // 会抛 NPE），现已改为 unmodifiableList，null 能被如实带出。
-            List<TagNode> listed = assertDoesNotThrow(
-                    () -> parent.getList(CraftPersistCodec.K_TICKETS),
-                    "getList 对含 null 的列表不得抛异常");
+            // 若这里回退成抛异常，下面两行会直接失败（异常本身就是断言失败）。
+            List<TagNode> listed = parent.getList(CraftPersistCodec.K_TICKETS);
             assertEquals(2, listed.size(), "长度如实反映 2 个位置");
             assertNull(listed.get(0), "空洞位置就是 null，不补造、不吞掉");
 
-            CraftPersistCodec.DecodeResult result = assertDoesNotThrowDecode(parent);
+            // 同上：解不出来 bug 就以异常形式失败，无需再包一层 assertDoesNotThrow。
+            CraftPersistCodec.DecodeResult result = CraftPersistCodec.decodeTickets(parent);
 
             assertTrue(result.tickets().isEmpty(), "两个位置都不是合法记录，一条也解不出来");
-            assertEquals(2, result.dropped().size(), "两个 null 元素各产生一条丢弃原因");
-            assertTrue(result.dropped().stream().allMatch(d -> d.reason().contains("compound")),
-                    "原因要指向「列表项不是 compound」，否则日志里无法定位坏条目");
+            // 下标 0 是空洞（null）→「列表项不是 compound」；
+            // 下标 1 是一个真实的空 compound（由 listEntry 创建）→ 缺 link。
+            // 两条各自产生一条原因 —— 关键是它们都进了 dropped 而没让加载崩掉。
+            assertEquals(2, result.dropped().size(), "两个位置各产生一条丢弃原因");
+            assertEquals(1, result.dropped().stream()
+                            .filter(d -> d.reason().contains("compound")).count(),
+                    "空洞那条的原因要指向「列表项不是 compound」");
+            assertEquals(1, result.dropped().stream()
+                            .filter(d -> d.reason().contains("link")).count(),
+                    "下标 1 是真空条目，原因是缺 link 而不是缺 compound");
             assertNoTerminalTicket(result);
         }
     }
@@ -790,7 +795,7 @@ class CraftPersistCodecTest {
     }
 
     // =====================================================================================
-    // 已知缺陷
+    // I. 回归守卫（曾经的真实缺陷）
     // =====================================================================================
 
     @Nested
@@ -813,15 +818,13 @@ class CraftPersistCodecTest {
             parent.listEntry(CraftPersistCodec.K_TICKETS, 2);   // 0 与 1 是空洞
             assertEquals(3, parent.listSize(CraftPersistCodec.K_TICKETS), "前提：空洞确实被补了出来");
 
-            List<TagNode> listed = assertDoesNotThrow(
-                    () -> parent.getList(CraftPersistCodec.K_TICKETS),
-                    "getList 不该抛：TagNode 的契约是「类型不符当缺键」，列表空洞同理");
+            // 直接调用：这两行里「抛异常」本身就等于断言失败，不必再包一层
+            // assertDoesNotThrow（带返回值的 lambda 在那里会撞上重载歧义）。
+            List<TagNode> listed = parent.getList(CraftPersistCodec.K_TICKETS);
             assertEquals(3, listed.size(), "空洞位置如实带出 null，不吞掉、不补造");
             assertNull(listed.get(0), "空洞元素就是 null");
 
-            CraftPersistCodec.DecodeResult result = assertDoesNotThrow(
-                    () -> CraftPersistCodec.decodeTickets(parent),
-                    "解码层必须 fail-closed：坏条目丢弃并报告，而不是让加载崩掉");
+            CraftPersistCodec.DecodeResult result = CraftPersistCodec.decodeTickets(parent);
             assertTrue(result.tickets().isEmpty(), "没有一条能被解码出来");
             // 下标 0 与 1 是空洞（null）→ 「列表项不是 compound」；
             // 下标 2 是一个真实的空 compound → 缺 link。
@@ -961,11 +964,5 @@ class CraftPersistCodecTest {
                         && persisted.ticket().state() != CraftTicketState.CANCELED,
                 "解码结果里绝不允许出现终局状态：把损坏的 link 解释成 DONE/CANCELED 会让队列"
                         + "静默跳过一整次升级，而玩家以为它已经跑完了 —— 没有痕迹，也无法事后发现");
-    }
-
-    private static CraftPersistCodec.DecodeResult assertDoesNotThrowDecode(MapTagNode parent) {
-        return assertDoesNotThrow(
-                () -> CraftPersistCodec.decodeTickets(parent),
-                "被改坏的存档不该让核心在加载时崩掉：TagNode 的契约是「类型不符当缺键」");
     }
 }

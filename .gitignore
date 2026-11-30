@@ -76,3 +76,7 @@ _lang_zh.json
 _lang_en.json
 # measure_tree.py --json 的输出
 baseline_metrics.json
+
+# 外部 IDE / AI 工具生成的仓库 wiki（166 个文件约 1.5 MB，与构建无关）。
+# 由第三方工具重建，不属于源码；提交它只会在每次工具重跑时制造巨型 diff。
+.qoder/
