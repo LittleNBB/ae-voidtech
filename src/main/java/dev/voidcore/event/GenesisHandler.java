@@ -31,13 +31,14 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 
 /**
- * <b>虚空核心的唯一合成方式</b>（PLAN §5.1 / S2）。
+ * <b>虚空结晶的唯一合成方式</b>（PLAN §5.1 / S2）。
  *
- * <p><b>命名说明（2026-11-29 用户更正）</b>：本流程历史上被称作「虚空核心诞生仪式」，
- * 那是早期与 AI 交流时产生的<b>错误命名</b>。它<b>不是</b>某种仪式系统，就是
- * 「虚空核心怎么合成」这件事本身。类名 {@code GenesisHandler} 与文案键
- * {@code voidcore.msg.genesis.*} 保持不变（改名会牵动注册、文案与存档，
- * 收益只是措辞一致），但<b>阅读代码时不要按「仪式」去理解需求</b>。</p>
+ * <p><b>命名说明</b>：本流程的产物是 {@code voidcore:void_core}，显示名「<b>虚空结晶</b>」
+ * —— 它是<b>材料物品</b>，不是方块（2026-12-03 用户裁决，见 {@link ModItems#VOID_CORE}）。
+ * 类名 {@code GenesisHandler} 与文案键 {@code voidcore.msg.genesis.*} 保持不变
+ * （改名会牵动注册、文案与存档，收益只是措辞一致），但<b>阅读代码时不要按「仪式」去理解需求</b>。
+ * 「诞生仪式」是早期与 AI 交流时产生的错误命名，它不是某种仪式系统，
+ * 就是「虚空结晶怎么合成」这件事本身。</p>
  *
  * <p>机制照搬 Flux Networks 的「通量粉尘」伪合成（{@code sonar.fluxnetworks.register.EventHandler}
  * 的 {@code onPlayerInteract(LeftClickBlock)}）：<strong>三层压缩</strong>——
@@ -168,7 +169,7 @@ public final class GenesisHandler {
             return;
         }
 
-        // ---- 结算：先移除黑曜石（被保护则中止，材料一个都不扣），再扣料并弹出核心 ----
+        // ---- 结算：先移除黑曜石（被保护则中止，材料一个都不扣），再扣料并弹出虚空结晶 ----
         if (!level.removeBlock(pos, false)) {
             VoidCore.LOGGER.warn("Genesis ritual aborted: removeBlock({}) was rejected (protected?)", pos);
             return;

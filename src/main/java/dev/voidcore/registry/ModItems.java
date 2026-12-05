@@ -65,10 +65,39 @@ public final class ModItems {
     public static final DeferredRegister<Item> REGISTER =
             DeferredRegister.create(Registries.ITEM, VoidCore.MODID);
 
-    /** 虚空核心的 BlockItem：物品栏图标走 {@code voidcore:block/void_core} 模型。 */
-    public static final DeferredHolder<Item, BlockItem> VOID_CORE = REGISTER.register("void_core",
-            () -> new BlockItem(ModBlocks.VOID_CORE.get(), new Item.Properties()));
+    /**
+     * 虚空结晶（<b>材料物品，不是方块</b>）。
+     *
+     * <p><b>2026-12-03 用户裁决（物种变更）</b>：原为方块 {@code voidcore:void_core}，
+     * 现改为纯材料物品。理由：它是「三层压缩」合成方法的产物，定位是 AE2 里
+     * {@code singularity} 那类的中间材料，玩家需要的是能在背包与配方里流转的物品，
+     * 而不是能摆在地上的方块。</p>
+     *
+     * <p><b>命名纠正</b>：本注册项的显示名由「虚空核心」改为「<b>虚空结晶</b>」，
+     * 而 {@code power_core} 的显示名由「发电核心」改为「<b>虚空核心</b>」——
+     * 这是对早期误命名的纠正（用户原话：「现在代码里的虚空核心应该叫虚空结晶，
+     * 种类应该是材料而不是方块。代码里的发电核心应该叫虚空核心。」）。
+     * <b>注册 id {@code void_core} 保持不变</b>，只改显示名与物种：
+     * 改 id 会让存档里已获得的实例变成空气。</p>
+     *
+     * <p><b>破坏性变更</b>：方块形态已删除（{@code ModBlocks.VOID_CORE}、
+     * {@code VoidCoreBlock}、blockstate、方块模型、方块贴图、镐标签、战利品表一并移除）。
+     * 旧存档中<b>已放置</b>的 {@code voidcore:void_core} 方块会消失；
+     * 背包里的旧实例因 id 未变，升级后仍是合法物品，只是从 BlockItem 变成了普通 Item。</p>
+     *
+     * <p><b>模型</b>：{@code assets/voidcore/models/item/void_core.json} 走
+     * {@code minecraft:item/generated} + {@code voidcore:item/void_core} 贴图，
+     * 该贴图是 16×128 的 8 帧旋转动画（{@code .mcmeta} 里 {@code frametime: 2} +
+     * {@code interpolate: true}，对齐 AE2 {@code singularity} 的动画规格）。</p>
+     */
+    public static final DeferredHolder<Item, Item> VOID_CORE = REGISTER.register("void_core",
+            () -> new Item(new Item.Properties()));
 
+    /**
+     * 虚空核心（发电机器）。显示名由「发电核心」改为「虚空核心」，注册 id 不变。
+     *
+     * <p>仍是 {@code BlockItem}：它是承载 BlockEntity 的机器方块，玩家必须能把它摆出来。</p>
+     */
     public static final DeferredHolder<Item, BlockItem> POWER_CORE = REGISTER.register("power_core",
             () -> new BlockItem(ModBlocks.POWER_CORE.get(), new Item.Properties()));
 

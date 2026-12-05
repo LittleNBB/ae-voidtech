@@ -1,7 +1,6 @@
 {
   "replace": false,
   "values": [
-    "voidcore:void_core",
     "voidcore:power_core"
   ]
 }

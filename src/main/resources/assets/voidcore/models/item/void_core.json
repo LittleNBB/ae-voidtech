@@ -1,3 +1,6 @@
 {
-  "parent": "voidcore:block/void_core"
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "voidcore:item/void_core"
+  }
 }
