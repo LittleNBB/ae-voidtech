@@ -305,7 +305,7 @@ cd 'X:\AI\AI对话\我的世界模组开发\void-core'
 
 | # | 工作 | 状态 | 依赖 / 备注 |
 |---|---|---|---|
-| **1** | **方块创建**（新增方块） | 🚧 **用户点名优先** | 需要 `AEBaseEntityBlock` 化（`ModBlocks` 里有 TODO） |
+| **1** | **方块创建**（新增方块） | ✅ **5 个结构方块已注册（占位美术）** | `power_core` 未动；见 `docs/reports/BLOCK_REGISTRATION_REPORT.md` |
 | **2** | **多方块结构** | 🚧 **用户点名优先** | 已有交接文档 `docs/plan/HANDOFF_PARALLEL_MULTIBLOCK.md`；`ModifierCollector` 已留 `module:<id>` 约定 |
 | 3 | 模块系统（`module:` 通道） | 🚧 | 与 2 捆绑 |
 | 4 | AE2WTLib 接入 | 🚧 | 需新建 `compat/wtlib/` 并纳入隔离检查；当前 `compat/` 只有 Mekanism |

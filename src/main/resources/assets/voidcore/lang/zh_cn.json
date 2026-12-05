@@ -1,5 +1,10 @@
 {
   "block.voidcore.power_core": "虚空核心",
+  "block.voidcore.void_dome_panel": "虚空穹片",
+  "block.voidcore.void_membrane": "虚空界膜",
+  "block.voidcore.void_lattice": "虚空晶格",
+  "block.voidcore.void_stabilizer": "虚空稳定器",
+  "block.voidcore.void_convergence_node": "虚空汇流节点",
   "gui.voidcore.ae_per_tick": "AE/t：%s",
   "gui.voidcore.auto_feed": "自动投料：%s",
   "gui.voidcore.bandwidth": "带宽上限：%s /s",

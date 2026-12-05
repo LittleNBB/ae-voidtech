@@ -17,7 +17,10 @@ public final class ModCreativeTabs {
     public static final DeferredRegister<CreativeModeTab> REGISTER =
             DeferredRegister.create(Registries.CREATIVE_MODE_TAB, VoidCore.MODID);
 
-    /** M1 的 4 项内容（{@code void_core_panel} 已按用户裁决废弃，由 {@code void_terminal} 接替）。 */
+    /**
+     * M1 的 4 项内容 + 阶段 1 的 5 个球体结构方块（（{@code void_core_panel} 已按用户裁决废弃，
+     * 由 {@code void_terminal} 接替）。
+     */
     public static final DeferredHolder<CreativeModeTab, CreativeModeTab> MAIN = REGISTER.register("main",
             () -> CreativeModeTab.builder()
                     .title(Component.translatable("itemGroup.voidcore"))
@@ -25,6 +28,13 @@ public final class ModCreativeTabs {
                     .displayItems((parameters, output) -> {
                         output.accept(ModItems.VOID_CORE.get());
                         output.accept(ModItems.POWER_CORE.get());
+                        // 中央球体结构方块：用户裁决「暂时只从创造模式物品栏获得」，
+                        // 因此这里就是它们**唯一**的获取入口（没有配方）。
+                        output.accept(ModItems.VOID_DOME_PANEL.get());
+                        output.accept(ModItems.VOID_MEMBRANE.get());
+                        output.accept(ModItems.VOID_LATTICE.get());
+                        output.accept(ModItems.VOID_STABILIZER.get());
+                        output.accept(ModItems.VOID_CONVERGENCE_NODE.get());
                         output.accept(ModItems.VOID_COMPAT_CARD.get());
                         output.accept(ModItems.VOID_TERMINAL.get());
                     })

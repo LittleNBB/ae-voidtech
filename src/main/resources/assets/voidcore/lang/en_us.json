@@ -1,5 +1,10 @@
 {
   "block.voidcore.power_core": "Void Core",
+  "block.voidcore.void_dome_panel": "Void Dome Panel",
+  "block.voidcore.void_membrane": "Void Membrane",
+  "block.voidcore.void_lattice": "Void Lattice",
+  "block.voidcore.void_stabilizer": "Void Stabilizer",
+  "block.voidcore.void_convergence_node": "Void Convergence Node",
   "gui.voidcore.ae_per_tick": "AE/t: %s",
   "gui.voidcore.auto_feed": "Auto feed: %s",
   "gui.voidcore.bandwidth": "Bandwidth: %s /s",

@@ -119,4 +119,29 @@ public final class ModItems {
      */
     public static final DeferredHolder<Item, VoidTerminalPartItem> VOID_TERMINAL =
             REGISTER.register("void_terminal", () -> new VoidTerminalPartItem(new Item.Properties()));
+
+    // =========================================================================
+    // 中央球体结构方块的 BlockItem（阶段 1）
+    // =========================================================================
+    //
+    // 五个都必须有 BlockItem，否则方块拿不到手里、也不能出现在创造页。
+    // 显示名走 lang 的 `block.voidcore.<id>` —— BlockItem#getDescriptionId() 直接
+    // 委托给方块的 descriptionId（BlockItem.java:186-187），所以**不需要**再写
+    // `item.voidcore.<id>` 那一份。
+
+    public static final DeferredHolder<Item, BlockItem> VOID_DOME_PANEL = REGISTER.register("void_dome_panel",
+            () -> new BlockItem(ModBlocks.VOID_DOME_PANEL.get(), new Item.Properties()));
+
+    public static final DeferredHolder<Item, BlockItem> VOID_MEMBRANE = REGISTER.register("void_membrane",
+            () -> new BlockItem(ModBlocks.VOID_MEMBRANE.get(), new Item.Properties()));
+
+    public static final DeferredHolder<Item, BlockItem> VOID_LATTICE = REGISTER.register("void_lattice",
+            () -> new BlockItem(ModBlocks.VOID_LATTICE.get(), new Item.Properties()));
+
+    public static final DeferredHolder<Item, BlockItem> VOID_STABILIZER = REGISTER.register("void_stabilizer",
+            () -> new BlockItem(ModBlocks.VOID_STABILIZER.get(), new Item.Properties()));
+
+    public static final DeferredHolder<Item, BlockItem> VOID_CONVERGENCE_NODE =
+            REGISTER.register("void_convergence_node",
+                    () -> new BlockItem(ModBlocks.VOID_CONVERGENCE_NODE.get(), new Item.Properties()));
 }

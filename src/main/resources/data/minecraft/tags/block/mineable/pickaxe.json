@@ -1,6 +1,11 @@
 {
   "replace": false,
   "values": [
-    "voidcore:power_core"
+    "voidcore:power_core",
+    "voidcore:void_dome_panel",
+    "voidcore:void_membrane",
+    "voidcore:void_lattice",
+    "voidcore:void_stabilizer",
+    "voidcore:void_convergence_node"
   ]
 }

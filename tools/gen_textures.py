@@ -302,6 +302,201 @@ def draw_bare_item(trio):
 
 
 # ---------------------------------------------------------------------------
+# 中央球体结构方块 —— 占位贴图（Round 1）
+#
+# ⚠ PLACEHOLDER：本节全部是**占位美术**，不是最终资源。
+#    - 模型一律是整块 cube，没有弧面；
+#    - 晶格没有真正的不规则曲线，只有方向不同的几条线；
+#    - 界膜只用平面 alpha 渐变模拟半透明，没有折射。
+#   弧面、分段、不规则缠绕与折射属于阶段 2 的 Blockbench 建模工作。
+#
+# 配色全部取自 12 号规范已登记的语义色板，不新造颜色：
+#    穹片     → §3.1 紫灰机身阶（雾白/冷灰/银白）
+#    界膜     → §3.3 输入/正面（冷蓝 #9CD3FF / #DAFFFF）
+#    晶格     → §3.3 合成/图案（琥珀金，对齐晨昏罗盘球体上的交织线）
+#    稳定器   → §5.3 中性灰阶（机械感）
+#    汇流节点 → §3.3 能量/电力（偏蓝冷色，用户裁决「不用紫色」）
+# ---------------------------------------------------------------------------
+
+# 12 号 §3.3 强调色补充：输入/正面（冷蓝）与 能量/电力（偏蓝）
+FRONT = ((0x9C, 0xD3, 0xFF), (0xDA, 0xFF, 0xFF), (0x5E, 0x8F, 0xC4))
+ENERGY = ((0x2D, 0x69, 0xE1), (0x40, 0xC1, 0xFF), (0x38, 0x94, 0xFF))
+# 12 号 §3.3 合成/图案（琥珀金）—— 晶格用
+GOLD_MOTIF = ((0xCE, 0x98, 0x35), (0xE8, 0xC6, 0x4B), (0xB7, 0x6E, 0x22))
+
+
+def draw_void_dome_panel():
+    """
+    PLACEHOLDER（Round 1，非最终美术）—— 虚空穹片。
+
+    雾白 / 冷灰 / 银白的**片状**弧面。占位做法：一块冷灰砖面 + 向内缩进的
+    银白「片框」+ 左上一道高光棱 + 右下一条深缝，用明暗差读成「一片叠在底面上
+    的板」，而不是一块实心砖。
+
+    真正的弧面、分段与拼接角度属于阶段 2 的 Blockbench 建模。
+    """
+    img = new_canvas()
+    # 底层：BODY 3 偏暗冷灰（模拟片背后的缝隙/暗部）
+    rect(img, 0, 0, 16, 16, BODY[3])
+    # 片本体：向内缩进 2px，BODY 6 中亮冷灰，叠确定性微起伏
+    for y in range(2, 14):
+        for x in range(2, 14):
+            h = (x * 7 + y * 13) % 6
+            idx = 6 + (1 if h in (0, 1) else (-1 if h in (4, 5) else 0))
+            pset(img, x, y, BODY[idx])
+    # 片框：上/左银白高光棱（光从左上打过来）
+    for i in range(2, 14):
+        pset(img, i, 2, BODY[9])
+        pset(img, i, 3, BODY[8])
+        pset(img, 2, i, BODY[9])
+        pset(img, 3, i, BODY[8])
+    # 片框：下/右深色收边（厚度）
+    for i in range(2, 14):
+        pset(img, i, 13, BODY[2])
+        pset(img, 13, i, BODY[2])
+    # 片内一条斜向的分段线（略带折角，暗示多片拼接而非整块），刻意不对称
+    for i in range(4, 12):
+        j = i + (2 if i >= 8 else 0)
+        pset(img, i, min(12, j), BODY[4])
+        pset(img, i, min(12, j + 1), BODY[7])
+    # 一个角标（银白），读成「这是可识别的单元」
+    for (x, y) in [(4, 4), (5, 4), (4, 5)]:
+        pset(img, x, y, BODY[9])
+    return img
+
+
+def draw_void_membrane():
+    """
+    PLACEHOLDER（Round 1，非最终美术）—— 虚空界膜。
+
+    半透明冷蓝薄膜。占位做法：整片冷蓝，alpha 从中心 230 递减到边缘 120
+    （模拟「能透过去看」的朦胧），再叠两道淡光带。
+
+    ⚠ 本函数**故意不满足**「alpha 二值」断言 —— 半透明贴图必然有中间 alpha，
+    这是设计意图，不是缺陷。真折射需要模型与 shader，占位不做。
+    """
+    img = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    G, g, B = FRONT
+    for y in range(16):
+        for x in range(16):
+            dx = (x - 7.5) / 8.0
+            dy = (y - 7.5) / 8.0
+            d = min(1.0, (dx * dx + dy * dy) ** 0.5)
+            a = int(230 - 110 * d)          # 中心更实，边缘更透
+            t = 1.0 - d                     # 中心偏亮蓝，边缘偏深蓝
+            r = int(B[0] + (g[0] - B[0]) * t)
+            gg = int(B[1] + (g[1] - B[1]) * t)
+            b = int(B[2] + (g[2] - B[2]) * t)
+            img.putpixel((x, y), (r, gg, b, a))
+    # 两道淡光带（模拟膜内光线的折射方向，不是网格）
+    for i in range(3, 13):
+        img.putpixel((i, 15 - i), (G[0], G[1], G[2], 255))
+        j = 12 - i
+        if j >= 0:
+            img.putpixel((i - 3 if i - 3 >= 0 else 0, j), (G[0], G[1], G[2], 190))
+    return img
+
+
+def draw_void_lattice():
+    """
+    PLACEHOLDER（Round 1，非最终美术）—— 虚空晶格。
+
+    球面上不规则缠绕的琥珀色线状结构。
+
+    ⚠ 这里只画「几条方向与曲率互不相同的线」，用于在方块尺度表达「线状缠绕」。
+    **不是**经纬线、等距环带或对称网格 —— 那三类是任务书明确排除的设计。
+    真正的不规则曲线与方向变体属于阶段 2 的 Blockbench 建模。
+    """
+    img = new_canvas()
+    G, g, B = GOLD_MOTIF
+    # 虚空底：暗紫灰，让琥珀线跳出来
+    rect(img, 0, 0, 16, 16, BODY[0])
+    for y in range(16):
+        for x in range(16):
+            if (x * 5 + y * 11) % 7 == 0:
+                pset(img, x, y, BODY[2])
+    # 线 1：缓坡（从左下向右上）
+    for i in range(16):
+        pset(img, i, min(15, 4 + i // 5), G)
+    # 线 2：陡坡反斜（从右上向左下）
+    for i in range(16):
+        pset(img, min(15, 12 - i // 2), i, B)
+    # 线 3：中段一段折线（制造非单一曲率）
+    for i in range(3, 13):
+        pset(img, i, 11 if i < 8 else 9, g)
+    # 两个交汇点，位置刻意不对称
+    for (x, y) in [(6, 5), (10, 8)]:
+        pset(img, x, y, g)
+        pset(img, x + 1, y, G)
+    return img
+
+
+def draw_void_stabilizer():
+    """
+    PLACEHOLDER（Round 1，非最终美术）—— 虚空稳定器。
+
+    机械感锚定组件。占位做法：中性灰金属底 + 内凹面板 + 锚定环 +
+    四向短锚爪，与穹片（平面）和晶格（线）刻意区分开。
+    """
+    img = new_canvas()
+    N = NEUTRAL
+    # 金属底板：斜纹产生机械感
+    for y in range(16):
+        for x in range(16):
+            pset(img, x, y, N[5] if (x + y) % 8 < 3 else N[2])
+    # 内凹面板
+    rect(img, 3, 3, 10, 10, N[1])
+    # 锚定环（1px）
+    for i in range(4, 12):
+        pset(img, i, 4, N[6])
+        pset(img, i, 11, N[6])
+        pset(img, 4, i, N[6])
+        pset(img, 11, i, N[6])
+    # 四向短锚爪：突出到边缘，这是「锚定」而非「装饰」的关键特征
+    for extra in (0, 1):
+        pset(img, 7 + extra, 2, N[4])
+        pset(img, 7 + extra, 13, N[4])
+        pset(img, 2, 7 + extra, N[4])
+        pset(img, 13, 7 + extra, N[4])
+    # 中心亮核
+    for dy in range(2):
+        for dx in range(2):
+            pset(img, 7 + dx, 7 + dy, N[5])
+    return img
+
+
+def draw_void_convergence_node():
+    """
+    PLACEHOLDER（Round 1，非最终美术）—— 虚空汇流节点。
+
+    多条晶格曲线的汇聚中心。配色裁决（用户 2026-12）：**不用紫色，取偏蓝冷色调**，
+    所以这里用 12 号 §3.3「能量 / 电力」的 #2D69E1 / #3894FF / #40C1FF。
+
+    占位做法：深底 + 四角向中心汇聚的放射线 + 中心亮点，
+    直接表达「汇聚」语义，而不是又一个普通面板。
+    """
+    img = new_canvas()
+    G, g, B = ENERGY
+    rect(img, 0, 0, 16, 16, BODY[0])
+    cx, cy = 7, 7
+    # 四角向中心汇聚：每段向中心靠近
+    for i in range(6):
+        pset(img, cx - i, cy - i, g)          # 左上
+        pset(img, cx + 1 + i, cy - i, g)      # 右上
+        pset(img, cx - i, cy + 1 + i, g)      # 左下
+        pset(img, cx + 1 + i, cy + 1 + i, g)  # 右下
+    # 汇聚中心：2x2 高亮
+    for dy in range(2):
+        for dx in range(2):
+            pset(img, cx + dx, cy + dy, G)
+    # 中心外圈一圈稍暗的蓝，做出节点立体感
+    for (x, y) in [(cx - 1, cy), (cx + 2, cy), (cx, cy - 1), (cx, cy + 2)]:
+        if 0 <= x < 16 and 0 <= y < 16:
+            pset(img, x, y, B)
+    return img
+
+
+# ---------------------------------------------------------------------------
 # 12 号 §10 验收断言
 # ---------------------------------------------------------------------------
 def check_machine_face(img, name):
@@ -351,6 +546,53 @@ def check_item_icon(img, name, min_cov=0.30, max_cov=0.85):
     return ok and not bad_a and tl_blank
 
 
+def check_opaque_block(img, name):
+    """
+    不透明结构块面的占位断言：尺寸 16×16、alpha 全 255、覆盖率 100%。
+
+    这些块会被整面渲染，任何透明像素都会在游戏里露出背后的天空。
+    """
+    errs = []
+    if img.size != (16, 16):
+        errs.append(f"尺寸 {img.size} 非 16x16")
+    non_opaque = [1 for y in range(16) for x in range(16) if img.getpixel((x, y))[3] != 255]
+    if non_opaque:
+        errs.append(f"{len(non_opaque)} 个像素 alpha != 255")
+    if errs:
+        print(f"  [FAIL] {name}: {'; '.join(errs)}")
+        return False
+    print(f"  [OK]   {name}: 16x16 全不透明")
+    return True
+
+
+def check_translucent_block(img, name):
+    """
+    半透明块面（界膜）的占位断言。
+
+    ⚠ 这里**故意不**断言 alpha 二值 —— 半透明贴图必然有中间 alpha，
+    沿用 opaque 的口径会误报。改为检查：
+      - 尺寸 16×16；
+      - 存在非 0 alpha 的像素（不能整张全透，否则什么都看不见）；
+      - 有中间值 alpha（证明确实是渐变半透明，而不是退化成不透明）。
+    """
+    errs = []
+    if img.size != (16, 16):
+        errs.append(f"尺寸 {img.size} 非 16x16")
+    alphas = [img.getpixel((x, y))[3] for y in range(16) for x in range(16)]
+    visible = [a for a in alphas if a > 0]
+    if not visible:
+        errs.append("整张全透明（游戏里什么都看不到）")
+    mids = [a for a in alphas if 0 < a < 255]
+    if not mids:
+        errs.append("没有中间 alpha 值 —— 半透明退化成不透明或全透")
+    if errs:
+        print(f"  [FAIL] {name}: {'; '.join(errs)}")
+        return False
+    print(f"  [OK]   {name}: 16x16 半透明，alpha 区间 {min(visible)}-{max(visible)}"
+          f"（{len(mids)} 个中间值像素）")
+    return True
+
+
 def main():
     print("=== 生成贴图（12 号规范 §2/§4/§5/§7）===")
     os.makedirs(os.path.join(TEX, "block"), exist_ok=True)
@@ -361,13 +603,25 @@ def main():
     # 方块面
     outputs["block/power_core_top.png"] = (draw_machine_face(SPACE, "A"), "face")
     outputs["block/power_core_side.png"] = (draw_machine_side(SPACE), "side")
-    outputs["block/void_core.png"] = (draw_void_core_block(WARN), "face")
+    # block/void_core.png 已删除：2026-12-03 用户裁决把 voidcore:void_core 从方块
+    # 改为材料物品，方块形态（含这张贴图）已移除。**不要再生成它** ——
+    # 否则每次跑本脚本都会把删掉的文件写回来，让 git 工作区凭空多出一个已删除文件。
 
     # 物品图标
     outputs["item/void_compat_card.png"] = (draw_card_icon(SPACE), "item")
     # item/void_core_panel.png 已删除：void_core_panel 物品按用户裁决废弃，
     # 不再生成它的贴图（否则每次跑本脚本都会把删掉的文件又写回来）。
     outputs["item/power_core.png"] = (draw_bare_item(SPACE), "item")
+
+    # ---- 中央球体结构方块（Round 1 占位美术，非最终资源）------------------
+    # 断言口径：
+    #   "block-alnum" = 不透明块面，alpha 必须二值
+    #   "block-alpha" = 半透明块面（界膜），alpha **故意**有渐变，只查尺寸与不透明覆盖率
+    outputs["block/void_dome_panel.png"] = (draw_void_dome_panel(), "block-alnum")
+    outputs["block/void_membrane.png"] = (draw_void_membrane(), "block-alpha")
+    outputs["block/void_lattice.png"] = (draw_void_lattice(), "block-alnum")
+    outputs["block/void_stabilizer.png"] = (draw_void_stabilizer(), "block-alnum")
+    outputs["block/void_convergence_node.png"] = (draw_void_convergence_node(), "block-alnum")
 
     print("\n=== 写入 + 自检 ===")
     all_ok = True
@@ -381,6 +635,10 @@ def main():
             bad = [1 for y in range(16) for x in range(16) if img.getpixel((x, y))[3] not in (0, 255)]
             print(f"  [{'OK' if not bad else 'FAIL'}]   {rel}: 无浮雕侧面，alpha 二值")
             all_ok &= not bad
+        elif kind == "block-alnum":
+            all_ok &= check_opaque_block(img, rel)
+        elif kind == "block-alpha":
+            all_ok &= check_translucent_block(img, rel)
         else:
             all_ok &= check_item_icon(img, rel)
 
