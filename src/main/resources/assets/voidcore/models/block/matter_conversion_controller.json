@@ -1,0 +1,34 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "#case",
+    "case": "voidcore:block/matter_conversion_controller_case",
+    "front": "voidcore:block/matter_conversion_controller_front"
+  },
+  "elements": [
+    {
+      "from": [0, 0, 1],
+      "to": [16, 16, 16],
+      "faces": {
+        "down": {"uv": [0, 0, 16, 15], "texture": "#case", "cullface": "down"},
+        "up": {"uv": [0, 1, 16, 16], "texture": "#case", "cullface": "up"},
+        "north": {"uv": [0, 0, 16, 16], "texture": "#front"},
+        "south": {"uv": [0, 0, 16, 16], "texture": "#case", "cullface": "south"},
+        "west": {"uv": [1, 0, 16, 16], "texture": "#case", "cullface": "west"},
+        "east": {"uv": [0, 0, 15, 16], "texture": "#case", "cullface": "east"}
+      }
+    },
+    {
+      "from": [1, 1, 0],
+      "to": [15, 15, 1],
+      "faces": {
+        "down": {"uv": [1, 15, 15, 16], "texture": "#case"},
+        "up": {"uv": [1, 0, 15, 1], "texture": "#case"},
+        "north": {"uv": [1, 1, 15, 15], "texture": "#front", "cullface": "north"},
+        "south": {"uv": [1, 1, 15, 15], "texture": "#case"},
+        "west": {"uv": [0, 1, 1, 15], "texture": "#case"},
+        "east": {"uv": [15, 1, 16, 15], "texture": "#case"}
+      }
+    }
+  ]
+}

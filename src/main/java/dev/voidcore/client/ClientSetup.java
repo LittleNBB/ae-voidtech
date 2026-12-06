@@ -1,10 +1,12 @@
 package dev.voidcore.client;
 
 import dev.voidcore.VoidCore;
+import dev.voidcore.registry.ModBlockEntities;
 import dev.voidcore.registry.ModMenus;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 
 /**
@@ -26,6 +28,12 @@ public final class ClientSetup {
         event.register(ModMenus.POWER_CORE.get(), PowerCoreScreen::new);
         // 虚空升级终端（M2-046）：升级树 GUI
         event.register(ModMenus.UPGRADE_TREE.get(), UpgradeTreeScreen::new);
+    }
+
+    @SubscribeEvent
+    public static void onRegisterRenderers(EntityRenderersEvent.RegisterRenderers event) {
+        event.registerBlockEntityRenderer(
+                ModBlockEntities.POWER_CORE.get(), VoidApertureRenderer::new);
     }
 
     /**

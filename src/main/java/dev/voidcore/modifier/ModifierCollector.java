@@ -46,6 +46,62 @@ public final class ModifierCollector {
     }
 
     /**
+     * 「物质转换环」模块在因子诊断里的来源标识。
+     *
+     * <p>模块来源的约定格式是 {@code module:<id>}（见类注释 §来源不限于升级节点）。
+     * 模块与升级节点共用同一条 {@link FactorContribution} 管道，因此诊断轨迹里
+     * 一眼能分辨「这条 +25% 是玩家买的节点给的，还是多方块结构给的」。</p>
+     */
+    public static final String MODULE_MATTER_CONVERSION_RING = "module:matter_conversion_ring";
+
+    /**
+     * 物质转换环模块的贡献集合（<b>不可变、2 条</b>）。
+     *
+     * <h2>数值与合并语义（初始试玩平衡，2026-12-05）</h2>
+     * <ul>
+     *   <li>{@code throughput.batch_ratio} + {@code ADD} {@code 0.25}：
+     *       批次系数是 {@code (1 + Σratio)}，加 25 个百分点 ⇒ {@code ×1.25}。
+     *       选 ADD 而不是 MULTIPLY 与既有口径一致（两个 +10% 得 1.20，不是 1.21）；</li>
+     *   <li>{@code output.efficiency} + {@code MULTIPLY} {@code 0.10}：
+     *       {@link MergeRule#MULTIPLY} 的实现是 {@code current × (1 + v)}，
+     *       所以写 0.10 表示 η 提高 10%（不是 0.10 倍）。</li>
+     * </ul>
+     *
+     * <p>两个因子的范围夹取（ratio 下界 -0.99、η 上界 4.0）由
+     * {@link FactorDef} 在 {@link FactorMerger} 里执行，本表不做二次夹取 ——
+     * 两处各夹一遍迟早分叉。</p>
+     *
+     * <p><b>为什么是静态常量而不是每 tick new</b>：本条贡献没有随状态变化的字段，
+     * 内容恒定；写成不可变常量后，热路径上「有没有模块」退化成一次引用比较/长度判断，
+     * 零分配。调用方也拿不到可变视图去改它（{@code List.of} 不可变）。</p>
+     */
+    private static final List<FactorContribution> RING_MODULE_CONTRIBUTIONS = List.of(
+            new FactorContribution(FactorRegistry.THROUGHPUT_BATCH_RATIO,
+                    MergeRule.ADD, 0.25D, MODULE_MATTER_CONVERSION_RING),
+            new FactorContribution(FactorRegistry.OUTPUT_EFFICIENCY,
+                    MergeRule.MULTIPLY, 0.10D, MODULE_MATTER_CONVERSION_RING));
+
+    /**
+     * 物质转换环模块的贡献：<b>只有球体与环同时成型</b>才给。
+     *
+     * <p>两个条件缺一不可，理由写在 {@code MatterConversionRing#inspect} 的调用前提里：
+     * 环的配向由球体成型后的球心+旋转唯一确定，没有球体就没有「已匹配的旋转」，
+     * 此时谈「环生效」没有意义。所以这里不做「球体或环」的或运算。</p>
+     *
+     * <p><b>每次判定都从实时结构状态重算</b>：本方法只吃两个布尔，不缓存、不落盘。
+     * 于是「读档」「换维度」「拆一块」都不会留下重复加成 —— 没有可被污染的状态，
+     * 也就没有需要清理的残留。</p>
+     *
+     * @param sphereFormed 中央球体当前是否成型（来自 {@code FormationState.FORMED}）
+     * @param ringFormed   物质转换环当前是否成型
+     * @return 生效时返回 2 条不可变贡献；否则返回空列表
+     */
+    public static List<FactorContribution> moduleContributions(boolean sphereFormed,
+                                                             boolean ringFormed) {
+        return sphereFormed && ringFormed ? RING_MODULE_CONTRIBUTIONS : List.of();
+    }
+
+    /**
      * 从升级等级收集全部因子贡献。
      *
      * <p><b>隔离节点不贡献</b>：{@code snapshot.quarantined()} 里的节点即使有等级
@@ -210,10 +266,59 @@ public final class ModifierCollector {
             double currentContact, double emaRate,
             long decayStart, double decayFrom,
             boolean collectTraces) {
+        return collect(levels, snapshot, params, currentContact, emaRate,
+                decayStart, decayFrom, collectTraces, List.of());
+    }
+
+    /**
+     * 生产路径的<b>完整入口</b>：在升级节点贡献之外，再并入一组<b>模块贡献</b>。
+     *
+     * <h2>为什么不另开一条合并链</h2>
+     * <p>模块与节点走的是同一条 {@link FactorContribution} 管道、同一个
+     * {@link FactorMerger}。若为模块单独算一遍再「叠加」到结果上，
+     * 就会出现两次夹取与两套执行顺序（{@code ADD → MULTIPLY → MIN → MAX → OVERRIDE}），
+     * 而 {@link MergeRule#OVERRIDE} 与 {@code MIN} 的语义在「先各自合并再叠加」下是错的
+     * —— 后者需要看到全部来源，才能决定谁最终胜出。所以这里只是<b>往同一个列表里追加</b>。</p>
+     *
+     * <h2>不修改入参</h2>
+     * <p>{@link #moduleContributions} 返回的是 {@code List.of(...)} 的不可变实例，
+     * {@link #collectContributions} 返回的也是 {@code List.copyOf} 的结果。
+     * 因此本方法<b>必须</b>新建一个 {@code ArrayList} 再追加：直接
+     * {@code nodeContributions.addAll(...)} 会抛 {@code UnsupportedOperationException}，
+     * 表现为「放了多方块结构就崩服」。</p>
+     *
+     * <h2>顺序为什么是「节点在前、模块在后」</h2>
+     * <p>{@link FactorMerger} 按 {@link MergeRule#executionOrder()} 分轮合并，
+     * 同一轮内各来源的值满足交换律（ADD 是加法、MULTIPLY 是连乘、MIN/MAX 是取极值），
+     * 所以顺序不影响最终数值。固定成「节点在前」只为让诊断轨迹稳定可读
+     * （先看到玩家的升级，再看到结构的加成）。</p>
+     *
+     * @param collectTraces        是否构建诊断轨迹（正常 tick 传 {@code false}）
+     * @param moduleContributions  模块贡献（可空 = 无模块生效；不会被本方法修改）
+     */
+    public static CalculationContext collect(
+            @Nullable dev.voidcore.logic.UpgradeLevels levels,
+            @Nullable dev.voidcore.upgrade.UpgradeTreeSnapshot snapshot,
+            VoidCoreConfig.Params params,
+            double currentContact, double emaRate,
+            long decayStart, double decayFrom,
+            boolean collectTraces,
+            @Nullable List<FactorContribution> moduleContributions) {
 
         java.util.Objects.requireNonNull(params, "params");
 
-        List<FactorContribution> contributions = collectContributions(levels, snapshot);
+        List<FactorContribution> nodeContributions = collectContributions(levels, snapshot);
+        // 合并两份来源，但**不**改动其中任何一个（两个都是不可变列表）。
+        List<FactorContribution> contributions;
+        if (moduleContributions == null || moduleContributions.isEmpty()) {
+            contributions = nodeContributions;
+        } else {
+            List<FactorContribution> combined =
+                    new ArrayList<>(nodeContributions.size() + moduleContributions.size());
+            combined.addAll(nodeContributions);
+            combined.addAll(moduleContributions);
+            contributions = List.copyOf(combined);
+        }
         FactorMerger.Result merged = merge(contributions, collectTraces);
 
         return new CalculationContext(

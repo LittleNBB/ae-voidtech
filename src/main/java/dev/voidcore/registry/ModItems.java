@@ -144,4 +144,36 @@ public final class ModItems {
     public static final DeferredHolder<Item, BlockItem> VOID_CONVERGENCE_NODE =
             REGISTER.register("void_convergence_node",
                     () -> new BlockItem(ModBlocks.VOID_CONVERGENCE_NODE.get(), new Item.Properties()));
+
+    // =========================================================================
+    // 物质转换环硬件的 BlockItem
+    // =========================================================================
+    //
+    // 与上方球体那组同样的道理：BlockItem#getDescriptionId() 直接委托方块的
+    // descriptionId，所以显示名只写 `block.voidcore.<id>` 一份，
+    // **不要**再补 `item.voidcore.<id>`。
+
+    public static final DeferredHolder<Item, BlockItem> MATTER_CONVERSION_CONTROLLER =
+            REGISTER.register("matter_conversion_controller",
+                    () -> new BlockItem(ModBlocks.MATTER_CONVERSION_CONTROLLER.get(), new Item.Properties()));
+
+    public static final DeferredHolder<Item, BlockItem> MATTER_CONVERSION_RAIL =
+            REGISTER.register("matter_conversion_rail",
+                    () -> new BlockItem(ModBlocks.MATTER_CONVERSION_RAIL.get(), new Item.Properties()));
+
+    public static final DeferredHolder<Item, BlockItem> MATTER_CONVERSION_COIL =
+            REGISTER.register("matter_conversion_coil",
+                    () -> new BlockItem(ModBlocks.MATTER_CONVERSION_COIL.get(), new Item.Properties()));
+
+    public static final DeferredHolder<Item, BlockItem> MATTER_CONVERSION_LENS =
+            REGISTER.register("matter_conversion_lens",
+                    () -> new BlockItem(ModBlocks.MATTER_CONVERSION_LENS.get(), new Item.Properties()));
+
+    public static final DeferredHolder<Item, BlockItem> MATTER_CONVERSION_JUNCTION =
+            REGISTER.register("matter_conversion_junction",
+                    () -> new BlockItem(ModBlocks.MATTER_CONVERSION_JUNCTION.get(), new Item.Properties()));
+
+    public static final DeferredHolder<Item, BlockItem> MATTER_CONVERSION_ANCHOR =
+            REGISTER.register("matter_conversion_anchor",
+                    () -> new BlockItem(ModBlocks.MATTER_CONVERSION_ANCHOR.get(), new Item.Properties()));
 }

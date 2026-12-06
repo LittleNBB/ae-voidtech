@@ -346,6 +346,157 @@ class ModifierCollectorTest {
         }
     }
 
+    // =====================================================================================
+    // 6. 多方块模块贡献（2026-12-05）
+    // =====================================================================================
+
+    /**
+     * 物质转换环的模块贡献。
+     *
+     * <h2>这组测试防的是哪一类缺陷</h2>
+     * <p>「结构成型了，但加成没生效 / 生效了两次 / 生效了但数值不对」。三者都是
+     * <b>静默</b>的 —— 玩家只会觉得「好像没什么变化」，而不会有任何报错。
+     * 所以这里把三件事钉住：</p>
+     * <ol>
+     *   <li><b>门槛</b>：只有球体与环<b>同时</b>成型才有贡献（缺一不可）；</li>
+     *   <li><b>数值与合并规则</b>：{@code batch_ratio} 用 ADD +0.25（⇒ ×1.25），
+     *       {@code output.efficiency} 用 MULTIPLY +0.10（⇒ ×1.10，因为
+     *       {@link MergeRule#MULTIPLY} 乘的是 {@code 1+v}）；</li>
+     *   <li><b>不可变性</b>：返回值是共享常量，任何调用方都不能往里加东西 ——
+     *       否则一次「顺手 add」就会让后续所有核心永久多一份加成。</li>
+     * </ol>
+     *
+     * <p><b>为什么这里不能测 {@code collect(...)}</b>：那个入口的签名带
+     * {@code VoidCoreConfig.Params} 与 {@code UpgradeLevels}，两者都是 MC 类型，
+     * 而 {@code test} 源集有「零 Minecraft 依赖」的硬约束（build.gradle 的说明）。
+     * 所以这里测的是 {@code collect} 内部<b>同一条合并链</b>的语义：
+     * 节点贡献与模块贡献进<b>同一个</b> {@link FactorMerger}。</p>
+     */
+    @Nested
+    @DisplayName("6. 多方块模块贡献（球体 + 环）")
+    class MatterConversionRingModule {
+
+        @Test
+        @DisplayName("只有球体成型 → 无贡献")
+        void sphereOnlyGivesNothing() {
+            assertTrue(ModifierCollector.moduleContributions(true, false).isEmpty(),
+                    "环没成型就不该有模块加成");
+        }
+
+        @Test
+        @DisplayName("只有环成型 → 无贡献（环以球体为前提）")
+        void ringOnlyGivesNothing() {
+            assertTrue(ModifierCollector.moduleContributions(false, true).isEmpty(),
+                    "球体没成型时环不成立，不该有模块加成");
+        }
+
+        @Test
+        @DisplayName("都没成型 → 无贡献")
+        void neitherGivesNothing() {
+            assertTrue(ModifierCollector.moduleContributions(false, false).isEmpty());
+        }
+
+        @Test
+        @DisplayName("球体 + 环都成型 → 恰好 2 条：batch_ratio ADD 0.25、efficiency MULTIPLY 0.10")
+        void bothFormedGivesTwoContributions() {
+            List<FactorContribution> cs = ModifierCollector.moduleContributions(true, true);
+
+            assertEquals(2, cs.size(), "模块只贡献这两个因子，实际 " + describe(cs));
+
+            FactorContribution ratio = byFactor(cs, FactorRegistry.THROUGHPUT_BATCH_RATIO);
+            assertEquals(MergeRule.ADD, ratio.rule(),
+                    "batch_ratio 必须用 ADD：批次系数是 (1 + Σratio)，用 MULTIPLY 会变成复利");
+            assertEquals(0.25D, ratio.value(), 1.0E-12D,
+                    "+25 个百分点 ⇒ 系数 1.25（不是 1.25 倍再乘一次）");
+            assertEquals(ModifierCollector.MODULE_MATTER_CONVERSION_RING, ratio.sourceId(),
+                    "来源必须是 module:matter_conversion_ring，诊断里要能分辨是谁给的");
+
+            FactorContribution eff = byFactor(cs, FactorRegistry.OUTPUT_EFFICIENCY);
+            assertEquals(MergeRule.MULTIPLY, eff.rule(),
+                    "efficiency 必须用 MULTIPLY（合并时乘 1+v）");
+            assertEquals(0.10D, eff.value(), 1.0E-12D,
+                    "0.10 表示 η 提高 10%，不是 η 变成 0.10");
+            assertEquals(ModifierCollector.MODULE_MATTER_CONVERSION_RING, eff.sourceId());
+        }
+
+        @Test
+        @DisplayName("合并结果：batch_ratio = 0.25（模块单独）⇒ 批次量 ×1.25")
+        void batchRatioMergesToQuarter() {
+            FactorMerger.Result merged = ModifierCollector.merge(
+                    ModifierCollector.moduleContributions(true, true), false);
+
+            assertEquals(0.25D, merged.get(FactorRegistry.THROUGHPUT_BATCH_RATIO), 1.0E-12D);
+            // 默认 base = 20 个/次 → 模块生效后 20 × (1 + 0.25) = 25 个/次
+            double batch = (merged.get(FactorRegistry.THROUGHPUT_BASE)
+                    + merged.get(FactorRegistry.THROUGHPUT_BATCH_BONUS))
+                    * (1.0D + merged.get(FactorRegistry.THROUGHPUT_BATCH_RATIO));
+            assertEquals(25.0D, batch, 1.0E-9D,
+                    "模块生效后单次批次量应当是 25（20 × 1.25）");
+        }
+
+        @Test
+        @DisplayName("合并结果：output.efficiency = 1.0 × 1.10 = 1.10")
+        void efficiencyMergesToOnePointOne() {
+            FactorMerger.Result merged = ModifierCollector.merge(
+                    ModifierCollector.moduleContributions(true, true), false);
+
+            assertEquals(1.10D, merged.get(FactorRegistry.OUTPUT_EFFICIENCY), 1.0E-12D,
+                    "MULTIPLY 0.10 乘的是 (1 + 0.10)，所以默认 η=1.0 变成 1.10");
+        }
+
+        @Test
+        @DisplayName("节点贡献 + 模块贡献走同一个 merge：ADD 相加、MULTIPLY 连乘，不会重复算两遍")
+        void nodeAndModuleMergeInOnePass() {
+            // 一个 throughput 节点给 +0.15 ratio，环给 +0.25 → Σ = 0.40 ⇒ ×1.40
+            List<FactorContribution> nodes = ModifierCollector.collectContributionsWith(
+                    id -> 1,
+                    List.of(node("thr_ratio", 1, List.of(
+                            new NodeEffect(FactorRegistry.THROUGHPUT_BATCH_RATIO, "add", 0.15D)))),
+                    Set.of());
+            List<FactorContribution> all = new java.util.ArrayList<>(nodes);
+            all.addAll(ModifierCollector.moduleContributions(true, true));
+
+            FactorMerger.Result merged = ModifierCollector.merge(all, false);
+
+            assertEquals(0.40D, merged.get(FactorRegistry.THROUGHPUT_BATCH_RATIO), 1.0E-12D,
+                    "ADD 语义：节点 0.15 + 模块 0.25 = 0.40（不是 0.15 × 1.25）");
+            // 20 × (1 + 0.40) = 28
+            double batch = (merged.get(FactorRegistry.THROUGHPUT_BASE)
+                    + merged.get(FactorRegistry.THROUGHPUT_BATCH_BONUS))
+                    * (1.0D + merged.get(FactorRegistry.THROUGHPUT_BATCH_RATIO));
+            assertEquals(28.0D, batch, 1.0E-9D, "20 × 1.40 = 28 个/次");
+            assertTrue(merged.errors().isEmpty(),
+                    "模块贡献必须是合法贡献（因子已注册、op 在 allowedOps 内），实际 "
+                            + merged.errors());
+        }
+
+        @Test
+        @DisplayName("返回的列表不可变：调用方无法往里加东西")
+        void returnedListIsImmutable() {
+            List<FactorContribution> cs = ModifierCollector.moduleContributions(true, true);
+
+            // 这条断言保护的是「共享常量」这个设计：若返回的是可变列表，
+            // 任何一个核心做一次 add 都会让全场所有核心永久多一份模块加成。
+            org.junit.jupiter.api.Assertions.assertThrows(
+                    UnsupportedOperationException.class,
+                    () -> cs.add(new FactorContribution(
+                            FactorRegistry.OUTPUT_BASE_AE, MergeRule.ADD, 999.0D, "evil")),
+                    "模块贡献列表必须是不可变的（List.of 语义）");
+            assertEquals(2, ModifierCollector.moduleContributions(true, true).size(),
+                    "上一次失败的 add 不该污染后续调用");
+        }
+
+        /** 按因子 id 取贡献（找不到就 fail，避免 NPE 掩盖真实原因）。 */
+        private FactorContribution byFactor(List<FactorContribution> cs, String factor) {
+            for (FactorContribution c : cs) {
+                if (factor.equals(c.factor())) {
+                    return c;
+                }
+            }
+            throw new AssertionError("缺少因子 " + factor + "，实际 " + describe(cs));
+        }
+    }
+
     /** 便于失败时定位：把贡献列表拼成可读字符串。 */
     private static String describe(List<FactorContribution> cs) {
         if (cs.isEmpty()) {

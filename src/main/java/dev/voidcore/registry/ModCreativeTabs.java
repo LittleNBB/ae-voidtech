@@ -35,6 +35,13 @@ public final class ModCreativeTabs {
                         output.accept(ModItems.VOID_LATTICE.get());
                         output.accept(ModItems.VOID_STABILIZER.get());
                         output.accept(ModItems.VOID_CONVERGENCE_NODE.get());
+                        // 物质转换环硬件：本轮只有硬件本身，多方块运行时是独立任务。
+                        output.accept(ModItems.MATTER_CONVERSION_CONTROLLER.get());
+                        output.accept(ModItems.MATTER_CONVERSION_RAIL.get());
+                        output.accept(ModItems.MATTER_CONVERSION_COIL.get());
+                        output.accept(ModItems.MATTER_CONVERSION_LENS.get());
+                        output.accept(ModItems.MATTER_CONVERSION_JUNCTION.get());
+                        output.accept(ModItems.MATTER_CONVERSION_ANCHOR.get());
                         output.accept(ModItems.VOID_COMPAT_CARD.get());
                         output.accept(ModItems.VOID_TERMINAL.get());
                     })

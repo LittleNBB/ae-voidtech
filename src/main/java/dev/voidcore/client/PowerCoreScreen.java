@@ -97,6 +97,62 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     private static final int CARD_PANEL_LEFT = PowerCoreMenu.PANEL_WIDTH - 2;
     private static final int CARD_PANEL_TOP = 0;
 
+    // ---- 只读状态页（176×192）的几何 ------------------------------------------------------
+    //
+    // 这一组**只**给 menu.isReadOnly() 的分支用。上面那一整套 176×260 的常量（BAR_*/ROW_*/
+    // INV_TOP/HOTBAR_TOP/INV_TITLE_Y/CARD_PANEL_*）都是按 260 的底边算出来的，状态页照抄
+    // 任何一个都会画到面板外或画到背包上。状态页的槽位坐标不在这里重复定义，一律问
+    // PowerCoreMenu 实例要（getCardSlotX/getInventoryTop/getHotbarTop/getInventoryLabelY），
+    // 这样"画的格"与"点得中的格"永远同源。
+    /** 标题基线 (8, 9)：与卡槽槽位对象（152, 5..21）同一条带。 */
+    private static final int RO_TITLE_X = 8;
+    private static final int RO_TITLE_Y = 9;
+    /** 标题与卡槽之间至少留 4px，否则截断后的文字会贴上卡槽高光行。 */
+    private static final int RO_TITLE_GAP = 4;
+    /** 读数面板左上角 (8, 23)：标题下沿 17 之后留 6px，与面板 8px 边距对齐。 */
+    private static final int RO_PANEL_X = 8;
+    private static final int RO_PANEL_Y = 23;
+    /** 读数面板宽度 = 176 - 2×8 = 160（左右各 8px 边距，与背包同源）。 */
+    private static final int RO_PANEL_W = IMAGE_W - 16;
+
+    // ---- 只读状态页的「量子纠缠奇点」行（本轮新增，y 97..118）-----------------------------
+    //
+    // 这一段几何全部来自 PowerCoreMenu：行顶/槽位坐标都在那边（槽位落位与绘制必须逐像素同源），
+    // 这里只留「文字往哪写」这类纯绘制常量。行内布局：
+    //
+    //   y 97   ─── 1px 内凹分隔线（VoidPalette.INNER）────────────────────────
+    //   y 100  「量子纠缠奇点」    ← 标签，用 item.ae2.quantum_entangled_singularity
+    //   y 110  等待装入 / ME 链路已连接 …（裁剪到 x148）
+    //                                       [16×16 槽位 @ x152, y101]
+    //
+    /** QES 行上沿（= 分隔线所在行），与 PowerCoreMenu 同源。 */
+    private static final int RO_QES_ROW_TOP = PowerCoreMenu.READ_ONLY_QES_ROW_TOP;
+    /** 标签文字左沿：与读数面板、背包、标题同一个 8px 边距。 */
+    private static final int RO_QES_LABEL_X = 8;
+    /** 标签基线 y = 100（行顶 97 之后空 2px 再落字，避免贴着分隔线）。 */
+    private static final int RO_QES_LABEL_Y = 100;
+    /** 状态文字基线 y = 110（标签下移 10：8px 字高 + 2px 行距）。 */
+    private static final int RO_QES_STATE_Y = 110;
+    /**
+     * 状态文字右边界 = 148。
+     *
+     * <p>槽位左沿是 152，留 4px 间隙 —— 与「标题只画到卡槽左沿 - 4」同一条规则
+     * （{@link #RO_TITLE_GAP}）。所以可用宽度 = 148 - 8 = 140，中文状态最长
+     * 「已在同一 ME 网络」约 88px，英文 "Same ME network" 约 90px，都放得下；
+     * 真放不下时按像素截断，整行悬停可看全文。</p>
+     */
+    private static final int RO_QES_STATE_RIGHT = 148;
+
+    /**
+     * QES 行的标签本地化键 = <b>AE2 的物品名字键</b>。
+     *
+     * <p>不自己起一个 {@code gui.voidcore.quantum.label}：那个键的文案只能是
+     * 「量子纠缠奇点」的另一种写法，而 AE2 已经把八个语言都翻好了。用它的键让
+     * 「槽位标签」与「手里那个物品的名字」<b>永远同一个字符串</b>，
+     * 连 AE2 更新译名时也跟着更新。见 {@link #renderQuantumRowLabels}。</p>
+     */
+    private static final String QUANTUM_LABEL_KEY = "item.ae2.quantum_entangled_singularity";
+
     // ---- 内容区（我们自己的，y 0..160，契约 §2）--------------------------------------------
     /**
      * 联系度竖条：外框 (10,20)–(26,130)。纯 fill，不需要贴图。
@@ -243,11 +299,27 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     /** {@code init()} 里按 {@link #visibleNodes} 的行数重建；每帧刷新标签与可用状态。 */
     private Button[] upgradeButtons = new Button[0];
 
+    /**
+     * 共享读数面板（只读状态页用；可升级页不走它）。
+     *
+     * <p><b>必须是字段而不是 renderBg 里的局部变量</b>：{@link CoreStatusPanel#draw} 只在绘制时
+     * <b>记录</b>命中矩形，而 tooltip 要等到 {@code render} 的最后才画（浮层）。命中区存在
+     * 这个实例里，所以 draw 与 renderTooltips <b>必须</b>调在同一个对象上，且
+     * {@code renderBg} 先于 {@code renderTooltips} —— 前者是后者的前提。</p>
+     *
+     * <p>可升级页不构造它（{@code null}）：那边有升级列表与按钮，读数走旧的
+     * {@code DATA_*} 三行显示，不叠加第二套读数。</p>
+     */
+    private CoreStatusPanel statusPanel;
+
     public PowerCoreScreen(PowerCoreMenu menu, Inventory playerInventory, Component title) {
         super(menu, playerInventory, title);
-        // 契约 §2 冻结的窗口尺寸（顶部内容区按我们的内容取高，底部三段照 AE 的 bottom 锚定）。
-        this.imageWidth = IMAGE_W;
-        this.imageHeight = IMAGE_H;
+        // 两种几何由**菜单实例**决定：只读状态页 176×192、可升级页 176×260（契约 §2 冻结值）。
+        // 必须在构造里取值 —— leftPos/topPos 是拿 imageWidth/imageHeight 居中的，
+        // 晚一步（比如等 init 或每帧现算）就会先画出一帧高度 260 错位的背景。
+        // 可升级页仍走 IMAGE_W/IMAGE_H 两个冻结常量，保证旧布局一个像素都不动。
+        this.imageWidth = menu.isReadOnly() ? menu.getPanelWidth() : IMAGE_W;
+        this.imageHeight = menu.isReadOnly() ? menu.getPanelHeight() : IMAGE_H;
     }
 
     // ---- 控件 -----------------------------------------------------------------------------
@@ -270,12 +342,15 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
         // 「不给玩家一个点了没反应的按钮」，权威拒绝在服务端（PLAN §7.1）。
         if (this.menu.isReadOnly()) {
             this.upgradeButtons = new Button[0];
-            this.visibleNodes = collectVisibleNodes();
-            // 仍记录版本号：readOnly 下不重建控件，但保持字段语义一致，避免将来
-            // 「切到可写模式」的路径误用旧的 observedChangeVersion。
-            this.observedChangeVersion = ClientTreeState.changeVersion();
+            // 读数面板在这里建：init 会随窗口尺寸变化重跑，重建面板顺带清掉上一份命中区。
+            this.statusPanel = new CoreStatusPanel();
+            // readOnly 的 render 直接 return，不读 visibleNodes / observedChangeVersion，
+            // 所以这里既不建升级列表、也不记版本号：两个字段只在可升级分支里有意义。
             return;
         }
+        // 可升级页没有读数面板：显式置空，防止「先开状态页、再开可升级页」时旧面板的
+        // 命中矩形留在字段里被 renderTooltips 读到（那样会画出幽灵 tooltip）。
+        this.statusPanel = null;
         this.visibleNodes = collectVisibleNodes();
         // 记录本次构建所依据的快照版本；render() 每帧比对它来发现 /reload（用户裁决 §5）
         this.observedChangeVersion = ClientTreeState.changeVersion();
@@ -503,6 +578,16 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
         int x = this.leftPos;
         int y = this.topPos;
 
+        // ---- 只读状态页（176×192）：面板 + 读数 + 卡槽 + 背包，**没有**升级区 ---------------
+        //
+        // 整段与下面的可升级页互斥，且在本方法**开头**就返回：状态页不该碰
+        // BAR_*/SEPARATOR_Y/升级列表那套按 260 算出来的纵坐标（它们会画到面板外或被
+        // 读数面板盖住）。
+        if (this.menu.isReadOnly()) {
+            renderReadOnlyBackground(guiGraphics, x, y);
+            return;
+        }
+
         // 1) 面板：07:156-180 六步（顶部/左侧/右侧 1px 高光 + 底部 1px 高光 + 2px 阴影 + 描边）。
         //    右侧刻意**没有**阴影（07:468 的不对称要求），别"修正"成对称。
         VoidPalette.drawPanel(guiGraphics, x, y, this.imageWidth, this.imageHeight);
@@ -548,6 +633,68 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     }
 
     /**
+     * 只读状态页（176×192）的背景：面板 → 卡槽 → 36 个背包格 → 共用读数面板。
+     *
+     * <p><b>为什么另开一个方法而不是在 {@link #renderBg} 里 if/else 穿插</b>：
+     * 状态页与可升级页是两套完全不同高度的几何，两者的绘制步骤没有一个能复用
+     * （联系度竖条 110px 高、分隔线 y=52、升级行 58..130 这些纵坐标全都按 260 的底边算）。
+     * 分开写之后，可升级页那一段保持逐行原样，状态页也不被迫继承一堆与它无关的坐标。</p>
+     *
+     * <p><b>所有槽位坐标都问菜单实例要</b>（{@code getCardSlotX/…/getHotbarTop}）：
+     * 状态页的卡槽在 (152,5)、背包在 108/166，与可升级页的 (175,6)/176/234 全部不同。
+     * 屏幕这边再存一份 192 的减法是「改了一边忘了另一边」的标准入口 ——
+     * 而只要读的是菜单里那些 {@code Slot} 的同一个来源，画的格与点得中的格就不可能错位。</p>
+     */
+    private void renderReadOnlyBackground(GuiGraphics guiGraphics, int x, int y) {
+        // 1) 面板：高度取 imageHeight（= 216），六步配方与可升级页完全同一份。
+        VoidPalette.drawPanel(guiGraphics, x, y, this.imageWidth, this.imageHeight);
+
+        // 2) 卡槽：直接画在**槽位对象**的 (152,5)，不铺 28×28 的加宽底板 ——
+        //    状态页的卡槽是收进面板内的（152+16=168，距右边框 8），
+        //    再套一圈 AE 那种外用底板会顶穿右边框画到面板外。
+        VoidPalette.drawSlot(guiGraphics, x + this.menu.getCardSlotX(),
+                y + this.menu.getCardSlotY());
+
+        // 3) 玩家背包 36 格 + 快捷栏：纵坐标来自菜单（216 面板 → 132 / 190），横向同款 18 步进。
+        int invLeft = this.menu.getInventoryLeft();
+        int invTop = this.menu.getInventoryTop();
+        int step = this.menu.getSlotStep();
+        for (int row = 0; row < INV_ROWS; row++) {
+            for (int col = 0; col < INV_COLS; col++) {
+                VoidPalette.drawSlot(guiGraphics, x + invLeft + col * step,
+                        y + invTop + row * step);
+            }
+        }
+        for (int col = 0; col < INV_COLS; col++) {
+            VoidPalette.drawSlot(guiGraphics, x + invLeft + col * step, y + this.menu.getHotbarTop());
+        }
+
+        // 4) 共用读数面板（Compatibility 状态块的唯一实现，见 CoreStatusPanel 类注释）。
+        //    放在 renderBg 里画：它是背景的一部分，而 tooltip 由 render 末尾补 ——
+        //    draw 在此时**记录**命中矩形，renderTooltips 之后才按鼠标位置取用。
+        //
+        //    本地核心面板**不画**结构状态两行（withStructure=false）：那是终端状态页的事，
+        //    状态页的纵向空间已经给了 QES 行（用户裁决：两个界面各自只放自己那部分）。
+        if (this.statusPanel != null) {
+            this.statusPanel.draw(guiGraphics, this.font, this.menu.getCoreStatus(),
+                    x + RO_PANEL_X, y + RO_PANEL_Y, RO_PANEL_W,
+                    CoreStatusPanel.Density.COMPACT, null, false);
+        }
+
+        // 5) QES 行的 1px 分隔线 + 槽位底板。
+        //
+        //    顺序有讲究：先线、后槽位。槽位的高光行画在 top-1 = 100，而分隔线在 97 ——
+        //    两者相差 3px 不重叠；反过来写也不会错，但「线在槽位上沿之上」这个视觉关系
+        //    更适合用绘制顺序表达（后画的压在上面）。
+        guiGraphics.fill(x + RO_QES_LABEL_X, y + RO_QES_ROW_TOP,
+                x + RO_PANEL_X + RO_PANEL_W, y + RO_QES_ROW_TOP + 1, VoidPalette.INNER);
+        // 复用 VoidPalette.drawSlot **直接**落在槽位对象坐标上（与卡槽、背包 36 格同款）：
+        // 另写一遍 fill 迟早会让某一格的高光断开一像素。
+        VoidPalette.drawSlot(guiGraphics, x + this.menu.getQuantumSlotX(),
+                y + this.menu.getQuantumSlotY());
+    }
+
+    /**
      * 标题 + 「物品栏」标签（契约 §7.5）。
      *
      * <p>旧实现只画标题、**刻意跳过**库存标签，注释理由是「本菜单没有槽位，默认 y=72
@@ -560,6 +707,28 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
      */
     @Override
     protected void renderLabels(GuiGraphics guiGraphics, int mouseX, int mouseY) {
+        if (this.menu.isReadOnly()) {
+            // 状态页：标题固定在 (8,9)，并且**按像素裁剪**到卡槽之前的可用宽度 ——
+            // 中文长名（"发电核心（只读状态）"这类）原样画会直接钻进卡槽的高光行下面，
+            // 属于「字被槽位压住还看得见一半」的静默显示错误。
+            // 可用宽度 = 卡槽槽位对象左沿 - 4 - 标题左沿；卡槽位置问菜单要（只读是 152）。
+            int titleMax = this.menu.getCardSlotX() - RO_TITLE_GAP - RO_TITLE_X;
+            String titleText = CoreStatusPanel.clip(this.font, this.title.getString(), titleMax);
+            if (!titleText.isEmpty()) {
+                // 注意坐标：renderLabels 的坐标系原点已经是 (leftPos, topPos)，
+                // 所以这里写的是面板内相对坐标，不要再加 leftPos/topPos。
+                guiGraphics.drawString(this.font, titleText, RO_TITLE_X, RO_TITLE_Y,
+                        VoidPalette.OUTLINE, false);
+            }
+            // 「Inventory」标签的纵坐标同样问菜单（只读 121 = 216 - 95），
+            // 不用原版默认的 imageHeight - 94（那会贴着背包高光行）。
+            guiGraphics.drawString(this.font, this.playerInventoryTitle,
+                    this.menu.getInventoryLeft(), this.menu.getInventoryLabelY(),
+                    VoidPalette.OUTLINE, false);
+            // QES 行文字：标签 + 实时链接状态。
+            renderQuantumRowLabels(guiGraphics);
+            return;
+        }
         guiGraphics.drawString(this.font, this.title, this.titleLabelX, this.titleLabelY,
                 VoidPalette.OUTLINE, false);
         guiGraphics.drawString(this.font, this.playerInventoryTitle, INV_LEFT, INV_TITLE_Y,
@@ -576,6 +745,13 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
      */
     @Override
     public void render(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
+        // 只读状态页：没有控件、没有升级列表、没有旧的三行读数，整段 legacy 逻辑都不该跑。
+        // 这里只让原版把背景/槽位/物品/标签/物品 tooltip 走完，再补读数面板的浮层。
+        if (this.menu.isReadOnly()) {
+            super.render(guiGraphics, mouseX, mouseY, partialTick);
+            renderReadOnlyTooltips(guiGraphics, mouseX, mouseY);
+            return;
+        }
         // M2-020（用户裁决 §5）：每帧比一次变更版本号。快照或状态变化就重建列表，
         // 这样 /reload 后已打开的界面会自动刷新，不需要玩家关掉再开。
         //
@@ -659,6 +835,124 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
             drawRowCost(guiGraphics, node, level, x + COST_X, rowY, mouseX, mouseY,
                     x + COL_X, x + LV_RIGHT);
         }
+    }
+
+    /**
+     * 只读状态页的浮层：读数面板 tooltip 与「兼容卡」提示。
+     *
+     * <p><b>为什么必须在 {@code super.render} 之后调</b>：tooltip 是浮层，面板与槽位都会盖掉它。
+     * 同时 {@link CoreStatusPanel#draw}（在 {@code renderBg} 里）本帧已经<b>记录</b>好命中矩形，
+     * 这里的 {@code renderTooltips} 才能按鼠标位置取用 —— 两者用同一个 {@code statusPanel} 实例，
+     * 顺序不可颠倒（先 tooltip 后 draw 会读到上一帧的矩形）。</p>
+     *
+     * <p><b>坐标口径</b>：{@code CoreStatusPanel} 记录的命中区是折算到<b>屏幕绝对坐标</b>的
+     * （它的 draw 收的是绝对 {@code x/y}），所以这里也传绝对 {@code mouseX/mouseY}，
+     * 不做 {@code - leftPos} 之类的换算。</p>
+     *
+     * <p><b>物品 tooltip 优先</b>：只要鼠标停在<b>真的有物品</b>的槽位上，就整段跳过自定义浮层 ——
+     * 两套浮层叠在同一个位置会互相压住，而玩家此刻关心的一定是他指着的那个物品。
+     * 判定直接读父类每帧算好的 {@code hoveredSlot} 字段，不再自己按 {@code Slot.x/.y} 重算坐标：
+     * 重复实现两套口径迟早对不上。反过来，读数 tooltip 的命中区全在 y≤97、背包从 y=108 起，
+     * 本来就不会与背包格重叠。</p>
+     *
+     * <p>在自定义浮层前绘制容器的物品提示。</p>
+     */
+    private void renderReadOnlyTooltips(GuiGraphics guiGraphics, int mouseX, int mouseY) {
+        // 绘制悬停物品的容器提示。
+        if (this.hoveredSlot != null && this.hoveredSlot.hasItem()) {
+            this.renderTooltip(guiGraphics, mouseX, mouseY);
+            return;
+        }
+
+        // 2) 手上有堆叠（拖拽中）时一律不画自定义浮层：读数 tooltip 与卡槽提示都会和跟随
+        //    光标的 carried 堆叠叠在一起，纯干扰拖放。
+        if (!this.menu.getCarried().isEmpty()) {
+            return;
+        }
+        // 3) 空卡槽 → 提示这里插什么。命中判定直接用父类每帧算好的 hoveredSlot，
+        //    不再自己按 Slot.x/.y 重算一套坐标：重复实现两套口径迟早对不上。
+        if (this.hoveredSlot == this.menu.getSlot(PowerCoreMenu.CARD_SLOT_INDEX)) {
+            // 用 renderComponentTooltip（不是 renderTooltip 的 Component 重载）：
+            // 本文件的成本摘要 tooltip（{@code drawRowCost}）已在用这个签名，
+            // 是这一版 MC 上验证过的路径。
+            guiGraphics.renderComponentTooltip(this.font,
+                    List.of(Component.translatable("item.voidcore.void_compat_card")),
+                    mouseX, mouseY);
+            return;   // 卡槽提示与读数 tooltip 互斥：同一处只留一条
+        }
+        // 4) 空 QES 槽 → 说清楚它要什么、以及另一端在哪。
+        //
+        //    与卡槽提示同一条规则：槽里有物品时走父类的物品 tooltip（上面第 1 步已返回），
+        //    所以这段只在**空槽**时出现，不会盖住玩家指着的那颗奇点自己的说明。
+        if (this.menu.isReadOnly()
+                && this.hoveredSlot == this.menu.getSlot(PowerCoreMenu.QES_SLOT_INDEX)) {
+            guiGraphics.renderComponentTooltip(this.font, quantumSlotTooltip(), mouseX, mouseY);
+            return;
+        }
+
+        if (this.statusPanel != null) {
+            this.statusPanel.renderTooltips(guiGraphics, this.font, mouseX, mouseY);
+        }
+    }
+
+    /**
+     * QES 行的两段文字（标签 + 实时链接状态）。
+     *
+     * <p><b>标签用 {@code item.ae2.quantum_entangled_singularity}</b>（AE2 自己的物品名键）：
+     * 装了 AE2 的客户端会直接渲染成「量子纠缠奇点 / Quantum Entangled Singularity」，
+     * 与本模组对那个槽的全部说明完全一致 —— 我们自己再写一份 "QES" 之类的名字，
+     * 只会让玩家在两个界面里看到同一个物品的两个称呼。
+     * 未装 AE2 时那个键不存在，原版会退回显示键名本身，这也是比"一个自造缩写"更有信息量的失败态。</p>
+     *
+     * <p><b>状态文字按像素裁剪到 x148</b>：槽位左沿 152，留 4px 呼吸。
+     * 裁剪后若与原文不等，整行悬停给出完整文案（见 {@link #renderReadOnlyTooltips}）。</p>
+     */
+    private void renderQuantumRowLabels(GuiGraphics guiGraphics) {
+        Component label = Component.translatable(QUANTUM_LABEL_KEY);
+        int stateMax = Math.max(0, RO_QES_STATE_RIGHT - RO_QES_LABEL_X);
+        String labelText = CoreStatusPanel.clip(this.font, label.getString(), stateMax);
+        if (!labelText.isEmpty()) {
+            guiGraphics.drawString(this.font, labelText, RO_QES_LABEL_X, RO_QES_LABEL_Y,
+                    VoidPalette.OUTLINE, false);
+        }
+        Component state = CoreStatusPanel.quantumComponent(this.menu.getCoreStatus().quantumLinkState());
+        String stateText = CoreStatusPanel.clip(this.font, state.getString(), stateMax);
+        if (!stateText.isEmpty()) {
+            guiGraphics.drawString(this.font, stateText, RO_QES_LABEL_X, RO_QES_STATE_Y,
+                    VoidPalette.SHADOW, false);
+        }
+    }
+
+    /**
+     * 空 QES 槽的悬停文案。
+     *
+     * <p><b>为什么值得单独写一段</b>：这颗奇点的用法在 AE2 里本身就绕 ——
+     * 它必须<b>成对</b>使用，一端插在这台核心、另一端插在量子网络桥里，
+     * 而且两端要在同一个频段。只说「放量子纠缠奇点」等于什么都没说，
+     * 玩家会插一颗然后等一个永远不来的链接。</p>
+     *
+     * <p>状态相关的几句（{@code INVALID} / {@code WAITING} / {@code BUSY} / {@code SAME_GRID}）
+     * 不是在重复左侧那行状态文字：那行只有 4~6 个字，说不清"该怎么办"。
+     * 这里按当前状态给出下一步动作，两处一道构成「现在什么情况 + 我该做什么」。</p>
+     *
+     * <p>槽里<b>有</b>物品时不走这里（父类的物品 tooltip 优先）——
+     * 两套浮层叠在同一处会互相压住，而玩家此刻关心的是他指着的那颗奇点。</p>
+     */
+    private List<Component> quantumSlotTooltip() {
+        List<Component> lines = new java.util.ArrayList<>(4);
+        lines.add(Component.translatable(QUANTUM_LABEL_KEY));
+        lines.add(Component.translatable("gui.voidcore.quantum.tip.slot"));
+        dev.voidcore.logic.QuantumLinkState state =
+                dev.voidcore.logic.QuantumLinkState.fromId(this.menu.getCoreStatus().quantumLinkState());
+        switch (state) {
+            case EMPTY -> lines.add(Component.translatable("gui.voidcore.quantum.tip.empty"));
+            case INVALID -> lines.add(Component.translatable("gui.voidcore.quantum.tip.invalid"));
+            case WAITING -> lines.add(Component.translatable("gui.voidcore.quantum.tip.waiting"));
+            case BUSY -> lines.add(Component.translatable("gui.voidcore.quantum.tip.busy"));
+            case LINKED -> lines.add(Component.translatable("gui.voidcore.quantum.tip.linked"));
+            case SAME_GRID -> lines.add(Component.translatable("gui.voidcore.quantum.tip.same_grid"));
+        }
+        return lines;
     }
 
     /**

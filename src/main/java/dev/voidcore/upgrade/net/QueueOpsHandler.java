@@ -237,14 +237,31 @@ public final class QueueOpsHandler {
             VoidCore.LOGGER.warn("[voidcore] 队列操作包在非服务端被处理：{}", what);
             return null;
         }
-        // ② 必须能解析到有权访问的核心（五重校验，含维度与终端绑定）。
-        CoreAccessService.Resolved target = CoreAccessService.get().resolve(player);
-        if (target instanceof CoreAccessService.Failed failed) {
-            player.displayClientMessage(
-                    net.minecraft.network.chat.Component.literal(failed.reason()), false);
-            return null;
+        // ② 必须能解析到一个有权访问的核心。
+        //
+        // 终端菜单优先（玩家正开着界面时，它绑定的是**这次开窗**的那个终端 + 那台核心），
+        // 其次退回 CoreAccessService 的会话绑定（命令路径：菜单通常已经关了）。
+        // 菜单返回 null 时**不** fallback —— 那是「我这边现在没有可用核心」的结论，
+        // 退回旧绑定就是把已断开的核心的数据继续操作。
+        PowerCoreBlockEntity core;
+        if (player.containerMenu instanceof dev.voidcore.menu.UpgradeTreeMenu treeMenu) {
+            core = treeMenu.getCoreForPurchase();
+            if (core == null) {
+                player.displayClientMessage(
+                        net.minecraft.network.chat.Component.translatable("gui.voidcore.tree.no_core"),
+                        false);
+                return null;
+            }
+        } else {
+            // ②' 非终端界面：走 CoreAccessService 五重校验（含维度与终端绑定）。
+            CoreAccessService.Resolved target = CoreAccessService.get().resolve(player);
+            if (target instanceof CoreAccessService.Failed failed) {
+                player.displayClientMessage(
+                        net.minecraft.network.chat.Component.literal(failed.reason()), false);
+                return null;
+            }
+            core = ((CoreAccessService.Ok) target).core();
         }
-        PowerCoreBlockEntity core = ((CoreAccessService.Ok) target).core();
 
         // ③ 升级树必须可用。fail-closed：没有权威数据就什么都不做。
         var snapshot = dev.voidcore.upgrade.server.ServerUpgradeAccess.snapshot();

@@ -1,0 +1,27 @@
+{
+  "variants": {
+    "facing=down": {
+      "model": "voidcore:block/matter_conversion_lens",
+      "x": 90
+    },
+    "facing=east": {
+      "model": "voidcore:block/matter_conversion_lens",
+      "y": 90
+    },
+    "facing=north": {
+      "model": "voidcore:block/matter_conversion_lens"
+    },
+    "facing=south": {
+      "model": "voidcore:block/matter_conversion_lens",
+      "y": 180
+    },
+    "facing=up": {
+      "model": "voidcore:block/matter_conversion_lens",
+      "x": 270
+    },
+    "facing=west": {
+      "model": "voidcore:block/matter_conversion_lens",
+      "y": 270
+    }
+  }
+}

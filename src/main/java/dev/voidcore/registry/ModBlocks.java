@@ -1,10 +1,13 @@
 package dev.voidcore.registry;
 
 import dev.voidcore.VoidCore;
+import dev.voidcore.block.MatterConversionControllerBlock;
+import dev.voidcore.block.MatterConversionDirectionalBlock;
 import dev.voidcore.block.PowerCoreBlock;
 import dev.voidcore.block.VoidMembraneBlock;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.material.MapColor;
@@ -127,10 +130,43 @@ public final class ModBlocks {
      * <p><b>严禁</b>理解为规则经纬线、等距环带或标准对称网格 —— 那是被明确排除的设计。
      * 具体曲线走向与方向变体后续通过 Blockbench 设计；本轮只注册一个普通方块，
      * <b>不</b>加连接逻辑、自动延伸或动态曲线生成系统。</p>
+     *
+     * <h2>发光方案（2026-12 用户最终裁决：对标菌光体）</h2>
+     *
+     * <p>用户实机对比后指定以原版<b>菌光体</b>为亮度基准，并附截图证明菌光体
+     * <b>会照亮周围环境</b>。因此本方块同时使用两条属性，缺一不可：</p>
+     *
+     * <ol>
+     *   <li><b>{@code lightLevel(15)}</b> —— 真正<b>照亮周围环境</b>的那条。
+     *       原版菌光体就是这么写的：{@code Blocks.java:6287-6290}
+     *       {@code SHROOMLIGHT = new Block(properties().lightLevel(state -> 15))}。
+     *       它让方块向 {@code LightLayer.BLOCK} 注入光照等级 15，
+     *       相邻方块的 {@code getBrightness(BLOCK, pos)} 因此升高，肉眼可见地被照亮。</li>
+     *   <li><b>{@code emissiveRendering(...)}</b> —— 让<b>方块自己的贴图</b>在光照计算中被
+     *       视为满亮度（{@code LevelRenderer.getLightColor} 直接返回 {@code 15728880}，
+     *       见 {@code LevelRenderer.java:3563-3576}）。菌光体没有显式写这条，
+     *       但它的贴图本身平均明度已达 HLS 61%，靠 {@code lightLevel} 已足够亮；
+     *       本方块贴图同为 8 色团块（HLS 59%），加这条可确保暗处不塌陷。</li>
+     * </ol>
+     *
+     * <p><b>两者的区别（必须分清，不要混淆宣传）</b>：</p>
+     * <ul>
+     *   <li>{@code lightLevel} = 照亮<b>世界</b>，有实际游戏效果（怪物生成、作物生长、视觉照明）；</li>
+     *   <li>{@code emissiveRendering} = 只改<b>自身贴图</b>的受光计算，<b>不影响任何其他方块</b>。</li>
+     * </ul>
+     *
+     * <p><b>方向面明暗仍然存在</b>：{@code ModelBlockRenderer} 对面仍施加固定明暗系数
+     * （顶 1.0 / 南北 0.8 / 东西 0.6 / 底 0.5，见 {@code ModelBlockRenderer.java:461-687}），
+     * 这不是 bug —— 它保留了立方体的体积感与晶体切面观感。</p>
+     *
+     * <p><b>待实机验证</b>：{@code lightLevel} 是否真的按预期照亮周围（而非仅贴图自亮），
+     * 必须进游戏对照菌光体确认，不能只凭代码断言。</p>
      */
     public static final DeferredHolder<Block, Block> VOID_LATTICE =
             REGISTER.register("void_lattice", () -> new Block(
-                    structureProps(MapColor.COLOR_LIGHT_GRAY, SoundType.METAL)));
+                    structureProps(MapColor.COLOR_ORANGE, SoundType.SHROOMLIGHT)
+                            .lightLevel(state -> 15)
+                            .emissiveRendering((state, level, pos) -> true)));
 
     /**
      * 虚空稳定器：固定、支撑球体上的部分晶格结构的机械感锚定件。
@@ -153,4 +189,47 @@ public final class ModBlocks {
     public static final DeferredHolder<Block, Block> VOID_CONVERGENCE_NODE =
             REGISTER.register("void_convergence_node", () -> new Block(
                     structureProps(MapColor.COLOR_LIGHT_BLUE, SoundType.METAL)));
+
+    // 物质转换环
+
+    public static final DeferredHolder<Block, MatterConversionControllerBlock> MATTER_CONVERSION_CONTROLLER =
+            REGISTER.register("matter_conversion_controller", () -> new MatterConversionControllerBlock(
+                    ringHardwareProps(MapColor.COLOR_BLACK)));
+
+    public static final DeferredHolder<Block, RotatedPillarBlock> MATTER_CONVERSION_RAIL =
+            REGISTER.register("matter_conversion_rail", () -> new RotatedPillarBlock(
+                    ringHardwareProps(MapColor.METAL)));
+
+    public static final DeferredHolder<Block, RotatedPillarBlock> MATTER_CONVERSION_COIL =
+            REGISTER.register("matter_conversion_coil", () -> new RotatedPillarBlock(
+                    ringHardwareProps(MapColor.COLOR_GRAY)));
+
+    public static final DeferredHolder<Block, MatterConversionDirectionalBlock> MATTER_CONVERSION_LENS =
+            REGISTER.register("matter_conversion_lens", () -> new MatterConversionDirectionalBlock(
+                    BlockBehaviour.Properties.of()
+                            .mapColor(MapColor.COLOR_BLUE)
+                            .strength(2.0F, 10.0F)
+                            .sound(SoundType.GLASS)
+                            .noOcclusion()
+                            .isSuffocating((state, level, pos) -> false)
+                            .isViewBlocking((state, level, pos) -> false)
+                            .lightLevel(state -> 3)
+                            .requiresCorrectToolForDrops()));
+
+    public static final DeferredHolder<Block, Block> MATTER_CONVERSION_JUNCTION =
+            REGISTER.register("matter_conversion_junction", () -> new Block(
+                    ringHardwareProps(MapColor.COLOR_GRAY)));
+
+    public static final DeferredHolder<Block, Block> MATTER_CONVERSION_ANCHOR =
+            REGISTER.register("matter_conversion_anchor", () -> new Block(
+                    ringHardwareProps(MapColor.COLOR_BLACK)));
+
+    private static BlockBehaviour.Properties ringHardwareProps(MapColor mapColor) {
+        return BlockBehaviour.Properties.of()
+                .mapColor(mapColor)
+                .strength(5.0F, 30.0F)
+                .sound(SoundType.METAL)
+                .noOcclusion()
+                .requiresCorrectToolForDrops();
+    }
 }

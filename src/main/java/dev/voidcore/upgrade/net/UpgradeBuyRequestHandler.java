@@ -178,7 +178,6 @@ public final class UpgradeBuyRequestHandler {
         if (core == null) {
             return UpgradeBuyRequestPayload.Result.INVALID;
         }
-
         // ⑤ 幂等闸门已下沉到 UpgradePurchaseGate（由核心在扣料前调用一次）。
         // 这里只把「客户端以为的等级」如实交下去 —— 绝不在这里再比一遍，
         // 否则「网络入口」与「菜单入口」就有了两套判定，迟早不一致。
@@ -190,51 +189,27 @@ public final class UpgradeBuyRequestHandler {
     }
 
     /**
-     * 从玩家当前打开的菜单反查核心 —— <b>两级</b>：先升级树菜单，再发电核心菜单。
+     * 从玩家当前打开的菜单反查核心 —— 服务端权威，<b>不接受包里的坐标</b>。
      *
-     * <p><b>为什么不从包里的坐标取</b>：那等于让客户端指定「给哪个核心升级」。
-     * 一个精心构造的包就能指向世界任意坐标，服务端照着升级 —— 这是远程伪造。
-     * 这里只认「玩家此刻真的开着这个菜单」，而菜单实例是服务端自己在开窗时创建的，
-     * 客户端碰不到它的内部字段，伪造不了。</p>
+     * <p>两级：升级树菜单（终端）优先，其次发电核心菜单（可升级页）。
+     * {@link UpgradeTreeMenu#getCoreForPurchase()} 自己完成包括「核心仍就绪（AE 节点活跃）、
+     * 终端仍在、玩家仍在终端维度且在交互距离内」在内的全部重校验 ——
+     * 本方法<b>不</b>重复实现那些判定，也不在它返回 null 时退回开窗时的实例
+     * （null 的每个分支都是「绑定确实失效了」的确定结论）。</p>
      *
-     * <p><b>为什么必须两级</b>（这条曾让功能整体失效）：升级树是从
-     * {@code VoidTerminalPart} 打开的，对应 {@link UpgradeTreeMenu}；而
-     * {@link PowerCoreMenu} 是空手右键核心开出的<b>状态页</b>。
-     * 原实现只认 {@code PowerCoreMenu}，于是在升级树界面点购买时 instanceof 恒为 false
-     * → 恒返回 {@code null} → 请求一律以 {@code INVALID} 被丢弃
-     * （表现是「点了没反应，也没有任何提示」）。两条入口都要认。</p>
-     *
-     * <p>两个 {@code getCoreForPurchase()} 的语义差异由它们各自负责：
-     * {@code PowerCoreMenu} 在只读时返回 {@code null}（状态页不是升级入口）；
-     * {@code UpgradeTreeMenu} 校验「核心非 null 且未被移除」。这里不重复判定，
-     * 避免出现两套略有出入的规则。</p>
+     * <p>为什么必须两级（这条曾让功能整体失效）：升级树从 {@code VoidTerminalPart} 打开，
+     * 对应 {@link UpgradeTreeMenu}；而 {@link PowerCoreMenu} 是空手右键核心开出的状态页。
+     * 原实现只认后者，于是在升级树里点购买时 instanceof 恒 false → 请求一律 INVALID
+     * （表现是「点了没反应，也没有任何提示」）。</p>
      */
     @Nullable
     private static PowerCoreBlockEntity resolveCore(ServerPlayer player) {
         if (player.containerMenu instanceof UpgradeTreeMenu treeMenu) {
-            PowerCoreBlockEntity bound = treeMenu.getCoreForPurchase();
-            if (bound == null) {
-                return null;
-            }
-            if (treeMenu.getSide() == null) {
-                // 开窗时就没拿到朝向（旧构造 / 中心 Part）：没有重新推导的输入，
-                // 只能用开窗时那个实例。它已经过 getCoreForPurchase 的 isRemoved 校验。
-                return bound;
-            }
-            // 有朝向：用「终端宿主坐标 + 朝向」把核心重新推导一遍，而不是直接信开窗时那个实例。
-            //
-            // 为什么需要：开窗到点击之间可能发生区块卸载重载（BE 实例被重建 —— 旧实例的
-            // isRemoved() 未必为 true，但它已经不属于这个世界）、玩家换了核心、核心被拆、
-            // 终端所在的线缆被换成别的 Part。rebind 每次都从网格重新问一遍，
-            // 并用 cached 做一次坐标比对：网格上的核心若已换人，返回 null。
-            //
-            // rebind 返回 null 时【拒绝】而不是退回 bound：这里的 null 每一分支都是
-            // 「绑定确实失效了」的确定结论（线缆没了 / 那一面换了 Part / 网格上没有核心 /
-            // 核心正在被移除 / 核心换人）。退回旧实例会让一次失效的绑定继续可用。
-            return dev.voidcore.parts.VoidTerminalPart.rebind(
-                    player.level(), treeMenu.getTerminalPos(), treeMenu.getSide(), bound);
+            // 终端：菜单内部已按「维度 + 坐标」在当前网格上重新解析并做了全部闸门。
+            return treeMenu.getCoreForPurchase();
         }
         if (player.containerMenu instanceof PowerCoreMenu coreMenu) {
+            // 核心面板：只读状态页返回 null（状态页不是升级入口），这里不重复判定。
             return coreMenu.getCoreForPurchase();
         }
         return null;

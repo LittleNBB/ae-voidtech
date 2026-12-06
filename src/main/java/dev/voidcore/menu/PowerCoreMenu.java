@@ -8,12 +8,12 @@ import dev.voidcore.registry.ModBlocks;
 import dev.voidcore.registry.ModItems;
 import dev.voidcore.registry.ModMenus;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerData;
+import net.minecraft.world.inventory.DataSlot;
 import net.minecraft.world.inventory.SimpleContainerData;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
@@ -25,76 +25,179 @@ import net.neoforged.neoforge.items.SlotItemHandler;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * 发电核心 GUI 容器（PLAN §7.3 / §7.5；槽位布局按 {@code docs/design/UI_LAYOUT_CONTRACT.md} §7）。
+ * 发电核心 GUI 容器（PLAN §7.3 / §7.5）。
  *
- * <p>M1 时本菜单<b>没有</b>任何 {@link Slot}，只靠 {@link ContainerData} 的同步值显示
- * （联系度、投料速度、AE/t、输出模式、全部升级等级、六面模式），升级按钮走
- * {@link #clickMenuButton}（vanilla 自带 {@code ServerboundContainerButtonClickPacket}，
- * **不需要**自定义网络包）。</p>
+ * <p>本菜单有<b>两种几何</b>，由 {@link #isReadOnly()} 决定：</p>
+ * <ul>
+ *   <li><b>只读状态页</b>（空手右键核心，{@code readOnly = true}）：176×216 的窄面板 ——
+ *       只有状态读数 + 兼容卡槽 + 量子纠缠奇点槽，没有升级区。卡槽在 (152, 5)，
+ *       奇点槽在 (152, 101)，背包贴 216 的底边。</li>
+ *   <li><b>可升级页</b>（{@code readOnly = false}）：176×260 的旧几何 ——
+ *       卡槽在 (175, 6)，背包贴 260 的底边。这是 M2 起的既有布局，<b>一个像素都不动</b>。</li>
+ * </ul>
+ * <p>为什么几何跟着 readOnly 走而不是"再开一个菜单类型"：两者是同一个
+ * {@code MenuType}（{@code voidcore:power_core}），readOnly 是服务端写进 buffer 的
+ * 第二个字段，客户端按同样顺序读回 —— 所以两边对几何的判断必然一致，
+ * 不会出现「客户端按 192 画、服务端按 260 放槽」的错位。</p>
  *
- * <p><b>M2-002-B 起有 37 个槽位</b>：兼容卡槽 1 个 + 玩家背包 36 个。这是一处结构性变化，
- * 不是"多画几个格子"—— 它把 FE 输出链从<b>代码完备但玩家不可达</b>变成可操作
- * （{@code VoidCompatCardItem} 的 FE 链路早就写完了，缺的就是插卡的入口）。</p>
+ * <h2>槽位数量与几何是两件事</h2>
+ * <p>两种几何下的槽位<b>数量可以不同</b>，但<b>同一几何下客户端与服务端必须相等</b>：
+ * vanilla 的点击包按槽位<b>下标</b>寻址，数量不等就是 {@code IndexOutOfBoundsException}。
+ * 所以几何分支只改 {@code x}/{@code y} 参数与「要不要加第 4 个槽」，不走两套 {@code addSlot} 逻辑。</p>
  *
- * <p>数据槽布局（下标 = {@link #DATA_*} 常量，共 {@value #DATA_COUNT} 个）：
- * {@code [contactPermille, emaRateMilli, aePerTickX100, aeMode,
- * level0..level8, side0..side5]}。<b>槽位的加入没有动这套下标</b> ——
- * {@link ContainerData} 与 {@link Slot} 是两套独立编号，混在一起是 bug 温床。</p>
+ * <h2>量子纠缠奇点槽（本轮新增，只读页专属）</h2>
+ * <p>只读状态页在 <b>index 37</b> 追加一个 1×16×16 的槽，专门放 AE2 的量子纠缠奇点。
+ * 它<b>必须排在全部 36 个背包槽之后</b>：兼容卡是 index 0、玩家背包是 1..36，
+ * 这两个下标是既有契约（{@link #quickMoveStack} 与老按键包都按它寻址），
+ * 插在中间会让「把卡塞进卡槽」变成「把卡塞回背包」。所以是<b>追加</b>，不是重排。</p>
+ * <p>可升级页<b>没有</b>这个槽（{@link #SLOT_COUNT} = 37 保持原样）：那是 M2 冻结的
+ * 176×260 布局，量子链接只在状态页呈现。于是只读页 38 槽、可升级页 37 槽，
+ * 各自的 {@link #getSlotCount()} 与客户端一致。</p>
+ *
+ * <h2>数据槽布局</h2>
+ * <p><b>旧字段一个没动</b>（{@code DATA_CONTACT..} 与位打包槽保持原下标），
+ * 新的读数块追加在末尾：</p>
+ * <pre>
+ * index 0             : 联系度千分比（旧，int 直存）
+ * index 1             : EMA 速率 ×1000（旧）
+ * index 2             : AE/t ×100（旧）
+ * index 3             : 输出模式（旧编码，{@code MODE_AE/MODE_FE/MODE_OFFLINE}）
+ * index 4, 5          : 节点购买位打包（旧，2 槽 × 32 位 = 64 节点）
+ * index 6 .. 24       : 核心读数块（{@link CoreStatus}，19 个定长槽：8 读数 + 10 结构 + 1 量子链接 + 连接）
+ * 共 25 个（DATA_COUNT）
+ * </pre>
+ * <p>为什么新的块<b>追加</b>而不是替换旧字段：老屏幕（{@code PowerCoreScreen}）
+ * 还在按旧下标读值，而本次任务不允许动视觉代码。追加让两套读者共存，
+ * 等屏幕切到 {@link #getCoreStatus()} 之后再删旧下标即可。</p>
+ *
+ * <h2>FE 读数是完整 32 位</h2>
+ * <p>读数块走 NeoForge 的 {@code AdvancedContainerSetDataPayload}
+ * （{@code VAR_INT}，已在 {@code build/moddev/artifacts} 的 NeoForge 源码中核实），
+ * 不再受原版 {@code short} 截断影响。所以 100000 乃至 {@code Integer.MAX_VALUE}
+ * 的 FE 存量能原样往返 —— 旧的 {@code ×100} 定点编码在读数块里<b>不</b>继续使用。</p>
  */
 public class PowerCoreMenu extends AbstractContainerMenu {
 
     // ---- 几何（契约 §2 冻结值；屏幕绘制与槽位落位共用这一份，避免两边各存一套）----------
 
-    /** 面板宽 176（{@code 9*18-2+2*8}，AE 硬规则）。 */
+    /** 面板宽 176（{@code 9*18-2+2*8}，AE 硬规则）。两种几何共用。 */
     public static final int PANEL_WIDTH = 176;
-    /** 面板高 260（AE 自身跨度 168~253，高度由内容决定）。 */
+
+    /**
+     * 可升级页（{@code readOnly = false}）的面板高 260 —— <b>既有冻结值，不要改</b>。
+     *
+     * <p>它是 M2 起的布局：升级区 + 背包 + 快捷栏。只读状态页用自己的
+     * {@link #READ_ONLY_PANEL_HEIGHT}（216），由 {@link #getPanelHeight()} 按分支返回。</p>
+     */
     public static final int PANEL_HEIGHT = 260;
 
     /**
-     * 玩家背包与快捷栏：<b>底部锚定</b>（AE {@code player_inventory.json:3-25}）。
+     * 只读状态页（{@code readOnly = true}）的面板高 216。
      *
-     * <p>{@code Position.java:89-95}：没给 {@code top} 时 {@code y = bounds.getHeight() - bottom}
-     * —— 所以 {@code bottom} 是<b>距面板底边的距离</b>，面板高度一变背包自动贴底。
-     * 这正是原版箱子 GUI 的坐标（{@code H=168} 时 84 / 102 / 120 / 142 / 73），
-     * 也是 07:264 强调的「用 bottom 而不是 top 定位」。</p>
+     * <p><b>本轮 192 → 216</b>（用户按截图裁决）：状态页在读数面板与「物品栏」之间
+     * 插了一行独立的「量子纠缠奇点」槽位（QES 行 y 97..118），需要 24px 纵向空间。
+     * 24 正好是「一行槽位 + 一行标签」的高度，于是新高度 = 192 + 24 = 216。</p>
      *
-     * <p><b>必须用算式，不能写死 176/234/165</b>：写死之后一旦面板高度变化，
-     * 背包就与面板脱钩（三类经典症状：快捷栏掉到面板外、标题压在背包高光上、
-     * 底部多出一条面板底色）。</p>
+     * <p>192 的来历（保留成背景，说明这个数不是随手取的）：状态页没有升级区，
+     * 只留「读数区 + 兼容卡槽 + 玩家背包」。192 = 3 行背包（{@code 108..161}）
+     * + 快捷栏（{@code 166..183}）+ 上下留白，刚好让「背包标签 97」落在读数区下方。
+     * 本轮把这三段整体下移 24（见 {@link #READ_ONLY_INV_TOP} 等），仍用
+     * {@code bottom} 锚定 —— 所以「背包贴底」这条规则没有变。</p>
      */
+    public static final int READ_ONLY_PANEL_HEIGHT = 216;
+
+    /**
+     * 只读页新增 QES 行所吃掉的纵向高度。
+     *
+     * <p>背包/快捷栏/标签三者全部由 {@code READ_ONLY_PANEL_HEIGHT - 常量} 算出，
+     * 所以面板高度 +24 时它们自动 +24、自动仍然贴底 —— 这个常量只是把那个 24 写成
+     * 一处可以引用的名字，避免屏幕侧再硬编码一遍（见 {@code PowerCoreScreen} 的 QES 行几何）。</p>
+     */
+    public static final int READ_ONLY_QES_ROW_HEIGHT = 24;
+
     public static final int INV_LEFT = 8;
     public static final int SLOT_STEP = 18;
-    /** {@code bottom: 84} → 主背包 3 行首行 176 / 194 / 212。 */
+
+    /**
+     * 可升级页的背包/快捷栏/标签纵坐标（{@code bottom} 锚定，见下）。
+     *
+     * <p>{@code Position.java:89-95}：没给 {@code top} 时 {@code y = height - bottom}
+     * —— 所以 {@code bottom} 是<b>距面板底边的距离</b>，面板高度一变背包自动贴底。
+     * 这正是原版箱子 GUI 的坐标（{@code H=168} 时 84 / 102 / 120 / 142 / 73）。
+     * <b>必须用算式，不能写死</b>：写死之后一旦面板高度变化，背包就与面板脱钩。</p>
+     */
     public static final int INV_TOP = PANEL_HEIGHT - 84;
-    /** {@code bottom: 26} → 快捷栏 234。 */
     public static final int HOTBAR_TOP = PANEL_HEIGHT - 26;
-    /** 标题 {@code bottom: 95} → 165（{@code player_inventory.json:16-23}）。 */
     public static final int INV_TITLE_Y = PANEL_HEIGHT - 95;
 
     /**
-     * 卡槽：AE {@code "upgrades": { "right": 2, "top": 0 }}（{@code common/common.json:9-13}）。
+     * 只读状态页的背包/快捷栏/标签纵坐标（同样 {@code bottom} 锚定，只是底边是 216）。
      *
-     * <p>{@code Position.java:84-85}：{@code x = bounds.getWidth() - right = 176 - 2 = 174}；
-     * {@code top: 0} → y = 0。所以 28×28 的底板左上角在 (174, 0)，占 {@code x 174..201}、
-     * {@code y 0..27} —— 面板右外侧，故意压在面板右边框上。</p>
+     * <p>本轮面板 192 → 216 后，这三条算式<b>一个字符都没改</b>，取值自动变成
+     * 132 / 190 / 121（= 原来的 108 / 166 / 97 各 + 24）—— 这正是 {@code bottom}
+     * 锚定的价值：新增的 QES 行吃掉的 24px 由面板高度承担，背包依旧贴底，
+     * 不需要在这里再减一遍 24（减了就是下移 48，背包会掉出面板）。</p>
+     */
+    public static final int READ_ONLY_INV_TOP = READ_ONLY_PANEL_HEIGHT - 84;
+    public static final int READ_ONLY_HOTBAR_TOP = READ_ONLY_PANEL_HEIGHT - 26;
+    public static final int READ_ONLY_INV_TITLE_Y = READ_ONLY_PANEL_HEIGHT - 95;
+
+    /**
+     * 可升级页的卡槽底板左边界：AE {@code "upgrades": { "right": 2, "top": 0 }}。
+     *
+     * <p>{@code Position.java:84-85}：{@code x = width - right = 176 - 2 = 174}。
+     * 28×28 的底板左上角在 (174, 0)，占 {@code x 174..201} —— 面板右外侧，
+     * 故意压在面板右边框上。</p>
      */
     public static final int CARD_PANEL_LEFT = PANEL_WIDTH - 2;
 
     /**
-     * 卡槽<b>槽位对象</b>坐标 = (175, 6)。
+     * 可升级页的卡槽<b>槽位对象</b>坐标 = (175, 6)。
      *
-     * <p>{@code UpgradesPanel.java:112-122}：
-     * {@code slotOriginX = this.x}（<b>不含 PADDING</b>）、
-     * {@code slotOriginY = this.y + PADDING}（= 0 + 5）、
-     * 再各 +1 → {@code 175} / {@code 6}。</p>
+     * <p>{@code UpgradesPanel.java:112-122}：{@code slotOriginX = this.x}（<b>不含
+     * PADDING</b>）、{@code slotOriginY = this.y + PADDING}（= 0 + 5），再各 +1 →
+     * {@code 175} / {@code 6}。</p>
      *
-     * <p><b>与绘制差 4px，这是 AE 的刻意设计，不要"修正"</b>：绘制侧
-     * （{@code drawBackgroundLayer:135-136}）用 {@code this.x + PADDING = 179}、
-     * {@code this.y + PADDING = 5}，而槽位对象不含 PADDING。两个值都要照抄，
-     * 只抄一个会整体错位。屏幕侧的绘制入口是 {@code VoidPalette.drawCardPanel}。</p>
+     * <p><b>与绘制差 4px，这是 AE 的刻意设计，不要"修正"</b>：绘制侧用
+     * {@code x + PADDING = 179}、{@code y + PADDING = 5}，而槽位对象不含 PADDING。</p>
      */
     public static final int CARD_SLOT_LEFT = CARD_PANEL_LEFT + 1;   // 174 + 1 = 175
     public static final int CARD_SLOT_TOP = 5 + 1;                 // 0 + PADDING(5) + 1 = 6
+
+    /**
+     * 只读状态页的卡槽槽位坐标 = (152, 5)。
+     *
+     * <p>状态页窄而短，卡槽跟着收进面板内（不再悬在外面）：{@code 152 + 16 = 168}，
+     * 距右边框 8 —— 与背包左边界 8 对称。<b>y = 5</b> 与读数区的首行基线同高，
+     * 让「插卡」这件事在视觉上属于状态区而不是背包区。</p>
+     */
+    public static final int READ_ONLY_CARD_SLOT_LEFT = 152;
+    public static final int READ_ONLY_CARD_SLOT_TOP = 5;
+
+    // ---- 只读状态页的「量子纠缠奇点」行（本轮新增）----------------------------------------
+
+    /**
+     * QES 行的纵向范围：{@code y 97..118}（相对面板左上角）。
+     *
+     * <p>为什么是 97：读数面板从 23 起、FE 行止于约 95（{@code RO_PANEL_Y + 62 + 10}），
+     * 隔 2px 落在 97 —— 正好也是原先「物品栏」标签的基线（192−95 = 97）。
+     * 也就是说这一行<b>占用了旧标签的带子</b>，标签随后整体下移到 121（见
+     * {@link #READ_ONLY_INV_TITLE_Y}，216−95）。</p>
+     */
+    public static final int READ_ONLY_QES_ROW_TOP = 97;
+
+    /** QES 行底部（不含）：97 + 21。分隔线画在 {@link #READ_ONLY_QES_ROW_TOP} 那一行。 */
+    public static final int READ_ONLY_QES_ROW_BOTTOM = READ_ONLY_QES_ROW_TOP + 21;
+
+    /**
+     * QES 行的「量子纠缠奇点」槽位坐标 = (152, 101)。
+     *
+     * <p>{@code 152} 与兼容卡槽同列（{@code 152 + 16 = 168}，距右边框 8，与背包左边界 8 对称）；
+     * {@code 101} 让槽位在行内居中：行 {@code 97..118} 的有效内容带是 {@code 98..117}，
+     * 槽位高 16 → {@code 101} 上下各余 3px。</p>
+     */
+    public static final int READ_ONLY_QES_SLOT_LEFT = 152;
+    public static final int READ_ONLY_QES_SLOT_TOP = 101;
 
     /**
      * 槽位顺序契约（契约 §7.1，极重要）：{@code index 0} = 卡槽、{@code 1..36} = 玩家背包。
@@ -105,8 +208,22 @@ public class PowerCoreMenu extends AbstractContainerMenu {
     public static final int CARD_SLOT_INDEX = 0;
     public static final int INV_START = 1;
     public static final int INV_END = 37;
-    /** 槽位总数 = 1 卡槽 + 27 主背包 + 9 快捷栏。<b>客户端与服务端必须相等</b>。 */
+    /** 可升级页槽位总数 = 1 卡槽 + 27 主背包 + 9 快捷栏。 */
     public static final int SLOT_COUNT = INV_END;
+
+    /**
+     * QES 槽位下标 = <b>37</b>（只读页专属，排在全部 36 个背包槽之后）。
+     *
+     * <p>为什么是追加而不是插在卡槽旁边：index 0（卡）与 1..36（背包）是既有契约，
+     * 插在中间会把玩家背包整体后移一位 —— 老按键包与 {@link #quickMoveStack} 都会错位。
+     * 追加则让两者都保持不变，代价只是新槽的下标是 37 而不是 1。</p>
+     */
+    public static final int QES_SLOT_INDEX = INV_END;
+
+    /** 只读页槽位总数 = 37 + 1（QES）。与 {@link #SLOT_COUNT}（可升级页 37）是<b>两个</b>数。 */
+    public static final int READ_ONLY_SLOT_COUNT = SLOT_COUNT + 1;
+
+    // ---- 旧数据槽（下标冻结：老屏幕还在按它们读值）----------------------------------------
 
     public static final int DATA_CONTACT = 0;
     public static final int DATA_EMA_RATE = 1;
@@ -115,11 +232,10 @@ public class PowerCoreMenu extends AbstractContainerMenu {
     public static final int DATA_LEVEL_0 = 4;
 
     /**
-     * 节点状态占用的槽数。
+     * 节点状态占用的槽数（2 槽 × 32 位 = 64 个节点）。
      *
      * <p><b>Phase 4：从 9 个槽（每槽 1 个节点）改成 2 个槽（位打包，每槽 32 个节点）</b>。
-     * 2 个槽 × 32 位 = <b>64 个节点</b>，对核心面板（只显示主干节点）足够；
-     * 完整升级树走 {@code UpgradeTreeMenu}（2048 个）。</p>
+     * 对核心面板（只显示主干节点）足够；完整升级树走 {@code UpgradeTreeMenu}（2048 个）。</p>
      *
      * <p>旧注释说得很准：「再加节点时必须把 DATA_COUNT 一起 +1，否则新节点会恒读 0
      * —— 表现是 GUI 永远显示 Lv 0/x、玩家点了看不到变化」。
@@ -136,22 +252,26 @@ public class PowerCoreMenu extends AbstractContainerMenu {
     /** 位打包后可显示的节点数 = 2 × 32 = 64。 */
     public static final int MAX_SYNCED_NODES = NODE_SLOTS * NODES_PER_SLOT;
 
+    /** 旧数据槽总数（联系度 + EMA + AE/t + 模式 + 2 个位打包槽 = 6）。 */
+    public static final int LEGACY_DATA_COUNT = DATA_LEVEL_0 + NODE_SLOTS;
+
+    /** 读数块起始下标 = {@value #LEGACY_DATA_COUNT}（紧跟旧字段，中间不留洞）。 */
+    public static final int DATA_STATUS = LEGACY_DATA_COUNT;
+
     /**
-     * 数据槽总数 = 4 个状态 + 2 个位打包槽 = <b>6</b>。
+     * 数据槽总数 = 6 旧字段 + 19 读数 = <b>25</b>。
      *
-     * <p><b>M2-005：19 → 13</b>（删面配置）。<b>Phase 4：13 → 6</b>（位打包）。</p>
-     *
-     * <p><b>为什么状态槽必须连着打包槽</b>：{@link CoreData#get} 用
-     * {@code index - DATA_LEVEL_0} 定位打包槽，中间不能留洞。</p>
+     * <p><b>M2-005：19 → 13</b>（删面配置）。<b>Phase 4：13 → 6</b>（位打包）。
+     * <b>读数块那一轮：6 → 14</b>（追加 {@link CoreStatus} 的 8 槽读数）。
+     * <b>本轮：14 → 25</b>（同一块里再追加 10 个结构报告槽 + 1 个量子链接槽，旧下标全部不变）。</p>
      */
-    public static final int DATA_COUNT = DATA_LEVEL_0 + NODE_SLOTS;
+    public static final int DATA_COUNT = DATA_STATUS + CoreStatus.DATA_COUNT;
 
     /**
      * 面配置按钮的 id 基址 —— <b>M2-005 起已废弃，保留常量只为不破坏旧的按钮包 id 空间</b>。
      *
-     * <p>面配置功能已整体删除（用户裁决：固定「顶面进、四周出电量」）。本常量不再被任何
-     * 屏幕代码引用；留着是因为 {@link #clickMenuButton} 仍会用 {@code id >= SIDE_BUTTON_BASE}
-     * 做一次「明显越界」的兜底拦截 —— 老版本的客户端若发来 100+ 的 id，直接拒绝即可。</p>
+     * <p>{@link #clickMenuButton} 仍会用 {@code id >= SIDE_BUTTON_BASE} 做一次
+     * 「明显越界」的兜底拦截 —— 老版本客户端若发来 100+ 的 id，直接拒绝即可。</p>
      */
     public static final int SIDE_BUTTON_BASE = 100;
 
@@ -167,18 +287,23 @@ public class PowerCoreMenu extends AbstractContainerMenu {
     private final PowerCoreBlockEntity core;
     private final ContainerData data;
 
+    /** 共享读数块（服务端采样、客户端接收）。 */
+    private final CoreStatusData status;
+
     /**
      * 只读标志（用户裁决 2026-11：「发电核心点开只能查看状态，在虚空升级终端里才能查看升级」）。
      *
      * <p><b>为什么由服务端写进 buffer 而不是客户端自己猜</b>：客户端没有 BE，无法区分
-     * 「空手右键核心」得到的<b>状态页</b>和「未来虚空升级终端」开出的<b>可升级页</b> ——
-     * 两者是同一个 {@code MenuType}（{@code voidcore:power_core}）。所以 readOnly 是
-     * 服务端在开窗时写进附加数据的第二个字段，客户端按<b>同样顺序</b>读回
-     * （{@link #PowerCoreMenu(int, Inventory, FriendlyByteBuf)}）。</p>
+     * 「空手右键核心」得到的<b>状态页</b>和「虚空升级终端」开出的<b>可升级页</b> ——
+     * 两者是同一个 {@code MenuType}。所以 readOnly 是服务端在开窗时写进附加数据的
+     * 第二个字段，客户端按<b>同样顺序</b>读回（{@link #PowerCoreMenu(int, Inventory, FriendlyByteBuf)}）。</p>
      *
      * <p>它<b>不只是</b>界面开关：{@link #getCoreForPurchase()} 与 {@link #clickMenuButton(int)}
-     * 在只读时一律拒绝，所以即使有人伪造购买包，状态页也不是升级入口。这一层是服务端权威
-     * （PLAN §7.1），不能只靠客户端不画按钮。</p>
+     * 在只读时一律拒绝，所以即使有人伪造购买包，状态页也不是升级入口。
+     * 这一层是服务端权威（PLAN §7.1），不能只靠客户端不画按钮。</p>
+     *
+     * <p><b>本轮它同时决定几何</b>：只读 → 176×216 窄面板（含 QES 行），可升级 → 176×260。
+     * 见 {@link #getPanelHeight()}。</p>
      */
     private final boolean readOnly;
 
@@ -186,8 +311,8 @@ public class PowerCoreMenu extends AbstractContainerMenu {
      * 客户端卡槽的占位 handler（仅客户端非 null，契约 §7.2）。
      *
      * <p>客户端没有真实 BE，但<b>槽位数量必须与服务端一致</b>：vanilla 的点击包按
-     * {@code slots} 下标寻址，服务端 37、客户端 36 会让客户端发出下标 36 的包，
-     * 服务端 {@code slots.get(36)} 直接 {@code IndexOutOfBoundsException}。</p>
+     * {@code slots} 下标寻址，服务端 38、客户端 37 会让客户端发出下标 37 的包，
+     * 服务端 {@code slots.get(37)} 直接 {@code IndexOutOfBoundsException}。</p>
      *
      * <p>这个占位对象<b>不参与任何业务逻辑</b>：真正的卡状态由 BE 通过 NBT 存档 +
      * 服务端的槽位同步包决定（{@code ClientboundContainerSetSlotPacket} 会把它替换成真实内容），
@@ -196,6 +321,17 @@ public class PowerCoreMenu extends AbstractContainerMenu {
     @Nullable
     private final IItemHandler clientCardPlaceholder;
 
+    /**
+     * 客户端 QES 槽的占位 handler（仅「客户端 + 只读页」非 null）。
+     *
+     * <p>与 {@link #clientCardPlaceholder} 完全同构、同样只为了「槽位数量对齐」而存在。
+     * 单独一个字段而不是复用卡槽占位：两者的 {@code mayPlace} 判据不同
+     * （卡 vs 量子纠缠奇点），共用一个 handler 会让占位对象的 {@code isItemValid}
+     * 说一句和 {@code mayPlace} 不一致的话 —— 而在客户端，那个返回值本来就不会被任何人读。</p>
+     */
+    @Nullable
+    private final IItemHandler clientQesPlaceholder;
+
     // ---- 构造（readOnly 的传法见各构造的注释）-------------------------------------------
 
     /**
@@ -203,7 +339,7 @@ public class PowerCoreMenu extends AbstractContainerMenu {
      *
      * <p><b>保留 3 参重载并默认 {@code readOnly = true}</b>：不传 flag 的调用方只可能是
      * 「开窗看状态」这条路径，给 {@code false} 会让所有忘记传参的地方悄悄变成可升级。
-     * 未来虚空升级终端必须显式传 {@code false}，那是一次有意的、看得见的选择。</p>
+     * 虚空升级终端必须显式传 {@code false}，那是一次有意的、看得见的选择。</p>
      */
     public PowerCoreMenu(int containerId, Inventory playerInventory, PowerCoreBlockEntity core) {
         this(containerId, playerInventory, core.getBlockPos(), new CoreData(core), core, true);
@@ -212,8 +348,8 @@ public class PowerCoreMenu extends AbstractContainerMenu {
     /**
      * 服务端构造（显式 readOnly）。
      *
-     * @param readOnly {@code true} = 只读状态页（空手右键发电核心）；
-     *                 {@code false} = 可升级页（未来的虚空升级终端）
+     * @param readOnly {@code true} = 只读状态页（空手右键发电核心，176×192）；
+     *                 {@code false} = 可升级页（176×260 旧几何）
      */
     public PowerCoreMenu(int containerId, Inventory playerInventory, PowerCoreBlockEntity core,
                          boolean readOnly) {
@@ -227,11 +363,21 @@ public class PowerCoreMenu extends AbstractContainerMenu {
      * <p>读取顺序必须与服务端写手顺序逐字节一致（{@code writeBlockPos} → {@code writeBoolean}），
      * 否则会读到垃圾数据，表现为「客户端菜单参数全是乱的」。</p>
      *
-     * <p>入参类型写成 {@link FriendlyByteBuf}（而不是 {@code RegistryFriendlyByteBuf}），
-     * 这样方法引用对两种 SAM 签名都兼容。</p>
+     * <h2>为什么这里传的是 {@link #LEGACY_DATA_COUNT} 而不是 {@link #DATA_COUNT}（开窗崩溃修复）</h2>
+     * <p>公共构造对 {@code data} 的长度有一道闸门：{@code data.getCount() == LEGACY_DATA_COUNT}，
+     * 因为<b>读数块是单独登记的</b>（{@code addDataSlots(this.status)}），注入的
+     * {@code ContainerData} 只承担 6 个旧字段。</p>
+     * <p>旧代码传的是 {@code DATA_COUNT}（当时 14），于是客户端一开窗就在构造里抛出
+     * {@code IllegalStateException: PowerCoreMenu 旧数据槽数量 14 != 6} ——
+     * 而且因为 {@code client == null} 只在客户端成立，<b>专属服务端/单测都发现不了</b>，
+     * 表现是「右键核心直接崩客户端」。这里按闸门的实际含义传长度，
+     * 读数块的 19 个槽由 {@code addDataSlots(this.status)} 另外登记（总长仍是
+     * {@link #DATA_COUNT} = 25）。</p>
      */
     public PowerCoreMenu(int containerId, Inventory playerInventory, FriendlyByteBuf buf) {
-        this(containerId, playerInventory, buf.readBlockPos(), new SimpleContainerData(DATA_COUNT), null,
+        this(containerId, playerInventory, buf.readBlockPos(),
+                new SimpleContainerData(LEGACY_DATA_COUNT),
+                null,
                 // 只读标志先读出来再交给私有构造：它必须和 writeBlockPos 顺序对齐（见上）。
                 buf.readBoolean());
     }
@@ -241,8 +387,9 @@ public class PowerCoreMenu extends AbstractContainerMenu {
      *
      * <p>槽位在这里统一添加，而不是在两个公开构造里各写一遍 —— 后者正是
      * 「客户端漏加几个槽位」这类只在开窗时才崩、且本地跑不出来（无图形界面）的 bug 的温床。
-     * 只要 {@code core == null} 判定正确，37 个槽位就是<b>同一个代码路径</b>产出的，
-     * 客户端与服务端不可能出现数量差。</p>
+     * 只要 {@code core == null} 判定正确，37 个槽位就是<b>同一个代码路径</b>产出的。</p>
+     *
+     * <p><b>几何按 readOnly 分支，但槽位数量不分叉</b>：只改 {@code x}/{@code y} 实参。</p>
      */
     private PowerCoreMenu(int containerId, Inventory playerInventory, BlockPos corePos,
                           ContainerData data, @Nullable PowerCoreBlockEntity core, boolean readOnly) {
@@ -251,6 +398,23 @@ public class PowerCoreMenu extends AbstractContainerMenu {
         this.core = core;
         this.data = data;
         this.readOnly = readOnly;
+        this.status = new CoreStatusData();
+        if (core != null) {
+            // 服务端：本地核心面板的读数恒为 READY —— 能打开这个菜单就说明玩家右键到了
+            // 一台真实存在的核心。输出模式（AE/FE/OFFLINE）由 CoreStatusData 独立判定，
+            // 所以「插了兼容卡的独立核心」（不接 ME 网络）也能正确显示 FE 读数。
+            this.status.bind(() -> CoreStatusData.sample(
+                    this.core.isRemoved() ? null : this.core,
+                    this.core.isRemoved()
+                            ? CoreStatus.Connection.CORE_NOT_FOUND
+                            : CoreStatus.Connection.READY));
+        }
+
+        // 几何取值：只读状态页一套、可升级页一套（数量不变，只是坐标不同）。
+        final int cardX = readOnly ? READ_ONLY_CARD_SLOT_LEFT : CARD_SLOT_LEFT;
+        final int cardY = readOnly ? READ_ONLY_CARD_SLOT_TOP : CARD_SLOT_TOP;
+        final int invTop = readOnly ? READ_ONLY_INV_TOP : INV_TOP;
+        final int hotbarTop = readOnly ? READ_ONLY_HOTBAR_TOP : HOTBAR_TOP;
 
         // ---- 槽位（index 0..36，契约 §7.1）---------------------------------------------------
         // 卡槽：服务端接 BE 的真实 handler；客户端接占位 handler（同上文 clientCardPlaceholder）。
@@ -258,7 +422,7 @@ public class PowerCoreMenu extends AbstractContainerMenu {
         // 否则会出现「GUI 让放 / 漏斗不让放」或者反过来的分裂行为。
         this.clientCardPlaceholder = core == null ? new ItemStackHandler(1) : null;
         final IItemHandler cardHandler = core != null ? core.getCardHandler() : this.clientCardPlaceholder;
-        this.addSlot(new SlotItemHandler(cardHandler, 0, CARD_SLOT_LEFT, CARD_SLOT_TOP) {
+        this.addSlot(new SlotItemHandler(cardHandler, 0, cardX, cardY) {
             @Override
             public boolean mayPlace(ItemStack stack) {
                 // 与 PowerCoreBlockEntity.cardHandler.isItemValid 同一判据（契约 §7.2）。
@@ -280,12 +444,41 @@ public class PowerCoreMenu extends AbstractContainerMenu {
         for (int row = 0; row < 3; row++) {
             for (int col = 0; col < 9; col++) {
                 this.addSlot(new Slot(playerInventory, col + row * 9 + 9,
-                        INV_LEFT + col * SLOT_STEP, INV_TOP + row * SLOT_STEP));
+                        INV_LEFT + col * SLOT_STEP, invTop + row * SLOT_STEP));
             }
         }
         // 玩家快捷栏 9 格（hotbar 在 Inventory 里是 0..8）。
         for (int col = 0; col < 9; col++) {
-            this.addSlot(new Slot(playerInventory, col, INV_LEFT + col * SLOT_STEP, HOTBAR_TOP));
+            this.addSlot(new Slot(playerInventory, col, INV_LEFT + col * SLOT_STEP, hotbarTop));
+        }
+
+        // ---- QES 槽（index 37，只读页专属，**追加在全部背包槽之后**）-------------------------
+        // 为什么在最后：index 0（卡）与 1..36（背包）是既有契约，插在中间会让背包整体后移。
+        // 为什么只读页才有：176×260 的可升级页是 M2 冻结布局，量子链接只在状态页呈现。
+        if (readOnly) {
+            this.clientQesPlaceholder = core == null ? new ItemStackHandler(1) : null;
+            final IItemHandler qesHandler =
+                    core != null ? core.getQuantumSingularityHandler() : this.clientQesPlaceholder;
+            this.addSlot(new SlotItemHandler(qesHandler, 0,
+                    READ_ONLY_QES_SLOT_LEFT, READ_ONLY_QES_SLOT_TOP) {
+                @Override
+                public boolean mayPlace(ItemStack stack) {
+                    // 与 BE 的 isQuantumSingularity(ItemStack) 同源判据：只认 AE2 量子纠缠奇点。
+                    //
+                    // ⚠ 客户端也要给出<有效预测>：卡槽那边返回的是 `core != null`（客户端恒为 false），
+                    // 那是因为「放不放得下」由服务端定；但 QES 槽的**身份判据**是纯 item 判断，
+                    // 客户端能算、也必须算对 —— 恒 false 会让客户端把玩家的奇点拖拽判定成非法，
+                    // 松手瞬间物品弹回、看起来像「这个槽不吃奇点」。所以这里两侧同一条判据。
+                    return PowerCoreBlockEntity.isQuantumSingularity(stack);
+                }
+
+                @Override
+                public int getMaxStackSize() {
+                    return 1;   // 最多 1 个：这条链接只对应一对奇点
+                }
+            });
+        } else {
+            this.clientQesPlaceholder = null;
         }
 
         // ---- 客户端/服务端槽位数量一致性闸门（契约 §7.2 的第一道防线）-----------------------
@@ -294,14 +487,25 @@ public class PowerCoreMenu extends AbstractContainerMenu {
         // 上面的槽位是**同一个代码路径**产出的（两条构造都汇到这个私有构造），所以这里
         // 断言的是「代码写错了」而不是「分支漏加」：一旦有人删掉某段 addSlot，加载期立刻报错，
         // 而不是等到玩家点第 37 个格子。
-        if (this.slots.size() != SLOT_COUNT) {
+        //
+        // 两种几何的数量**不同**（只读 38 / 可升级 37），但每一种都必须与对端相等 ——
+        // 对端走的是同一个私有构造 + 同一个 readOnly（服务端写进 buffer、客户端读回），
+        // 所以「期望数量」由 readOnly 唯一决定。
+        final int expectedSlots = readOnly ? READ_ONLY_SLOT_COUNT : SLOT_COUNT;
+        if (this.slots.size() != expectedSlots) {
             throw new IllegalStateException("PowerCoreMenu slot count " + this.slots.size()
-                    + " != " + SLOT_COUNT + " (client and server must agree, see UI_LAYOUT_CONTRACT §7.2)");
+                    + " != " + expectedSlots + " (readOnly=" + readOnly
+                    + "; client and server must agree, see UI_LAYOUT_CONTRACT §7.2)");
         }
 
-        for (int i = 0; i < DATA_COUNT; i++) {
+        // ---- 数据槽：旧字段（长度 LEGACY_DATA_COUNT）+ 读数块 ---------------------------------
+        if (data.getCount() != LEGACY_DATA_COUNT) {
+            throw new IllegalStateException("PowerCoreMenu 旧数据槽数量 " + data.getCount()
+                    + " != " + LEGACY_DATA_COUNT + "（客户端与服务端必须同长）");
+        }
+        for (int i = 0; i < LEGACY_DATA_COUNT; i++) {
             final int index = i;
-            this.addDataSlot(new net.minecraft.world.inventory.DataSlot() {
+            this.addDataSlot(new DataSlot() {
                 @Override
                 public int get() {
                     return data.get(index);
@@ -313,6 +517,32 @@ public class PowerCoreMenu extends AbstractContainerMenu {
                 }
             });
         }
+        // 读数块追加在末尾：NeoForge 的 32 位数据槽包按 VAR_INT 下发，
+        // FE 存量/容量不再被 short 截断（见 CoreStatus 类注释）。
+        this.addDataSlots(this.status);
+    }
+
+    // ---- 广播钩子（读数采样）--------------------------------------------------------------
+
+    /** 初始全量下发前先采样一次，避免客户端先看到一帧全 0（SYNCING）。 */
+    @Override
+    public void sendAllDataToRemote() {
+        this.status.refresh();
+        super.sendAllDataToRemote();
+    }
+
+    /**
+     * 每 tick 增量同步前采样一次。
+     *
+     * <p>只采样一次而不是在 {@code ContainerData#get} 里现算：原版
+     * {@code broadcastChanges} 会为每个数据槽各自调一次 {@code get()}，
+     * 在 {@code get()} 里读 BE 等于每 tick 读 14 次。采样一次、读 14 次数组，
+     * 是同一份数据的两种代价。</p>
+     */
+    @Override
+    public void broadcastChanges() {
+        this.status.refresh();
+        super.broadcastChanges();
     }
 
     public BlockPos getCorePos() {
@@ -322,35 +552,112 @@ public class PowerCoreMenu extends AbstractContainerMenu {
     /**
      * 本菜单是否为<b>只读状态页</b>（用户裁决：「发电核心点开只能查看状态」）。
      *
-     * <p>屏幕层据此跳过全部升级控件的创建与点击处理；服务端的
-     * {@link #getCoreForPurchase()} / {@link #clickMenuButton} 也据此拒绝购买请求。
-     * 客户端与服务端拿到的是<b>同一个值</b>（服务端开窗时写进 buffer 的第二个字段），
-     * 所以界面形态与服务端策略不会分叉。</p>
+     * <p>屏幕层据此跳过全部升级控件的创建与点击处理，并选用 176×216 的几何；
+     * 服务端的 {@link #getCoreForPurchase()} / {@link #clickMenuButton} 也据此拒绝购买请求。</p>
      */
     public boolean isReadOnly() {
         return readOnly;
     }
 
-    public int getData(int index) {
-        return data.get(index);
+    // ---- 几何 getter（屏幕按实例取值，不要再用静态常量猜分支）-----------------------------
+
+    /**
+     * 本菜单实例的面板高度：只读状态页 {@value #READ_ONLY_PANEL_HEIGHT}（216），
+     * 可升级页 {@value #PANEL_HEIGHT}（260）。
+     *
+     * <p><b>屏幕应当用它做 {@code imageHeight}</b>，而不要再用静态常量 {@code PANEL_HEIGHT}
+     * （那个是「可升级页」的冻结值）。背包/快捷栏/标签的纵坐标已经由
+     * {@link #getInventoryTop()} 等方法给出，屏幕不需要自己减 84/26/95。</p>
+     */
+    public int getPanelHeight() {
+        return readOnly ? READ_ONLY_PANEL_HEIGHT : PANEL_HEIGHT;
+    }
+
+    /** 本菜单实例的面板宽度（两种几何都是 176；保留方法是为了屏幕侧对称取值）。 */
+    public int getPanelWidth() {
+        return PANEL_WIDTH;
     }
 
     /**
-     * 升级按钮：{@code id} = 节点下标（{@link UpgradeTree#indexOf(String)}）。
+     * 本菜单实例的槽位总数：只读 {@value #READ_ONLY_SLOT_COUNT}（38），
+     * 可升级 {@value #SLOT_COUNT}（37）。
      *
-     * <p>这是 M1 的升级入口（PLAN §7.5）：客户端按钮只调
-     * {@code minecraft.gameMode.handleInventoryButtonClick(containerId, id)}，vanilla 的
-     * {@code ServerboundContainerButtonClickPacket} 会把它送到这里，**不需要**自定义网络包。</p>
-     *
-     * <p>判定与扣料全部委托给 {@code PowerCoreBlockEntity#tryUpgrade}（服务端权威，PLAN §7.1）；
-     * 本方法只做「越界 / 未绑定核心 / BE 已被移除」的防御检查。</p>
-     *
-     * <p><b>M2-005</b>：面配置按钮分支已删除（面语义固定）。仍保留
-     * {@code id >= SIDE_BUTTON_BASE} 的兜底拦截，让旧客户端发来的 100+ id 直接被拒，
-     * 而不是落进下面的升级越界判断后表现为「点了没反应却也不报错」。</p>
-     *
-     * @return {@code true} = 升级成功（vanilla 用它决定是否需要额外同步）
+     * <p>给屏幕与测试一个<b>按实例</b>取的数：直接读静态 {@link #SLOT_COUNT} 会以为只读页
+     * 也是 37，于是「背包之后还有一个格子」这件事在绘制与点击判定里都会被漏掉。</p>
      */
+    public int getSlotCount() {
+        return this.slots.size();
+    }
+
+    /** 卡槽<b>槽位对象</b>的 x：只读 152，可升级 175。 */
+    public int getCardSlotX() {
+        return this.slots.get(CARD_SLOT_INDEX).x;
+    }
+
+    /** 卡槽<b>槽位对象</b>的 y：只读 5，可升级 6。 */
+    public int getCardSlotY() {
+        return this.slots.get(CARD_SLOT_INDEX).y;
+    }
+
+    /**
+     * QES 槽<b>槽位对象</b>的 x（只读 152）；可升级页没有这个槽，返回 {@code -1}。
+     *
+     * <p>返回 -1 而不是 0：0 是一个合法坐标（面板左边缘），调用方无法区分
+     * 「这个槽在 x=0」与「没有这个槽」。屏幕据此决定画不画那一行。</p>
+     */
+    public int getQuantumSlotX() {
+        return readOnly ? this.slots.get(QES_SLOT_INDEX).x : -1;
+    }
+
+    /** QES 槽<b>槽位对象</b>的 y（只读 101）；可升级页返回 {@code -1}。 */
+    public int getQuantumSlotY() {
+        return readOnly ? this.slots.get(QES_SLOT_INDEX).y : -1;
+    }
+
+    /** 主背包首行纵坐标：{@code height - 84}（只读 132，可升级 176）。 */
+    public int getInventoryTop() {
+        return readOnly ? READ_ONLY_INV_TOP : INV_TOP;
+    }
+
+    /** 快捷栏纵坐标：{@code height - 26}（只读 190，可升级 234）。 */
+    public int getHotbarTop() {
+        return readOnly ? READ_ONLY_HOTBAR_TOP : HOTBAR_TOP;
+    }
+
+    /** 「Inventory」标签纵坐标：{@code height - 95}（只读 121，可升级 165）。 */
+    public int getInventoryLabelY() {
+        return readOnly ? READ_ONLY_INV_TITLE_Y : INV_TITLE_Y;
+    }
+
+    /** 背包左边界（两种几何都是 8）。 */
+    public int getInventoryLeft() {
+        return INV_LEFT;
+    }
+
+    /** 槽位横向步长（两种几何都是 18）。 */
+    public int getSlotStep() {
+        return SLOT_STEP;
+    }
+
+    public int getData(int index) {
+        if (index < 0 || index >= DATA_COUNT) {
+            return 0;
+        }
+        // 读数块走自己的数组（与服务端采样/客户端网络包共用同一块），旧字段走注入的 ContainerData。
+        return index >= DATA_STATUS ? this.status.get(index - DATA_STATUS) : data.get(index);
+    }
+
+    /**
+     * 共享读数块（终端的「核心状态」页与核心面板的状态页都用它渲染）。
+     *
+     * <p>与旧字段的关系：旧字段（联系度/AE/t/模式/节点位）<b>仍然有效且继续同步</b>，
+     * 本方法是给新屏幕用的、语义更完整的版本 —— 它把「连接状态、FE 存量与容量、
+     * 每秒换算」都带上了。两套读者并存是刻意的过渡形态（见类注释「数据槽布局」）。</p>
+     */
+    public CoreStatus getCoreStatus() {
+        return this.status.snapshot();
+    }
+
     /**
      * 供购买请求处理器取「玩家当前真正打开的核心」。
      *
@@ -396,7 +703,7 @@ public class PowerCoreMenu extends AbstractContainerMenu {
         // 服务端用自己当前快照解析，绝不信任客户端传来的下标含义
         // （用户裁决：节点列表顺序不是稳定身份，数据包改动后位置会变）。
         java.util.List<dev.voidcore.logic.Upgrade> serverNodes = ServerUpgradeAccess.all();
-        if (id < 0 || id >= serverNodes.size()) {
+        if (id >= serverNodes.size()) {
             return false; // 越界按钮 id（防伪造包）
         }
         if (this.core.isRemoved() || !this.core.getBlockPos().equals(this.corePos)) {
@@ -439,7 +746,8 @@ public class PowerCoreMenu extends AbstractContainerMenu {
             return false;
         }
         if (level != player.level()) {
-            // 跨维度：开窗时 VoidCoreConfig.LINK_CROSS_DIMENSION 已在开窗路径上校验过，这里不再用距离判定。
+            // 跨维度：开窗时 VoidCoreConfig.LINK_CROSS_DIMENSION 已在开窗路径上校验过，
+            // 这里不再用距离判定。
             return true;
         }
         double maxDistance = VoidCoreConfig.linkMaxDistance();
@@ -452,21 +760,20 @@ public class PowerCoreMenu extends AbstractContainerMenu {
     /**
      * Shift+点击搬运（契约 §7.4）。
      *
-     * <p>本菜单只有一个容器槽（卡槽），所以规则很短：</p>
+     * <p>本菜单最多有两个容器槽（卡槽 + 只读页的 QES 槽），规则很短：</p>
      * <ul>
-     *   <li><b>从卡槽移出</b> → 找背包空位（{@code reverseDirection=true}，先填快捷栏，与 vanilla 一致）</li>
-     *   <li><b>从背包移入</b> → <b>仅当</b>物品是 {@code VOID_COMPAT_CARD} 才进卡槽；否则原样退回
-     *       {@link ItemStack#EMPTY}（返回值代表"一个都没搬动"）</li>
+     *   <li><b>从卡槽 / QES 槽移出</b> → 找背包空位（{@code reverseDirection=true}，先填快捷栏，与 vanilla 一致）</li>
+     *   <li><b>从背包移入</b> → 量子纠缠奇点进 QES 槽、{@code VOID_COMPAT_CARD} 进卡槽；
+     *       两者都不是则原样退回 {@link ItemStack#EMPTY}（返回值代表"一个都没搬动"）</li>
      * </ul>
      *
-     * <p><b>为什么非卡物品必须返回 EMPTY 而不是把它丢进某个槽</b>：本菜单没有别的容器槽，
+     * <p><b>为什么非卡非奇点物品必须返回 EMPTY 而不是把它丢进某个槽</b>：本菜单没有别的容器槽，
      * 「搬不动」的语义就是返回空栈。返回原栈会让 vanilla 认为搬运成功，玩家的物品可能被
      * 静默复制或丢失。</p>
      *
-     * <p>卡槽 {@code mayPlace} 已经做了 {@code VOID_COMPAT_CARD} 判定，这里的类型检查是第二道闸门：
-     * {@link #moveItemStackTo} 内部会不会落到卡槽取决于 {@code mayPlace}，但提前判定可以
-     * 避免「背包→背包」这种本菜单不该发生的行为（{@code moveItemStackTo} 在
-     * {@code reverseDirection=true} 时可能把物品挪到另一个背包槽，对玩家是"物品跳位移"）。</p>
+     * <p><b>QES 只读页才有</b>：可升级页没有 index 37，所以 {@code readOnly} 守卫同时挡住
+     * 「奇点被搬进一个不存在的槽」和「从不存在槽位取下标」。卡槽的行为<b>一个字都没改</b> ——
+     * 已装好的奇点在 allowQuickMove 之外也不会被搬去卡槽（{@code is} 判据互斥）。</p>
      */
     @Override
     public ItemStack quickMoveStack(Player player, int index) {
@@ -488,12 +795,26 @@ public class PowerCoreMenu extends AbstractContainerMenu {
         if (index == CARD_SLOT_INDEX) {
             // 卡槽 → 玩家背包（含快捷栏）
             changed = this.moveItemStackTo(inSlot, INV_START, INV_END, true);
+        } else if (index == QES_SLOT_INDEX) {
+            // QES 槽 → 玩家背包。同卡槽：反向找空位（先填快捷栏，与 vanilla 一致）。
+            changed = this.moveItemStackTo(inSlot, INV_START, INV_END, true);
         } else {
-            // 玩家背包 → 卡槽：只有兼容卡才进；别的物品在这里就返回 EMPTY。
-            if (!inSlot.is(ModItems.VOID_COMPAT_CARD.get())) {
+            // 玩家背包 → 两个容器槽之一。判据顺序很重要：先判奇点，再判兼容卡。
+            //
+            // 为什么要区分而不是「先试卡槽再试奇点槽」：两个槽都只收一种物品，
+            // 而 moveItemStackTo 的成功与否依赖 mayPlace。先试卡槽会让奇点被卡槽
+            // 拒掉（返回未搬运），再试奇点槽才成功 —— 行为对，但多一次无意义扫描；
+            // 更重要的是「两个槽都不收 → 返回 EMPTY」这条语义只能靠显式判据表达，
+            // 靠两次试探会让代码读起来像「碰巧搬进去了」。
+            if (readOnly && PowerCoreBlockEntity.isQuantumSingularity(inSlot)) {
+                changed = this.moveItemStackTo(inSlot, QES_SLOT_INDEX, QES_SLOT_INDEX + 1, false);
+            } else if (inSlot.is(ModItems.VOID_COMPAT_CARD.get())) {
+                changed = this.moveItemStackTo(inSlot, CARD_SLOT_INDEX, CARD_SLOT_INDEX + 1, false);
+            } else {
+                // 既不是奇点也不是兼容卡：本菜单没有别的容器槽，搬不动就返回空栈。
+                // 返回原栈会让 vanilla 认为搬运成功，玩家的物品可能被静默复制或丢失。
                 return ItemStack.EMPTY;
             }
-            changed = this.moveItemStackTo(inSlot, CARD_SLOT_INDEX, CARD_SLOT_INDEX + 1, false);
         }
         if (!changed) {
             return ItemStack.EMPTY;
@@ -522,7 +843,7 @@ public class PowerCoreMenu extends AbstractContainerMenu {
         if (nodeIndex < 0 || nodeIndex >= MAX_SYNCED_NODES) {
             return 0;
         }
-        int packed = this.getData(DATA_LEVEL_0 + BitPacking.slotOf(nodeIndex));
+        int packed = this.data.get(DATA_LEVEL_0 + BitPacking.slotOf(nodeIndex));
         return BitPacking.unpack(packed, BitPacking.bitOf(nodeIndex));
     }
 
@@ -575,7 +896,7 @@ public class PowerCoreMenu extends AbstractContainerMenu {
 
         @Override
         public int getCount() {
-            return DATA_COUNT;
+            return LEGACY_DATA_COUNT;
         }
 
         /**

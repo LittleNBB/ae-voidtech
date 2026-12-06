@@ -163,6 +163,22 @@ public record UpgradeTreeSyncPayload(
      * 而玩家会以为「系统马上就又会填满」（那正是他遇到的问题）。
      * 看不到「已暂停」这三个字，他的操作就像是没生效。</p>
      *
+     * <h2>为什么升到 "8"（多方块结构状态，2026-12-05）</h2>
+     * <p>{@link dev.voidcore.menu.CoreStatus} 的<b>数据槽</b>（不是本包）追加了两个多方块结构报告
+     * 与一个量子链接状态：8 → 19 槽。数据槽走的是 NeoForge 的
+     * {@code AdvancedContainerSetDataPayload}，与本包是两条独立通道；<b>升号的理由不是字节串位</b>，
+     * 而是「两端对同一份读数的解释必须同一版」：</p>
+     * <ol>
+     *   <li>旧客户端的 {@code CoreStatus} 只有 8 个槽，它会忽略多出来的 11 个槽 ——
+     *       界面不崩，但<b>永远看不到结构状态</b>，玩家会以为球体没建好；</li>
+     *   <li>{@code FormationState} 与 {@code QuantumLinkState} 的 <b>ordinal 就是线协议</b>。
+     *       任一枚举在后续版本里插入一个成员（例如给环加一个中间态），
+     *       旧客户端就会把新状态 id 显示成另一个既有状态的文案 —— 那是静默的语义分叉，
+     *       比解析失败难查得多。</li>
+     * </ol>
+     * <p>升号让 NeoForge 在握手阶段就拒绝版本不一致的客户端（见下），而不是让玩家
+     * 对着一个「状态永远检测中」的界面猜原因。</p>
+     *
      * <h2>版本不一致时框架会拒绝连接（无需自写兼容层）</h2>
      * <p>NeoForge 在握手阶段协商通道版本：{@code NetworkComponentNegotiator} 发现
      * 两端版本字符串不等就判定协商失败（{@code version.mismatch}），下发
@@ -170,7 +186,7 @@ public record UpgradeTreeSyncPayload(
      * 读到错位的数据 —— 它在世界加载前就被挡在门外了。这也是本模组不需要
      * 「按版本分支解码」的原因：版本号本身就是拒绝条件。</p>
      */
-    public static final String PROTOCOL_VERSION = "6";
+    public static final String PROTOCOL_VERSION = "8";
 
     // -----------------------------------------------------------------------
     // 单个节点的线格式

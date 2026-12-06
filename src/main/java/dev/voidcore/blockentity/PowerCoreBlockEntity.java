@@ -8,10 +8,13 @@ import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.MEStorage;
 import appeng.blockentity.grid.AENetworkedBlockEntity;
+import appeng.core.definitions.AEItems;
 import dev.voidcore.VoidCore;
 import dev.voidcore.VoidCoreConfig;
+import dev.voidcore.compat.ae2.CoreQuantumLink;
 import dev.voidcore.logic.CoreMath;
 import dev.voidcore.logic.Payments;
+import dev.voidcore.logic.QuantumLinkState;
 import dev.voidcore.logic.Upgrade;
 import dev.voidcore.logic.UpgradeCost;
 import dev.voidcore.logic.UpgradeLevels;
@@ -22,8 +25,17 @@ import dev.voidcore.upgrade.UpgradePurchaseGate;
 import dev.voidcore.upgrade.UpgradeTreeSnapshot;
 import dev.voidcore.upgrade.UpgradeUnlockEvaluator;
 import dev.voidcore.upgrade.server.ServerUpgradeAccess;
+import dev.voidcore.modifier.CalculationContext;
+import dev.voidcore.modifier.FactorContribution;
+import dev.voidcore.modifier.ModifierCollector;
 import dev.voidcore.registry.ModBlockEntities;
 import dev.voidcore.registry.ModItems;
+import dev.voidcore.structure.CentralSphere;
+import dev.voidcore.structure.FormationState;
+import dev.voidcore.structure.MatterConversionRing;
+import dev.voidcore.structure.StructureBlueprint;
+import dev.voidcore.structure.StructureCheck;
+import dev.voidcore.structure.StructureConstruction;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -34,13 +46,17 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.items.ItemStackHandler;
 import org.jetbrains.annotations.Nullable;
@@ -110,6 +126,13 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     private static final String NBT_CARD = "card";
     private static final String NBT_FE = "fe";
     private static final String NBT_INPUT = "input";
+    /**
+     * 量子纠缠奇点槽（与外部 ME 网络配对用）。
+     *
+     * <p>旧存档没有这个键 → 读成空槽。<b>不要</b>给它一个会被当成「已填」的默认值：
+     * 老玩家的核心不该凭空多出一个他们从没放进去的配对奇点。</p>
+     */
+    private static final String NBT_QUANTUM_SINGULARITY = "quantumSingularity";
     // 旧存档里的 "pending" 键已废弃：核心不再存物质，读档时直接忽略（缺失/存在都不影响）。
     // M2-005 起 "sides"（六面 I/O 配置）同样废弃：面语义改成固定的「顶面进、四周出」，
     // 玩家不再配置，所以读档时忽略该键（不报错、不迁移、不删除）。
@@ -436,8 +459,109 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     private double lastSpeedRatio;
     private long tickCounter;
 
+    // ---- 多方块结构状态（2026-12-05，运行时临时状态，**不存档**）-----------------------------
+    //
+    // 这一组字段刻意**不进 NBT**：结构是否成型完全由世界里的方块决定，是可重新推导的事实。
+    // 把它落盘会制造第二个真相 —— 存档说「成型」而方块已被拆掉时，谁对？这里的选择是
+    // 「只知道世界」：读档后一律从 CHECKING 开始，第一次扫描就能收敛。
+    //
+    // 同理也**不**调 setChanged()/网络同步：本类是 AE2 的 BlockEntity，setChanged 会触发落盘，
+    // 而结构状态每 20 tick 变一次、且菜单是自己轮询的（见 PowerCoreMenu 的 ContainerData）。
+    // 为一份读档即失效的派生值反复写盘，只会让区块被无谓标脏。
+
+    /**
+     * 中央球体的最近一次检查结果。
+     *
+     * <p>初值 {@link StructureCheck#of(FormationState#CHECKING)}：还没扫过。用 CHECKING 而不是
+     * LOCKED/MISSING_BLOCK 作初值，是因为「不知道」与「确定没有」在 UI 上是两句话 ——
+     * 前者会在一秒内自解，后者会误导玩家去拆/建方块。</p>
+     */
+    private StructureCheck sphereCheck = StructureCheck.of(FormationState.CHECKING);
+
+    /**
+     * 物质转换环的最近一次检查结果。语义同上。
+     *
+     * <p>球体未成型时这里存的是 {@link FormationState#NEEDS_SPHERE}（球体是环的前提），
+     * 而不是「环没成型」—— 两者对玩家的下一步动作不同。</p>
+     */
+    private StructureCheck ringCheck = StructureCheck.of(FormationState.CHECKING);
+
+    /**
+     * 最近一次球体检查用的旋转（环的配向由它唯一确定）。
+     *
+     * <p>{@link Rotation#NONE} 是「还不知道」的占位。存在这里而不是每次从世界读，
+     * 是为了让 {@link #getSphereRotation()} 在扫描间隙也返回一致的值，
+     * 且保证「环用哪个旋转检查的」与「球体记录的旋转」永远是同一个数。</p>
+     */
+    private Rotation sphereRotation = Rotation.NONE;
+
+    /** 球心空洞的开场时刻。-1 表示未成型。由结构检测结果派生，仅同步给渲染端。 */
+    private long voidApertureOpenedAt = -1L;
+
+    /**
+     * 下一次结构扫描的 game time。
+     *
+     * <p><b>为什么是每个 BE 自己的计数而不是全局的 {@code gameTime % 20}</b>：
+     * 若所有核心都在 {@code gameTime % 20 == 0} 那一刻扫描，同 tick 内会叠加 N 次全结构遍历
+     * （每个球体约上千方块，环更大）。错峰到「各自每 20 tick 一次」后，单 tick 的峰值
+     * 降到 1/N，而每个结构的刷新频率不变。这也是「不增加全局监听器/区块票据」的配套选择。</p>
+     *
+     * <p>{@code Long.MIN_VALUE} = 从未扫描过 → 首次服务端 tick 立即扫一次。</p>
+     */
+    private long nextStructureScanTick = Long.MIN_VALUE;
+
+    /**
+     * 首轮排期用的相位偏移（{@code 0..19}），由方块坐标决定，只算一次。
+     *
+     * <p><b>为什么需要它</b>：光有 {@link #nextStructureScanTick} 还不够 ——
+     * 「放在同一 tick 加载」的一批核心（例如玩家飞到一片基地区域，一次加载 3 个核心的区块，
+     * 或服务器重启时整片区域同 tick 上线）会在同一 game time 上完成首次扫描，
+     * 于是之后每 20 tick 仍然<b>一起</b>扫描，错峰完全失效。「每个核心里存一个 next」这件事
+     * 只在「首扫时刻本来就不同」时才等于错峰。</p>
+     *
+     * <p>用坐标散列取相位是刻意的：它把「同时上线」拆成最多 20 个不同的相位槽，
+     * 且不需要任何全局注册表（不引入全局状态，也就没有跨存档/跨维度的清理问题）。</p>
+     *
+     * <p>{@code Integer.MIN_VALUE} = 还没算过（首次扫描时才需要，因为那时 {@code worldPosition}
+     * 一定已就绪）。此后固定 20 tick 周期，<b>不再</b>重复加这个偏移 —— 否则周期会变成
+     * {@code 20 + phase}，既不是设计值，也会让不同核心以不同频率刷新。</p>
+     */
+    private int structureScanPhase = Integer.MIN_VALUE;
+
     /** 兼容卡槽（PLAN §6.5）。**不**注册 {@code Capabilities.ItemHandler} → 外部无法自动化塞卡。 */
     private final ItemStackHandler cardHandler;
+
+    /**
+     * 量子纠缠奇点槽（与外部 ME 网络的配对件）。
+     *
+     * <p><b>不注册任何 capability</b>：这个槽是「玩家亲自把配对件放进核心」这件事的
+     * 物质载体，一旦开放给管道/漏斗自动化，任何人（包括敌对玩家）都能远程把别的
+     * 频率塞进来，等于抢走核心所在的网络 —— 与兼容卡槽同一个理由。</p>
+     *
+     * <p>谓词用 {@link PowerCoreBlockEntity#isQuantumSingularity} 而不是就地写物品判断：
+     * 判定口径只允许有一个真相，菜单/预览/连接逻辑都从这里取。</p>
+     */
+    private final ItemStackHandler quantumSingularityHandler;
+
+    /**
+     * 与外部 ME 网络的连接（真实连接，非状态展示）。
+     *
+     * <p>在构造器里、槽之后赋值：它读槽，而内联初始化会在构造器体之前跑完，
+     * 那时槽还是 null。</p>
+     */
+    private final CoreQuantumLink quantumLink;
+
+    /**
+     * 多方块建造流程（另一个 worker 的引擎，本类只负责驱动与取消）。
+     *
+     * <p>引擎需要宿主来读结构状态、标记方块更新，但它不持有 BE 的生命周期 ——
+     * 生命周期归本类管（见 {@link #setRemoved()} / {@link #onChunkUnloaded()}）。
+     * 行为与输入全在 {@code StructureConstruction} 里，本类不重复实现。</p>
+     *
+     * <p>构造器里赋值，与 {@link #quantumLink} 同理：宿主对象交给引擎时，
+     * 本对象的字段必须已经初始化完毕。</p>
+     */
+    private final StructureConstruction construction;
 
     /**
      * 输入槽（Slice 1）：容量 = 当前吞吐上限（整数）。管道推入，核心每 tick 吞掉，物品永久消失。
@@ -484,6 +608,34 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
                 PowerCoreBlockEntity.this.onCardChanged();
             }
         };
+
+        // 量子奇点槽：容量 1（一个核心只对一条外部 ME 网络），且**只**认配对件本身。
+        // 「未配对的奇点」也允许放进来：那是玩家手里刚拿到、还没经过末影珍珠爆炸的东西，
+        // 核心要能把它收下并显示「未配对」，而不是让它卡在手上无法理解为什么塞不进去。
+        // 真正的配对判定在 CoreQuantumLink（要求 ENTANGLED_SINGULARITY_ID > 0）。
+        this.quantumSingularityHandler = new ItemStackHandler(1) {
+            @Override
+            public boolean isItemValid(int slot, ItemStack stack) {
+                return isQuantumSingularity(stack);
+            }
+
+            /** 频率是物品的身份：限定 1 个，任何堆叠都会把两张不同的配对件抹成一张。 */
+            @Override
+            public int getSlotLimit(int slot) {
+                return 1;
+            }
+
+            @Override
+            protected void onContentsChanged(int slot) {
+                PowerCoreBlockEntity.this.onQuantumSingularityChanged();
+            }
+        };
+
+        // 两个协作者必须在构造器体里建，不能写成字段内联初始化：
+        // 它们都吃 this（连接要读槽、引擎要读结构），而内联初始化跑在构造器体之前，
+        // 那时槽与升级等级这些字段还是 null。
+        this.quantumLink = new CoreQuantumLink(this);
+        this.construction = new StructureConstruction(this);
 
         this.inputHandler = new ItemStackHandler(1) {
             /**
@@ -609,6 +761,290 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         core.tickServer();
     }
 
+    // ---- 多方块结构：检查与缓存（2026-12-05） -------------------------------------------------
+
+    /**
+     * 结构扫描的周期（tick）。与 {@link #TICKS_PER_SECOND} 同值但<b>语义不同</b>，
+     * 所以单独命名：那是「一秒」这个协议常量，这是「结构多快能反映一次世界变化」。
+     */
+    private static final int STRUCTURE_SCAN_INTERVAL_TICKS = 20;
+
+    /**
+     * 允许检查多方块结构的最低时代等级。
+     *
+     * <p>时代Ⅱ 的入口节点就是「解锁模块化多方块」的开始节点（ROADMAP D10），
+     * 所以结构检测卡在 {@code currentEraRank() >= 2}：时代Ⅰ 的玩家连检测都不跑，
+     * 免得为一件他还没解锁的机制付出扫描成本。</p>
+     *
+     * <p><b>判据是「已购买的入口」而不是「玩家手上有多少个方块」</b>：后者能被
+     * 提前摆成一个「假球体」骗出加成。</p>
+     */
+    private static final int MULTIBLOCK_MIN_ERA_RANK = 2;
+
+    /**
+     * 结构检查的入口（每 tick 调一次，内部自己节流）。
+     *
+     * <h2>顺序：先排期，再查时代，最后才扫</h2>
+     * <p>时代不足时直接落到 {@link FormationState#LOCKED} 并<b>不扫描任何方块</b>：
+     * 这是「未解锁」与「建错了」的区分。若在未解锁时还去扫，玩家会看到一堆
+     * {@code MISSING_BLOCK} —— 那是在催他去补方块，而他其实还买不到那个时代。</p>
+     *
+     * <h2>错峰</h2>
+     * <p>每个核心自己记 {@link #nextStructureScanTick} 与 {@link #structureScanPhase}，
+     * 因此不同核心的扫描落在不同 tick 上（见那两个字段的注释）。首次服务端 tick 一定扫一次
+     * —— 否则玩家重进世界后要等最多一秒才能看到结构状态，而这一秒里
+     * {@link #activeModuleContributions()} 会是空的，表现为「刚重进时产能掉一截又涨回来」。</p>
+     */
+    private void tickStructure() {
+        if (this.level == null) {
+            return;
+        }
+        long now = this.level.getGameTime();
+
+        // ① 节流：未到点就先做「已成型结构的失载检测」，再返回。
+        //
+        // 为什么失载检测**不能**等到下一次完整扫描：扫描是 20 tick 一次，而区块卸载
+        // 之后的 getBlockState 会返回空气/加载中状态，若这段时间里还在按「已成型」发加成，
+        // 玩家就能靠把区块挤出去白嫖一秒钟的结构收益。所以每个 tick 都要问一次
+        // 「我上次认定的那批区块还在吗」—— 那句问话只看区块票据，不遍历方块。
+        if (now < this.nextStructureScanTick) {
+            verifyLoadedChunks();
+            return;
+        }
+
+        // ② 排下一次。**周期恒为 20 tick**，相位只在首扫后的那一次补上：
+        //
+        //   首扫（phase == MIN_VALUE）：立即扫，并把下一次推到 now + 20 + phase（0..19），
+        //     于是同 tick 一起上线的多个核心，之后分别落在不同的 tick 上；
+        //   之后：next = now + 20 —— 周期严格 20，相位差从此保持不变。
+        //
+        // 为什么不把相位每次都加上：那会让周期变成 20 + phase（19 个核心变 39 tick 一次），
+        // 刷新频率就不是设计值了。也不做「对齐到 gameTime % 20」——那正是要把它们错开的东西。
+        //
+        // 排期必须在时代门禁**之前**完成：否则时代未达时 next 永远停在 MIN_VALUE，
+        // 每个 tick 都会重算一遍 era（遍历整棵升级树 + 构造等级映射），
+        // 而「未解锁」恰恰是最常见、最长久的那个状态。
+        int delay = STRUCTURE_SCAN_INTERVAL_TICKS;
+        if (this.structureScanPhase == Integer.MIN_VALUE) {
+            // 坐标散列取相位：把「同时上线」拆成最多 20 个相位槽，且不需要任何全局注册表。
+            this.structureScanPhase = Math.floorMod(
+                    this.worldPosition.getX() * 31 + this.worldPosition.getZ(),
+                    STRUCTURE_SCAN_INTERVAL_TICKS);
+            delay += this.structureScanPhase;
+        }
+        this.nextStructureScanTick = now + delay;
+
+        // ③ 时代门禁：未达 Era II 一律 LOCKED，且**不扫描任何方块**。
+        if (this.currentEraRank() < MULTIBLOCK_MIN_ERA_RANK) {
+            this.sphereCheck = StructureCheck.of(FormationState.LOCKED);
+            this.ringCheck = StructureCheck.of(FormationState.LOCKED);
+            this.sphereRotation = Rotation.NONE;
+            return;
+        }
+
+        // ④ 完整扫描：球体优先，因为环的配向由球体决定。
+        scanSphere();
+        // ⑤ 环：只有球体成型时才检查（否则报 NEEDS_SPHERE，且**不**做定点检查）。
+        if (this.sphereCheck.formed()) {
+            scanRing();
+        } else {
+            this.ringCheck = StructureCheck.of(FormationState.NEEDS_SPHERE);
+        }
+    }
+    /**
+     * 检查中央球体。
+     *
+     * <p>传入的 {@code preferred} 是上一次记录的旋转：球体若已成型，保持同一配向可以避免
+     * 「只要有两个对称配向就来回跳」。{@link CentralSphere#inspect} 会在球体本身对称、
+     * 多个配向都成立时按这个偏好选一个，从而让结果稳定可复现。</p>
+     *
+     * <p>结果里的 {@code rotation()} <b>永远</b>写回 {@link #sphereRotation}（即便这次没成型）：
+     * 它表达的是「这次检查采用的配向」，环必须用同一个数去算控制器位置。
+     * 若只在成型时写，环就会拿上一次的旧旋转去检查一个已经被拆掉的球体。</p>
+     */
+    private void scanSphere() {
+        CentralSphere.Result result = CentralSphere.inspect(
+                serverLevel(), this.worldPosition, this.sphereRotation);
+        this.sphereCheck = result.check();
+        this.sphereRotation = result.rotation();
+    }
+
+    /**
+     * 检查物质转换环。
+     *
+     * <p>用 {@link #sphereRotation} 而不是「自己再猜一次配向」：环的控制器位置是
+     * {@code corePos + 旋转(固定偏移)}，与球体共用同一个旋转基准。两处各算一次
+     * 的结果会在「球体对称、环不对称」时打架 —— 球体说 NONE 成立、环按 90° 找不到控制器，
+     * 于是明明搭对了却显示不完整。</p>
+     */
+    private void scanRing() {
+        this.ringCheck = MatterConversionRing.inspect(
+                serverLevel(), this.worldPosition, this.sphereRotation);
+    }
+
+    /**
+     * 「已成型结构所在区块是否还加载着」的廉价检测，<b>每 tick</b> 都跑。
+     *
+     * <h2>为什么不能只靠定时扫描</h2>
+     * <p>区块卸载后 {@code getBlockState} 会给出空气，于是定时扫描本身也能发现「结构没了」；
+     * 但那有最多 20 tick 的窗口期，期间加成仍在生效。用区块票据判定把这个窗口关掉：
+     * 卸载即刻生效为 {@link FormationState#CHUNKS_UNLOADED}，效果立即停。</p>
+     *
+     * <h2>为什么只查「已成型」的那一个</h2>
+     * <p>只有成型状态才有「正在生效、必须立刻停」的语义。未成型时（MISSING_BLOCK 等）
+     * 本来就不发加成，检查只是白花钱。而 {@link FormationState#CHUNKS_UNLOADED} 状态
+     * 本身也要继续查：区块重新加载后要能回到成型，那条路径由下一次完整扫描负责，
+     * 这里<b>不</b>提前恢复 —— 恢复必须重新逐块比对，不能靠「区块回来了」就假定结构还在。</p>
+     *
+     * <h2>对应关系</h2>
+     * <ul>
+     *   <li>球体失载 → 球体 {@code CHUNKS_UNLOADED}，环同时降级为 {@code NEEDS_SPHERE}
+     *       （球体没了，环的配向就没了依据）；</li>
+     *   <li>环失载 → 环 {@code CHUNKS_UNLOADED}，球体不受影响。</li>
+     * </ul>
+     */
+    private void verifyLoadedChunks() {
+        if (this.sphereCheck.formed()
+                && !chunksLoaded(StructureBlueprint.CENTRAL_SPHERE, this.sphereRotation)) {
+            this.sphereCheck = StructureCheck.of(FormationState.CHUNKS_UNLOADED);
+            // 球体一旦失载，环的配向基准随之作废 —— 两个状态必须一起降级，
+            // 否则环会停在 FORMED 而加成照样发（球体是环的前提）。
+            this.ringCheck = StructureCheck.of(FormationState.NEEDS_SPHERE);
+            return;
+        }
+        if (this.ringCheck.formed()
+                && !chunksLoaded(StructureBlueprint.MATTER_CONVERSION_RING, this.sphereRotation)) {
+            this.ringCheck = StructureCheck.of(FormationState.CHUNKS_UNLOADED);
+        }
+    }
+
+    /**
+     * 某个蓝图在当前配向下覆盖的区块是否全部加载。
+     *
+     * <p>直接转发到 {@link StructureBlueprint#chunksLoaded}，本方法只负责把
+     * 「服务端世界 + 球心坐标 + 配向」这三样凑齐。抽成方法是为了让两个调用点
+     * 不会各自写错 {@code this.worldPosition} / {@code this.sphereRotation} 的组合。</p>
+     */
+    private boolean chunksLoaded(StructureBlueprint blueprint, Rotation rotation) {
+        return blueprint.chunksLoaded(serverLevel(), this.worldPosition, rotation);
+    }
+
+    /**
+     * 当前生效的模块贡献（每次调用都从<b>实时</b>结构状态重算）。
+     *
+     * <p><b>为什么每次都重算而不是缓存一份</b>：缓存需要在「结构变了」「读档」「换维度」
+     * 三处都记得失效，漏一处就是永久重复加成或永久无加成。结构状态本来就只存在
+     * 这几个字段里，直接读它们的代价是两次布尔判断 —— 远小于维护一份缓存失效逻辑的风险。</p>
+     *
+     * <p>贡献内容与数值见 {@link ModifierCollector#moduleContributions}；本方法只回答
+     * 「现在算不算生效」。</p>
+     */
+    private List<FactorContribution> activeModuleContributions() {
+        return ModifierCollector.moduleContributions(
+                this.sphereCheck.formed(), this.ringCheck.formed());
+    }
+
+    /**
+     * 生产路径的<b>唯一</b> Context 构造点。
+     *
+     * <h2>为什么必须收敛成一个方法</h2>
+     * <p>{@code tickServer}、{@link #currentBatch()}、{@link #throughputPerTick()} 原本各自
+     * 调一次 {@code ModifierCollector.collect}。接上模块贡献后若三处各改一遍，
+     * 「槽容量按 A 算、实际吞噬按 B 算」那次事故就会以另一种形式回来（症状：
+     * 多方块成型后槽能装 25 个，但每 tick 只吃 20 个）。
+     * 现在三处共用本方法，结构贡献<b>只有一份来源</b>。</p>
+     *
+     * <p><b>为什么每次重新取 {@code params} 与 {@code snapshot}</b>：{@code /reload} 会换掉
+     * 快照、配置也可能在运行期变化。把它们的读取留在方法内部（而不是由调用方传进来），
+     * 是为了让「三个调用点看到的是同一套输入」这件事由结构保证，而不是靠调用方自觉。</p>
+     *
+     * @param collectTraces 是否构建诊断轨迹（正常 tick 传 {@code false}）
+     */
+    private CalculationContext buildContext(boolean collectTraces) {
+        return ModifierCollector.collect(
+                this.levels,
+                dev.voidcore.upgrade.UpgradeTreeHolder.current(),
+                VoidCoreConfig.Params.fromConfig(),
+                this.contact, this.emaRate,
+                this.contactDecayStartTick, this.contactDecayFrom,
+                collectTraces,
+                activeModuleContributions());
+    }
+
+    /**
+     * 结构状态是「服务端事实」，客户端不该有权威副本。
+     *
+     * <p>本类只挂在服务端 ticker 上（{@link #serverTick} 第一行就挡客户端），因此
+     * {@code this.level} 走到这里时一定是 {@code ServerLevel}。抽成本方法是把那句转型
+     * 收在一处：{@code inspect} 的签名要求 {@code ServerLevel}，若三处各写一次
+     * {@code (ServerLevel) this.level}，将来有人挪动调用点就会漏转型。</p>
+     */
+    private net.minecraft.server.level.ServerLevel serverLevel() {
+        return (net.minecraft.server.level.ServerLevel) this.level;
+    }
+
+    /**
+     * 中央球体的当前状态（其他工作表读取；例如菜单/面板轮询显示）。
+     *
+     * <p>{@code CHECKING} = 还没扫过；{@code LOCKED} = 时代未到。调用方应当把这两种
+     * 都当成「暂时无法判断」，不要显示成「未建成」。</p>
+     */
+    public StructureCheck getSphereFormation() {
+        return this.sphereCheck;
+    }
+
+    public long getVoidApertureOpenedAt() {
+        return this.voidApertureOpenedAt;
+    }
+
+    private void updateVoidAperture() {
+        if (!(this.level instanceof ServerLevel serverLevel) || this.isRemoved()) {
+            return;
+        }
+        boolean formed = this.sphereCheck.formed();
+        if (formed == (this.voidApertureOpenedAt >= 0L)) {
+            return;
+        }
+
+        this.voidApertureOpenedAt = formed ? serverLevel.getGameTime() : -1L;
+        BlockState state = this.getBlockState();
+        serverLevel.sendBlockUpdated(this.worldPosition, state, state, Block.UPDATE_CLIENTS);
+    }
+
+    // AE2 uses the same stream for initial chunk data and later block entity updates.
+    @Override
+    protected void writeToStream(RegistryFriendlyByteBuf buffer) {
+        super.writeToStream(buffer);
+        boolean formed = this.voidApertureOpenedAt >= 0L;
+        buffer.writeBoolean(formed);
+        if (formed) {
+            buffer.writeVarLong(this.voidApertureOpenedAt);
+        }
+    }
+
+    @Override
+    protected boolean readFromStream(RegistryFriendlyByteBuf buffer) {
+        boolean modelDataChanged = super.readFromStream(buffer);
+        this.voidApertureOpenedAt = buffer.isReadable() && buffer.readBoolean() && buffer.isReadable()
+                ? buffer.readVarLong() : -1L;
+        return modelDataChanged;
+    }
+
+    /** 物质转换环的当前状态；球体未成型时为 {@link FormationState#NEEDS_SPHERE}。 */
+    public StructureCheck getRingFormation() {
+        return this.ringCheck;
+    }
+
+    /**
+     * 最近一次球体检查采用的配向（也是环的配向基准）。
+     *
+     * <p>返回 {@link Rotation#NONE} 有两种含义：时代未解锁，或球体的规范配向就是 NONE。
+     * 需要区分时请一并看 {@link #getSphereFormation()} 的状态。</p>
+     */
+    public Rotation getSphereRotation() {
+        return this.sphereRotation;
+    }
+
     /**
      * 每 20 tick 的孤儿诊断。
      *
@@ -696,6 +1132,12 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      */
     @Override
     public void onChunkUnloaded() {
+        // 先断量子连接与建造流程，再调 super：基类的 destroy 会拆节点，
+        // 而我们的连接以那个节点为一端 —— 在节点已经消失之后再 destroy 连接
+        // 会走进 AE2 的「对端已不在」分支（异常被吞，但状态已经不可能修复）。
+        // 顺序反过来则只是「先自己收拾干净，再把节点交给 AE2」，两条路径都安全。
+        this.quantumLink.clear();
+        this.construction.cancel();
         super.onChunkUnloaded();
         this.craftingRequester.invalidateRecovery();
     }
@@ -708,6 +1150,9 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      */
     @Override
     public void setRemoved() {
+        // 同上：节点还在的时候销毁连接，别把「拆一条半死连接」留给基类。
+        this.quantumLink.clear();
+        this.construction.cancel();
         super.setRemoved();
         this.craftingRequester.invalidateRecovery();
     }
@@ -1275,19 +1720,48 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             syncQueueIfChanged(false);
         }
 
-        // 每 tick 取一次 config 快照（只取非输出侧字段：联系度映射、追随、吞吐基线）。
-        // M2-059 Step 3a：不再经 applyEffects 折算——输出侧全部由因子承载。
-        VoidCoreConfig.Params params = VoidCoreConfig.Params.fromConfig();
+        // ---- 多方块结构状态：必须在**收集层之前**刷新 ----
+        //
+        // 位置是硬约束，不是因为「顺手放这儿」：
+        //   ① 结构状态是模块因子的唯一输入，若在 ctx 之后才刷新，本 tick 的结算
+        //      用的是上一 tick 的结构结论（成型了却这一 tick 不生效，观感像卡顿）；
+        //   ② 失载检测也在这里，它必须在任何「按成型状态发加成」的动作之前跑完 ——
+        //      见 tickStructure 的注释（否则会有白嫖窗口）。
+        //
+        // 本方法内部自己节流（每核心每 20 tick 一次完整扫描），每 tick 的额外代价
+        // 只在「已成型」时做两次区块票据查询。
+        tickStructure();
+        updateVoidAperture();
 
-        // ---- 收集层：玩家等级 + 当前升级树 → CalculationContext ----
+        // ---- 量子纠缠奇点：与外部 ME 网络的真实连接 ----
+        //
+        // 排在建造流程**之前**、结构刷新之后：它是本 tick「能量往哪儿走」的拓扑前提，
+        // 而建造引擎会依据（包括外部网络在内的）权威状态决定本 tick 要不要推方块／授权。
+        // 若反过来，建造流程看到的是上一 tick 的连接结论 —— 一道刚刚失效的 ME 桥
+        // 会被当成还在，于是这一 tick 仍然按「已连通」放行。
+        //
+        // 内部自带 20 tick 节流（槽变化时不受节流约束），每 tick 的代价只是两次
+        // locatables 查表 + 一次连接列表比对。**与球体是否成型无关** ——
+        // 配对件一放进来就应该能连上，玩家不必先把球形搭完。
+        this.quantumLink.tick(this.level);
+
+        // ---- 多方块建造流程：紧跟结构刷新之后 ----
+        //
+        // 顺序是约定死的：建造引擎要读「刚刚算出来的结构状态」来决定下一步推哪一格，
+        // 若排在 tickStructure 之前，它每 tick 都基于上一 tick 的结构结论行动，
+        // 表现为「方块补完了却还要多等一拍才继续」。
+        // 行为与输入全在 StructureConstruction 里，这里只负责每 tick 驱动一次。
+        this.construction.tick();
+
+        // ---- 收集层：玩家等级 + 当前升级树 + 生效模块 → CalculationContext ----
         // 这是「等级 → 因子值」的唯一折算点。CoreMath 只吃 Context，不认识等级。
         // snapshot 为 null（没有可用升级树）时，所有因子取默认值 = 无升级基线。
-        dev.voidcore.upgrade.UpgradeTreeSnapshot snapshot =
-                dev.voidcore.upgrade.UpgradeTreeHolder.current();
-        dev.voidcore.modifier.CalculationContext ctx = dev.voidcore.modifier.ModifierCollector.collect(
-                this.levels, snapshot, params,
-                this.contact, this.emaRate,
-                this.contactDecayStartTick, this.contactDecayFrom);
+        //
+        // 2026-12-05：改为走 buildContext(...)，让本方法、currentBatch()、
+        // throughputPerTick() 三处共用**同一份**模块贡献集合。直接调 collect 会让
+        // 「槽容量」与「实际吞噬」拿到不同的 batch（模块成型时差 25%）。
+        // 配置快照（Params.fromConfig）也随之收进 buildContext，热路径上少一次重复读取。
+        dev.voidcore.modifier.CalculationContext ctx = buildContext(false);
 
         // ---- 统一吞噬结算（防双倍消耗）：所有供给通道共用**同一个**吞吐额度。----
         //
@@ -1735,18 +2209,13 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * {@code batch_bonus} / {@code batch_ratio}），容量必须跟着<b>真实 batch</b> 走，
      * 否则升级后容量刚好又不够了。这里每次现算。</p>
      *
-     * <p><b>成本</b>：与旧 {@link #throughputPerTick()} 一致，只在「槽容量 / GUI 显示 /
-     * 额度查询」这些非热路径被调用（每 tick 的结算额度由 {@code tickServer} 里的
-     * Context 直接提供）。</p>
+     * <p><b>为什么不能漏掉模块贡献</b>：槽容量按本方法算，而每次结算的额度来自
+     * {@code tickServer} 里的 Context。<b>两者必须用同一份贡献集合</b>，否则多方块成型后
+     * 会重演 Phase 0 / R3 那次事故（容量 20、实际一次吃 25 → 槽永远只能装 20，
+     * 吞吐实际只有设计值的 80%）。所以这里走 {@link #buildContext(boolean)}。</p>
      */
     public double currentBatch() {
-        dev.voidcore.modifier.CalculationContext ctx = dev.voidcore.modifier.ModifierCollector.collect(
-                this.levels,
-                dev.voidcore.upgrade.UpgradeTreeHolder.current(),
-                VoidCoreConfig.Params.fromConfig(),
-                this.contact, this.emaRate,
-                this.contactDecayStartTick, this.contactDecayFrom);
-        return ctx.throughputBatch();
+        return buildContext(false).throughputBatch();
     }
 
     /**
@@ -1766,15 +2235,13 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * （每 tick 的吞噬额度由 {@code tickServer} 里的 Context 提供，不调它）。
      * 因此这里重新收集一次是可以接受的；若将来它进了热路径，应当在 tick 开头
      * 复用同一份 Context。</p>
+     *
+     * <p><b>2026-12-05</b>：改走 {@link #buildContext(boolean)}，与 {@code tickServer}、
+     * {@link #currentBatch()} 共用同一份模块贡献 —— 否则 GUI 显示的「喂料速度」
+     * 会在多方块成型后仍按未加成算，与实际吞吐差 25%（玩家会当成 bug 报上来）。</p>
      */
     private double throughputPerTick() {
-        dev.voidcore.modifier.CalculationContext ctx = dev.voidcore.modifier.ModifierCollector.collect(
-                this.levels,
-                dev.voidcore.upgrade.UpgradeTreeHolder.current(),
-                VoidCoreConfig.Params.fromConfig(),
-                this.contact, this.emaRate,
-                this.contactDecayStartTick, this.contactDecayFrom);
-        return ctx.bandwidth();
+        return buildContext(false).bandwidth();
     }
 
     private static String fmt(double v) {
@@ -1834,6 +2301,60 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         return this.cardHandler.getStackInSlot(0).is(ModItems.VOID_COMPAT_CARD.get());
     }
 
+    // ---- 量子纠缠奇点槽（与外部 ME 网络配对）-----------------------------------------------
+
+    /**
+     * 判定一个栈是不是 AE2 的「量子纠缠奇异点」。
+     *
+     * <p>只认 {@code AEItems.QUANTUM_ENTANGLED_SINGULARITY} 本体，不做「同 tag 也算」的放宽：
+     * 那个物品的身份就是它的频率组件，任何近似物都进不了这个槽。
+     * 用 {@code ItemDefinition#is(ItemStack)} 而不是比 {@code getItem()}：
+     * 后者对「物品正确但 NBT/组件被换过」的伪造栈同样返回 true。</p>
+     *
+     * <p><b>它不检查频率</b>：未配对的奇点也是合法物品，核心要能收下并显示「未配对」。
+     * 是否需要真的能连，由 {@link dev.voidcore.compat.ae2.CoreQuantumLink} 判断。</p>
+     */
+    public static boolean isQuantumSingularity(ItemStack stack) {
+        return !stack.isEmpty() && AEItems.QUANTUM_ENTANGLED_SINGULARITY.is(stack);
+    }
+
+    /**
+     * 奇点槽处理器（容量 1）。
+     *
+     * <p><b>不</b>注册 {@code Capabilities.ItemHandler}：这是玩家手动放入的配对件，
+     * 开放自动化等于允许远程抢占网络（见字段注释）。</p>
+     */
+    public ItemStackHandler getQuantumSingularityHandler() {
+        return this.quantumSingularityHandler;
+    }
+
+    /** 当前与外部 ME 网络的连接状态（要么真实连通，要么说明为什么不通）。 */
+    public QuantumLinkState getQuantumLinkState() {
+        return this.quantumLink.getState();
+    }
+
+    /**
+     * 奇点槽内容变化：落盘 + 立即重连（不等下一次 tick 节流）。
+     *
+     * <p>立即处理是刻意的：玩家拔下配对件的同一瞬间，网络就该断开 ——
+     * 若等下一个 tick，中间那段时间里核心仍然在给一个「已经不该属于它」的网络供电。</p>
+     */
+    private void onQuantumSingularityChanged() {
+        setChanged();
+        if (this.level != null && !this.level.isClientSide()) {
+            this.quantumLink.onSlotChanged(this.level);
+        }
+    }
+
+    /**
+     * 多方块建造流程（另一 worker 的引擎）。
+     *
+     * <p>本类只负责「每 tick 驱动一次」与「生命周期结束时取消」，不实现任何建造行为。</p>
+     */
+    public StructureConstruction getStructureConstruction() {
+        return this.construction;
+    }
+
     /**
      * 破坏时把卡槽里的兼容卡加入掉落（PLAN §7.4）。
      *
@@ -1854,6 +2375,16 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         if (!input.isEmpty()) {
             drops.add(input.copy());
             this.inputHandler.setStackInSlot(0, ItemStack.EMPTY);
+        }
+        // 配对奇点必须掉出来：它是玩家亲手放进来的、带唯一频率的可交易物品，
+        // 丢失等于让他的另一座基地网络永久失联。先清空再掉落（只掉一次），
+        // 因为 setStackInSlot 会触发 onContentsChanged → 连接随之断开，
+        // 这样不会出现「物品已经掉在地上、核心还连着那个网络」的窗口。
+        ItemStack singularity = this.quantumSingularityHandler.getStackInSlot(0);
+        if (!singularity.isEmpty()) {
+            ItemStack dropped = singularity.copy();
+            this.quantumSingularityHandler.setStackInSlot(0, ItemStack.EMPTY);
+            drops.add(dropped);
         }
     }
 
@@ -1894,6 +2425,12 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         }
         tag.put(NBT_CARD, this.cardHandler.serializeNBT(registries));
         tag.put(NBT_INPUT, this.inputHandler.serializeNBT(registries));
+        // 量子奇点：空槽不写键（保持零字节产生，与上面「没有合成单就不写键」同一风格）。
+        // 只在有内容时写 → 旧档读回来依旧是空槽，不会因缺失键而产生误补。
+        if (!this.quantumSingularityHandler.getStackInSlot(0).isEmpty()) {
+            tag.put(NBT_QUANTUM_SINGULARITY,
+                    this.quantumSingularityHandler.serializeNBT(registries));
+        }
         // M2-001-B：FE 缓冲改 double，必须用 putDouble。旧存档里的同键 INT 值在 loadTag 里升级。
         tag.putDouble(NBT_FE, this.feStored);
 
@@ -1976,6 +2513,16 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         }
         if (tag.contains(NBT_INPUT)) {
             this.inputHandler.deserializeNBT(registries, tag.getCompound(NBT_INPUT));
+        }
+        // 量子奇点：旧存档没有这个键 → 保持构造时的新空槽（不能凭空补一个配对件）。
+        // 有键但内容不是配对件（存档被改过/物品被别的模组移除）：handler 的谓词不参与
+        // 反序列化，所以这里显式清洗 —— 否则一个非法栈会被当成「有频率」参与连接判定。
+        if (tag.contains(NBT_QUANTUM_SINGULARITY)) {
+            this.quantumSingularityHandler.deserializeNBT(
+                    registries, tag.getCompound(NBT_QUANTUM_SINGULARITY));
+            if (!isQuantumSingularity(this.quantumSingularityHandler.getStackInSlot(0))) {
+                this.quantumSingularityHandler.setStackInSlot(0, ItemStack.EMPTY);
+            }
         }
 
         // M2-005：旧存档里的 "sides" 键已被忽略 —— 面语义改成固定的「顶面进、四周出」，

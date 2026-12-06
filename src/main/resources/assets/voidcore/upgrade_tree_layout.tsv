@@ -1,0 +1,170 @@
+# Built-in upgrade tree display positions. Format: node id, gameplay layer, canvas x, canvas y.
+# Gameplay prerequisites are read from the server snapshot. Decreasing y moves upward.
+
+# Era I: root, four main branches, and their junctions.
+
+root                      0    0    0
+
+con_1                     1 -208  -60
+thr_1                     1  -72  -60
+out_1                     1   74  -60
+void_1                    1  212  -60
+
+con_2                     2 -208 -114
+thr_2                     2  -72 -114
+out_2                     2   74 -114
+void_2                    2  212 -114
+
+auto_research             3 -274 -170
+con_3                     3 -208 -170
+thr_3                     3  -72 -170
+ae_extract                3    6 -170
+out_3                     3   74 -170
+void_3                    3  212 -170
+
+capbr_1                   4 -286 -230
+con_4                     4 -208 -230
+thr_4                     4  -84 -230
+ratiobr_1                 4  -40 -230
+fluid_input               4    6 -230
+effbr_1                   4   42 -230
+out_4                     4  104 -230
+void_4                    4  208 -230
+pbasebr_1                 4  282 -230
+
+capbr_2                   5 -298 -294
+con_5                     5 -260 -294
+conb2_1                   5 -224 -294
+j_thr_con                 5 -181 -294
+thrb2_1                   5 -139 -294
+thr_5                     5 -100 -294
+fastbr_1                  5  -64 -294
+ratiobr_2                 5  -28 -294
+chemical_input            5    8 -294
+effbr_2                   5   44 -294
+out_5                     5   80 -294
+outb2_1                   5  116 -294
+j_out_void                5  152 -294
+voidb2_1                  5  188 -294
+void_5                    5  230 -294
+pbasebr_2                 5  282 -294
+
+capbr_3                   6 -298 -352
+con_6                     6 -260 -352
+conb2_2                   6 -224 -352
+thrb2_2                   6 -139 -352
+thr_6                     6 -100 -352
+fastbr_2                  6  -64 -352
+ratiobr_3                 6  -28 -352
+nuclear_input             6    8 -352
+effbr_3                   6   44 -352
+out_6                     6   80 -352
+outb2_2                   6  116 -352
+voidb2_2                  6  188 -352
+void_6                    6  230 -352
+pbasebr_3                 6  282 -352
+
+capbr_4                   7 -316 -410
+j_cap_eff                 7 -296 -473
+con_7                     7 -262 -410
+conb2_3                   7 -224 -410
+j_top                     7 -181 -410
+thrb2_3                   7 -139 -410
+thr_7                     7 -102 -410
+fastbr_3                  7  -64 -410
+j_ratio_fast              7  -27 -410
+j_all_a                   7    6 -445
+ratiobr_4                 7    8 -410
+effbr_4                   7   54 -410
+out_7                     7   91 -410
+outb2_3                   7  128 -410
+j_void_b2                 7  170 -410
+voidb2_3                  7  205 -410
+pbasebr_4                 7  282 -410
+
+# Era II: entry, eight branch groups, and the final junctions.
+
+era2_entry                8    0 -503
+
+e2h_thr                   9 -348 -582
+e2h_eff                   9 -232 -582
+e2h_cap                   9 -150 -582
+e2h_con                   9  -42 -582
+e2h_pbase                 9   64 -582
+e2h_void                  9  172 -582
+e2h_fast                  9  274 -582
+e2h_out                   9  380 -582
+
+e2h_thr_batch_1          10 -384 -641
+e2h_thr_fast_1           10 -348 -641
+e2h_thr_ratio_1          10 -312 -641
+e2h_eff_a_1              10 -250 -641
+e2h_eff_b_1              10 -214 -641
+e2h_cap_a_1              10 -168 -641
+e2h_cap_b_1              10 -132 -641
+e2h_con_bonus_1          10  -78 -641
+e2h_con_cap_1            10  -42 -641
+e2h_con_bonus2_1         10   -6 -641
+e2h_pbase_a_1            10   46 -641
+e2h_pbase_b_1            10   82 -641
+e2h_void_eff_1           10  136 -641
+e2h_void_void_1          10  172 -641
+e2h_void_pbase_1         10  208 -641
+e2h_fast_a_1             10  256 -641
+e2h_fast_b_1             10  292 -641
+e2h_out_eff2_1           10  344 -641
+e2h_out_mult_1           10  380 -641
+e2h_out_pbase2_1         10  416 -641
+
+e2_parallel              11 -424 -699
+e2h_thr_batch_2          11 -384 -699
+e2h_thr_fast_2           11 -348 -699
+e2h_thr_ratio_2          11 -312 -699
+e2h_eff_a_2              11 -250 -699
+e2h_eff_b_2              11 -214 -699
+e2h_cap_a_2              11 -168 -699
+e2h_cap_b_2              11 -132 -699
+e2h_con_bonus_2          11  -78 -699
+e2h_con_cap_2            11  -42 -699
+e2h_con_bonus2_2         11   -6 -699
+e2h_pbase_a_2            11   46 -699
+e2h_pbase_b_2            11   82 -699
+e2h_void_eff_2           11  136 -699
+e2h_void_void_2          11  172 -699
+e2h_void_pbase_2         11  208 -699
+e2h_fast_a_2             11  256 -699
+e2h_fast_b_2             11  292 -699
+e2h_out_eff2_2           11  344 -699
+e2h_out_mult_2           11  380 -699
+e2h_out_pbase2_2         11  416 -699
+
+e2h_thr_batch_3          12 -384 -757
+e2h_thr_fast_3           12 -348 -757
+e2h_con_bonus_3          12  -78 -757
+e2h_con_cap_3            12  -42 -757
+e2h_void_eff_3           12  136 -757
+e2h_void_void_3          12  172 -757
+e2h_out_eff2_3           12  344 -757
+e2h_out_mult_3           12  380 -757
+
+e2j_thr                  13 -348 -817
+e2j_eff                  13 -232 -817
+e2j_cap                  13 -150 -817
+e2j_con                  13  -42 -817
+e2j_pbase                13   64 -817
+e2j_void                 13  172 -817
+e2j_fast                 13  274 -817
+e2j_out                  13  380 -817
+
+e2_burst                 14 -424 -876
+e2k_a                    14 -290 -876
+e2k_b                    14  -96 -876
+e2k_c                    14  118 -876
+e2k_d                    14  327 -876
+
+e2j_top                  15    0 -946
+
+# Optional bends for actual dependencies. Format: edge, prerequisite id, dependent id, x/y pairs.
+edge  effbr_3        j_cap_eff      31 -370  31 -459  -20 -462  -263 -471
+edge  j_thr_con      j_all_a        -160 -317  -160 -419  -139 -435
+edge  j_out_void     j_all_a        149 -320  149 -413  123 -436

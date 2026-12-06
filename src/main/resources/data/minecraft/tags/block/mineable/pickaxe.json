@@ -6,6 +6,12 @@
     "voidcore:void_membrane",
     "voidcore:void_lattice",
     "voidcore:void_stabilizer",
-    "voidcore:void_convergence_node"
+    "voidcore:void_convergence_node",
+    "voidcore:matter_conversion_controller",
+    "voidcore:matter_conversion_rail",
+    "voidcore:matter_conversion_coil",
+    "voidcore:matter_conversion_lens",
+    "voidcore:matter_conversion_junction",
+    "voidcore:matter_conversion_anchor"
   ]
 }

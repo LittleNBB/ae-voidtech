@@ -280,12 +280,31 @@ public final class UpgradeTreeSyncSender {
         }
     }
 
-    /** 解析玩家的绑定核心；没有绑定 / 绑定失效返回 {@code null}。 */
+    /**
+     * 解析玩家的绑定核心 —— <b>优先用当前打开的终端菜单</b>，其次退回
+     * {@link CoreAccessService} 的会话绑定。
+     *
+     * <p><b>为什么菜单优先</b>：菜单绑定的是「这次开窗的那个终端 + 那台核心」，
+     * 它是此刻最权威的上下文。而 {@code CoreAccessService} 记录的是<b>最近一次</b>开过的界面，
+     * 可能在另一个维度、另一台核心上 —— 用它发队列就会把 A 的队列发到 B 的界面上。</p>
+     *
+     * <p><b>菜单返回 null 时也结束</b>（不退回会话绑定）：终端菜单明确表示「我这边现在没有
+     * 可用核心」时，退回一条旧的会话绑定就是把已断开的核心的数据继续喂给客户端 ——
+     * 队列面板会显示一台已经不在网络上的机器。这也是「核心掉线后队列要清空」的实现点。</p>
+     *
+     * <p>{@link CoreAccessService} 仍然保留，用于<b>终端之外的队列命令</b>
+     * （{@code QueueOpsHandler} 在玩家没开界面时走它）。</p>
+     */
     @org.jetbrains.annotations.Nullable
     private static dev.voidcore.blockentity.PowerCoreBlockEntity resolveCoreOf(
             @org.jetbrains.annotations.Nullable net.minecraft.server.level.ServerPlayer player) {
         if (player == null) {
             return null;
+        }
+        if (player.containerMenu instanceof
+                dev.voidcore.menu.UpgradeTreeMenu treeMenu) {
+            // 注意：null 是结论，不是「没找到」—— 直接返回，不 fallback（见方法注释）。
+            return treeMenu.getCoreForPurchase();
         }
         var resolved = dev.voidcore.upgrade.queue.craft.CoreAccessService.get().resolve(player);
         return resolved instanceof dev.voidcore.upgrade.queue.craft.CoreAccessService.Ok ok
