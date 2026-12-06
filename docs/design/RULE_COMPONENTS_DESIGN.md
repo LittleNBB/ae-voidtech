@@ -1,7 +1,14 @@
 # 第四步：规则组件接口设计
 
-- 更新：2026-11-28
-- 状态：**接口与职责冻结，实现待定**
+> **时效：B 局部过期** · 冻结 2026-11-28 · 复核 2026-12-06 · 基准 `cc8eae2` 
+>
+> **已过期**：开头「实现待定」—— 四个组件（`UpgradeTreeValidator` / `UpgradeTreeSnapshot` / 
+> `UpgradeUnlockEvaluator` / `UpgradeNodeLoader`）**全部已实现**，且都跑在零 MC 依赖的 test 源集里。
+> **仍然有效**：组件职责边界与接口契约（谁只能由谁构造、快照为何只读）。
+> 见 `docs/DOC_STATUS_POLICY.md` §二。
+
+- 更新：2026-11-28（**「实现待定」已过期**）
+- 状态：**接口与职责冻结，实现已完成**
 - 依据：`docs/design/UPGRADE_TREE_GRAPH_DESIGN.md`（字段语义）、`docs/design/PREREQUISITE_MODEL.md`（前置模型）
 - **本文只定义组件边界与接口契约，不写具体实现，不建注册表**
 

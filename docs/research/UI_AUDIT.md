@@ -1,5 +1,11 @@
 # AE2 升级槽 UI 取证与 void-core UI 重审
 
+> **时效：B 局部过期（取证部分有效）** · 取证 2026-11-28 · 复核 2026-12-06
+>
+> **仍然有效**：对 AE2 源码 `67d2a9b08` 的槽位取证 —— 这是从外部源码读出来的，不随本项目变动。
+> **已过期**：对 void-core 现状的重审结论 —— 之后 IR 重建了 GUI、迁出升级入口、新增终端三页签。
+> 见 `docs/DOC_STATUS_POLICY.md` §二。
+
 > 目标环境：**MC 1.21.1 / NeoForge 21.1.249 / Java 21**（`build.gradle:62` `neoForge.version = neo_version`，`build.gradle:50` toolchain 21）
 > AE2 取证基线：`参考模组/Applied-Energistics-2/`，分支 `1.21.1`，commit `67d2a9b08`（已由宿主验证）
 

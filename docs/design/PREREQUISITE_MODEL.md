@@ -1,4 +1,9 @@
 # 前置条件模型（N of M 统一模型）
+> **时效：A 现行** · 复核 2026-12-06 · 基准 `cc8eae2`
+>
+> N-of-M 前置模型已实现并冻结（`UpgradeUnlockEvaluator`）。⚠ 但 `structure_formed` 未实现，见 `UPGRADE_TREE_GRAPH_DESIGN.md` 头注。
+> 见 `docs/DOC_STATUS_POLICY.md` §二。
+
 
 - 更新：2026-11-28
 - 状态：**数据模型冻结**（职责边界），Java 类形式待定

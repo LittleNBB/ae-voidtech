@@ -1,5 +1,11 @@
 # void-core 开发笔记（M1 框架）
 
+> **时效：E 已废止** · 记录 2026-11-25 · 复核 2026-12-06
+>
+> 🔴 M1 时期的开发笔记。文中「先读 PLAN.md（设计权威）」**已失效** —— PLAN.md 已降级归档。
+> 技术栈章节（NeoForge 1.21.1 / Java 21 / AE2 19.2.20）仍准确，但已在 `STATUS.md` §二 维护。
+> 见 `docs/DOC_STATUS_POLICY.md` §二。
+
 > 给后续 agent / 自己：先读本文件，再读 `docs/archive/PLAN.md`（设计权威），再读代码。
 > 当前状态（2026-11-25）：**M1 框架已跑通**（注册 → 仪式 → 接 AE 网直出 → 投料/联系度 → 升级占位 → 面板绑定/GUI），`build` 绿、`runServer`/`runClient` 冒烟通过。
 

@@ -1,5 +1,22 @@
 # CONTACT_MODEL.md — 联系度模型（2026-11-29 定稿）
 
+> **时效：B 局部过期** · 定稿 2026-11-29 · 复核 2026-12-06 · 基准 `cc8eae2`
+>
+> **仍然有效**：对数型输入映射模型 `F(C,k)=expm1(kC)/expm1(k)` 本身
+> —— 现行实现仍是这个（见 `docs/design/POWER_CALCULATION_MODEL.md` §5、
+> `CoreMath.java`）。
+>
+> **已过期**：
+> - 「旧输出公式」相关段落（输出公式已改为 `P_base + V_max·F·M_C·η·M_o`，见 `STATUS.md` §1.1）；
+> - 文中「Step 3 状态」类进度描述。
+>
+> **新增需知（2026-12-06）**：联系度**超限**当前只由「虚境编织环成型」这一个布尔开关控制
+> （`PowerCoreBlockEntity.java:1858`），而 13 个 `contact.cap_bonus` 节点因
+> `ModifierCollector.java:330` 硬编码 `0.0D` 而**完全无效**（见 `STATUS.md` §6.2）。
+> 也就是说本文描述的「上限提升」目前在游戏里**没有任何节点能提供**。
+>
+> 见 `docs/DOC_STATUS_POLICY.md` §二。
+
 - 状态：**已实现并落地**（`CoreMath` + `VoidCoreConfig`）
 - 依据：用户裁决《联系度模型调整：对数型输入映射》+ 一次口头更正（见 §2）
 - 上级文档：`docs/design/ENERGY_ECONOMY_MODEL.md`（本文件**取代**其中 §2.3 / §2.4 / §3 的联系度部分）

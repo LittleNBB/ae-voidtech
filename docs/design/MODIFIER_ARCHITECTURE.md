@@ -1,6 +1,23 @@
 # MODIFIER_ARCHITECTURE.md — 可扩展数值升级因子系统：审计与设计
 
-- 状态：**Step 1 / Step 2 已完成；Step 3 按用户裁决暂缓，先定规格**
+> **时效：B 局部过期** · 更新 2026-11-29 · 复核 2026-12-06 · 基准 `cc8eae2`
+>
+> **已过期**：开头「Step 1 / Step 2 已完成；Step 3 按用户裁决暂缓」 ——
+> **Step 3 早已执行完毕**，`ModifierCollector` / `FactorMerger` / `FactorRegistry` /
+> `CalculationContext` 四件套全部在生产路径上。
+>
+> **仍然有效**：架构分层（谁负责收集、谁负责合并、谁负责计算）与边界理由 —— 这是本文的核心价值。
+>
+> **§2.7 `ContactGrowthModel` 策略接口**：复核确认**仍未实现**，
+> `contactTarget` 直接内联公式（`CoreMath.java`）。若将来要换曲线模型才需要它。
+>
+> **模块接入**：本文设想的「模块可向任意因子贡献」已落地为
+> `ModifierCollector.moduleContributions(...)`，首个使用者是物质转换环
+> （`module:matter_conversion_ring`，+25% 批次系数、+10% 效率）。
+>
+> 见 `docs/DOC_STATUS_POLICY.md` §二。
+
+- 状态：**Step 1 / Step 2 / Step 3 均已完成**（原文「Step 3 暂缓」已过期）
 - 依据：用户 2026-11-29《架构要求》+ 同日四点裁决与两处设计修正
   + 同日追加裁决《生产链条与因子职责》
 - 前置：`docs/design/CONTACT_MODEL.md`、`docs/design/UPGRADE_CONTENT_API.md`

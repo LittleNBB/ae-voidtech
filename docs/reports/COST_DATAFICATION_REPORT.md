@@ -1,5 +1,11 @@
 # 成本数据化：交付报告
 
+> **时效：D 历史快照（交付已完成）** · 交付 2026-11-28 · 复核 2026-12-06
+>
+> **已过期**：开头「网络协议与 GUI 显示待决定」—— 两项**都已决定并实现**：
+> `UpgradeTreeSyncPayload` 携带 `costs`；GUI 改为读 `node.costs()`（`PowerCoreScreen.java:459-475`）。
+> 现状见 `STATUS.md`。见 `docs/DOC_STATUS_POLICY.md` §二。
+
 - 日期：2026-11-28
 - 状态：**数据结构完成；网络协议与 GUI 显示待决定**
 - 前置：`docs/design/UPGRADE_COST_DESIGN.md`、`docs/research/COST_DATAFORM_RESEARCH.md`

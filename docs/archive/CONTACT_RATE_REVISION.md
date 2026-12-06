@@ -1,4 +1,7 @@
 # 联系度变化规则 —— 已并入模型文档
+> **时效：E 已废止** · 复核 2026-12-06 · 见 `docs/DOC_STATUS_POLICY.md` §二。
+> 保留理由与取代者见 `docs/INDEX.md` §3.5。
+
 
 - 更新：2026-11-28
 - 状态：🔴 **本文件内容已并入 `docs/design/ENERGY_ECONOMY_MODEL.md` §2.3 / §2.4**

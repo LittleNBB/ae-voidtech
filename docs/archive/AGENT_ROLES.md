@@ -1,5 +1,10 @@
 # AGENT_ROLES.md — Agent 职责清单
 
+> **时效：E 已废止** · 记录 2026-11-27 · 复核 2026-12-06
+>
+> 当时的 Agent 编排记录，当前无 Agent 在跑。纯历史。
+> 见 `docs/DOC_STATUS_POLICY.md` §二。
+
 - 更新：2026-11-27
 - 数据来源：`list_agents` 实测 + 各 Agent 的交接报告
 - **当前状态：0 个 Agent 正在执行任务，全部已结束（inactive）。**

@@ -1,4 +1,7 @@
 # SIDE_CONFIG_DESIGN.md — 分面 I/O 配置设计 ⛔ 已废弃
+> **时效：E 已废止** · 复核 2026-12-06 · 见 `docs/DOC_STATUS_POLICY.md` §二。
+> 保留理由与取代者见 `docs/INDEX.md` §3.5。
+
 
 > ## ⛔ 本文件整体已废弃（2026-11-28）
 >

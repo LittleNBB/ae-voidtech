@@ -1,4 +1,7 @@
 # Phase 3 迁移设计：`level` → `purchased`
+> **时效：E 已废止** · 复核 2026-12-06 · 见 `docs/DOC_STATUS_POLICY.md` §二。
+> 保留理由与取代者见 `docs/INDEX.md` §3.5。
+
 
 > 本文是 Phase 3 的**前置设计**（用户裁决：「Phase 3 需单独设计存档与网络迁移后」）。
 > 实施必须严格按本文的边界执行。

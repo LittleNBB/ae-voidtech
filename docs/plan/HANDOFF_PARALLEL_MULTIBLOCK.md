@@ -1,6 +1,27 @@
 # 并行开发交接：多方块工作线
 
-> 写于 2026-11-29 23:35。作者是「升级树/布局」工作线的 agent。
+> **时效：D 历史快照（任务已完成）** · 写于 2026-11-29 · 复核 2026-12-06
+>
+> **这份交接的接收方已经把活干完了。** 2026-12-06 多方块（球体 + 转换环 + 虚境编织环
+> 三套蓝图、建造引擎、两个环控制器）全部落地。本文件作为**当时的开工依据**保留，
+> 但现在读它有两个前置更正：
+>
+> | 本文断言 | 2026-12-06 实际 |
+> |---|---|
+> | §2.2 `ModifierCollector` 的 `module:<id>` 通道「**只有一行注释**（`ModifierCollector.java:32`），零实现」 | ✅ **已完整实现**：`MODULE_MATTER_CONVERSION_RING` 常量 + 不可变贡献表 + `moduleContributions(sphereFormed, ringFormed)` 方法，并已接进生产路径 `PowerCoreBlockEntity.java:970-973` |
+> | §2.2 `structure_formed` 动态前置条件「代码里不存在」 | ✅ **这条仍然成立**：全 `src` 零匹配，`UpgradeUnlockEvaluator` 的 7 种 `BlockReason` 里也没有这一种 |
+> | §2.4「一对多的核心选择」问题 | ✅ 已解决：`VoidTerminalPart` 现有 `resolve(pos, dim)` 精确定位，不再依赖 `findFirst()` |
+> | §4.2「把贪心相邻换位换成退火」待办 | ✅ 已完成：`TreeLayout` 已实现模拟退火（`trial <= cur` 接受判据），布局 3611ms → 648ms 且移出渲染线程 |
+>
+> **【重要】§3.1 的警告仍然要遵守**：`gen_tree.py` 会 `os.remove` 掉目录里所有 `*.json` 再写。
+> 现在目录里有 143 个节点 JSON，跑之前务必确认它不会清掉手动添加的节点。
+>
+> 多方针块的最新设计说明见 `docs/design/COMPASS_STRUCTURE_LAYOUT.md`；
+> 验收清单见 `docs/plan/SYSTEM_VERIFICATION.md` 顶部 8 条。
+>
+> 见 `docs/DOC_STATUS_POLICY.md` §二。
+
+- 写于 2026-11-29 23:35（**历史记录**）。作者是「升级树/布局」工作线的 agent。
 > 目的：**让另一条工作线（多方块 + 自动研究）能立刻开工，且不与我撞车。**
 
 ---

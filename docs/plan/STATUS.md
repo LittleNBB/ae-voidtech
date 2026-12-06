@@ -1,6 +1,28 @@
 # STATUS.md — 当前项目状态
 
-- 更新时间：**2026-12-02（队列 GUI + 恢复按钮 + 布局性能后）**
+> **时效：B 局部过期**（2026-12-02 写成，2026-12-06 复核）· 基准 `cc8eae2`
+>
+> **⚙ 本文件已于 2026-12-06 22:20 按代码实测重新校准。** 下表是当时写下的旧值，
+> 保留是为了让你看到「文档会漂多远」，**不要引用旧值**：
+>
+> | 条目 | 原文旧值（过期） | 实测（`cc8eae2`） |
+> |---|---|---|
+> | 代码规模 | 110 文件 / 27746 行 | **136 文件 / 36645 行** |
+> | 测试总量 | 897 / 897 | **1080 个 @Test / 66 文件** |
+> | 方块数 | （未写） | **18 个** |
+> | 配置键 | 14 个 | **23 个** |
+> | 时代Ⅱ | 「只有 `era2_entry` 占位」 | **72 个 era=2 节点**（era1 70 / root 1） |
+> | 多方块 | §7.3#2「🚧 用户点名优先，未开始」 | **已落地**：三套蓝图 + 建造引擎 + 两个环 |
+> | `module:` 通道 | 「只有注释」 | **已实现并接入生产路径** |
+> | R11 Tag AND 语义 | §6.1「🔴 高危未修」 | **已修**（`PaymentPlan`） |
+> | `MAX_NODES` | （PENDING 写 2048） | **760** |
+> | `UpgradeTree` 的 6 个 @Deprecated | §6.2「待删」 | **该类已整个删除** |
+>
+> 新增待办：**13 个 `contact.cap_bonus` 节点效果为空**（见 §6.2 新条目）。
+> 见 `docs/DOC_STATUS_POLICY.md` §二。
+
+- 更新时间：**2026-12-02（队列 GUI + 恢复按钮 + 布局性能后）** —— 内容状态，非复核日期
+
 - 一句话：**升级树 GUI 与自动升级队列的内核全部完成；「真实合成提交」仍未开门禁，实机验证大面积空白。**
 - 当前阶段的目标仍是「验证所有系统可行」，内容与表现优化全部押后。
 
@@ -32,11 +54,11 @@
 | --- | --- |
 | 阶段 | **系统可行验证（用户已暂停）**；A 档未验项见 `docs/plan/SYSTEM_VERIFICATION.md` |
 | 编译 | ✅ `BUILD SUCCESSFUL`（0 error，2 个既有弃用警告） |
-| 自动化测试 | ✅ **897 / 897 PASSED**（1 skipped：`LayoutDumpTest` 需 `-Dvoidcore.dumpLayout=true`） |
-| 代码规模 | **110 主文件 / 27746 行**；58 测试文件 |
-| 节点数 | **143** 个数据包节点（root + era1 70 + era2 72） |
+| 自动化测试 | ✅ **1080 个 @Test**（66 个测试文件）；上次全绿记录为 2026-12-04 的 1020 个 |
+| 代码规模 | **136 主文件 / 36645 行**；66 测试文件 |
+| 节点数 | **143** 个数据包节点（root 1 + era1 70 + era2 72） |
 | Mekanism 隔离检查 | ✅ `ISOLATION scanned=229 violations=0`，已挂进 `check` |
-| 版本控制 | ✅ git 已初始化，**无远程**；工作区有大量未提交改动 |
+| 版本控制 | ✅ git 已初始化，**远程 `ae-voidtech.git`**；`main` 分支，最新 `cc8eae2`（2026-12-06 21:54） |
 | 美术资源 | 🟡 占位贴图（属 C 档，用户会自己返工） |
 | 实机玩法验证 | ✅ 发电链路 + 升级链路 + 断料保底均已实测 |
 | **自动升级队列** | 🟡 **内核与 GUI 全部完成，提交门禁关闭，零实机**。见 §1.2 |
@@ -238,6 +260,20 @@ cd 'X:\AI\AI对话\我的世界模组开发\void-core'
 
 ### 6.1 R11：Tag 成本 AND 语义（2026-12-02 补记）
 
+> **✅ 本条已于 2026-12-06 复核关闭：R11 已修。**
+>
+> `UpgradeCost.needs()`（`UpgradeCost.java:119-147`）现在把 tag 交给
+> `PaymentPlan.anyOf(ids, entry.count())` —— 语义是「**候选合计 count 个**」，
+> 不再按「每个成员各 count 个」展开。
+> `Payments` 的 ME 与背包两条路径都改走 `PaymentPlan.plan(...)`
+> （`Payments.java:99-130`、`:187-194`、`:366-401`），预检与扣款共用同一份计划。
+>
+> **旧路径已无生产调用方**：`UpgradeCost.items()`（那个 AND 语义的展开入口）
+> 在 tag 支付路径上零调用；`expandOne` 仅剩内部残留。
+> 测试：`src/test/java/dev/voidcore/logic/PaymentPlanTest.java`。
+>
+> 下面保留原始分析，仅作「这个坑曾经长什么样」的溯源记录。
+
 `UpgradeCost.expandOne`（`UpgradeCost.java:121-142`）把 tag 展开成
 **每个成员各 count 个**的 `ItemStack`；`Payments.payFromMe`（`:133-147`）与
 `planInventoryPayment`（`:314-339`）都**逐项要求全够**。
@@ -256,6 +292,43 @@ cd 'X:\AI\AI对话\我的世界模组开发\void-core'
 
 **验证成本极低**：查一下 `c:gems/diamond` 在当前整合包里到底有几个成员即可。
 若只有钻石，这条自动消失；若有多个，143 个节点的成本全要重估。
+
+---
+
+### 6.2 【2026-12-06 新增】13 个 `contact.cap_bonus` 节点效果为空
+
+**状态：🔴 未修，P0。**
+
+`ModifierCollector.java:330` 在构造 `CalculationContext` 时把 `capBonus` 写死：
+
+```java
+0.0D,                       // capBonus：暂无节点声明，默认 0
+```
+
+注释说「暂无节点声明」，但数据包里**有 13 个节点声明了 `contact.cap_bonus`**：
+
+`capbr_1` `capbr_3` `capbr_4` `con_2` `con_5` `conb2_2`
+`e2h_cap` `e2h_cap_a_1` `e2h_cap_a_2` `e2h_con_cap_1` `e2h_con_cap_2` `e2h_con_cap_3` `j_cap_eff`
+
+**后果**：玩家买这 13 个节点后，联系度有效上限不变化 —— 材料白花。
+这与 `ROADMAP.md §6.4` 记的 `contact` 空升级是**同一类盲区**（节点声明了效果但没有消费点）。
+
+**为什么测试没发现**：`ModifierCollectorTest` 测的是「等级 → 贡献 → 合并 → Context」，
+`cap_bonus` 在收集层就被丢掉了，测试看不到「Context 里的 0 是从哪来的」。
+
+**补充事实**：联系度超限当前**只由虚境编织环成型这一个布尔开关控制**
+（`CoreMath.tick(ctx, consumed, time, weavingRingCheck.formed())`，
+见 `PowerCoreBlockEntity.java:1858-1859`），与 `cap_bonus` 因子链路完全无关。
+
+**修法二选一（需用户裁决）**：
+- **A 实现它**：改 `ModifierCollector` 读 `merged.get(FactorRegistry.CONTACT_CAP_BONUS)`，
+  并决定它与编织环开关的关系（叠加？取大？）；
+- **B 删掉声明**：把这 13 个节点 JSON 的 `cap_bonus` 项移除，让数据与实现一致。
+
+> **不要**先做 A 再发现数值失衡 —— 13 个节点全部叠加后上限会显著抬高，
+> 而 `contactMax` 上限是 `1.0`（`VoidCoreConfig.java:157`）。
+
+
 
 ---
 
@@ -305,12 +378,13 @@ cd 'X:\AI\AI对话\我的世界模组开发\void-core'
 
 | # | 工作 | 状态 | 依赖 / 备注 |
 |---|---|---|---|
-| **1** | **方块创建**（新增方块） | ✅ **5 个结构方块已注册（占位美术）** | `power_core` 未动；见 `docs/reports/BLOCK_REGISTRATION_REPORT.md` |
-| **2** | **多方块结构** | 🚧 **用户点名优先** | 已有交接文档 `docs/plan/HANDOFF_PARALLEL_MULTIBLOCK.md`；`ModifierCollector` 已留 `module:<id>` 约定 |
-| 3 | 模块系统（`module:` 通道） | 🚧 | 与 2 捆绑 |
-| 4 | AE2WTLib 接入 | 🚧 | 需新建 `compat/wtlib/` 并纳入隔离检查；当前 `compat/` 只有 Mekanism |
-| 5 | 原理文本接通 | 🔧 | `principleKey()` 0 调用，一行接线的事 |
+| **1** | **方块创建**（新增方块） | ✅ **18 个方块已注册**（球体 5 + 转换环 6 + 衬板 1 + 编织环 5 + 核心） | 见 `docs/reports/BLOCK_REGISTRATION_REPORT.md`（仅覆盖阶段 1 的 5 个） |
+| **2** | **多方块结构** | ✅ **已落地（2026-12-06），零实机** | 球体 + 转换环 + 虚境编织环三套蓝图；建造引擎 `StructureConstruction`；见 `docs/design/COMPASS_STRUCTURE_LAYOUT.md`、`SYSTEM_VERIFICATION.md` 顶部 8 条验收 |
+| 3 | 模块系统（`module:` 通道） | 🟢 **通道已实现**；模块槽位系统仍未做 | `ModifierCollector.moduleContributions` 已接进 `PowerCoreBlockEntity:970`。但「模块物品/槽位」仍不存在 |
+| 4 | AE2WTLib 接入 | 🚧 | 需新建 `compat/wtlib/` 并纳入隔离检查；当前 `compat/` 有 Mekanism + **ae2/CoreQuantumLink** |
+| 5 | 原理文本接通 | 🔧 | `principleKey()` 仍 0 调用 |
 | 6 | 终端贴图 | 🟡 | C 档，用户会自己返工 |
+| **7** | **`contact.cap_bonus` 断链** | 🔴 **新增 P0** | 见 §6.2。13 个节点效果为空 |
 
 **已完成的终端化改版**（原 §7.3 内容，全部落地）：核心 GUI 摘掉升级列表 ✅、
 虚空升级终端 ✅、背包可折叠 ✅、队列抽屉 ✅。**只剩 AE2WTLib 与贴图未做。**

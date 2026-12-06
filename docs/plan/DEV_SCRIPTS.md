@@ -1,4 +1,9 @@
 # 开发脚本
+> **时效：A 现行** · 复核 2026-12-06 · 基准 `cc8eae2`
+>
+> 脚本操作手册。注意 `gradle.properties` 的 `file.encoding=GBK` 不可改。
+> 见 `docs/DOC_STATUS_POLICY.md` §二。
+
 
 三个脚本，覆盖「改代码 → 看到效果」的三种路径。
 

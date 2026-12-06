@@ -1,4 +1,9 @@
 # ResearchMaterialOrderService × CoreCraftingRequester 逐方法源码对照
+> **时效：A 现行（源码取证类，长期有效）** · 复核 2026-12-06 · 基准 `cc8eae2`
+>
+> 本文是对**外部源码**（AE2 / NeoForge / MC）的取证，不随本项目代码变动而失效。
+> 项目内部实现若已改变，不影响本文结论。见 `docs/DOC_STATUS_POLICY.md` §3.1。
+
 
 - 日期：2026-12-02
 - 性质：**纯源码研究**。未改任何代码、未运行实验、未打开门禁。

@@ -1,5 +1,11 @@
 # ARCH_DECISIONS.md — 架构决策清单
 
+> **时效：A 现行** · 汇总 2026-11-27 · 复核 2026-12-06 · 基准 `cc8eae2`
+>
+> 复核确认：AD-0…AD-16 的裁决**均未被推翻**，且已被引用 16 处以上。本文件是「为什么这么定」的权威出处。
+> 补充：AD-12（升级入口=终端）与 AD-13（顶进/五面出）**均已实装**。
+> 见 `docs/DOC_STATUS_POLICY.md` §二。
+
 > M1.5-001 · ROOT 汇总 · 2026-11-27（2026-11-27 晚更新：AD-1/AD-2/AD-4 已由项目负责人裁决）
 > **性质：只列选项与影响，不替负责人裁决。**
 > 来源：`docs/plan/CONFLICTS.md`（产品分析 Agent）、`docs/research/ARCH_RESEARCH.md`（架构 Agent）、`docs/reports/VERIFICATION.md`、`docs/reports/PROJECT_AUDIT.md` + ROOT 独立核实的原文证据。

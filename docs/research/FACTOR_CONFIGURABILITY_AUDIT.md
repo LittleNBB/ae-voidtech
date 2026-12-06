@@ -1,5 +1,13 @@
 # 数值系统可配置性审计（P1-B1）
 
+> **时效：B 局部过期** · 审计 2026-11-30 · 复核 2026-12-06 · 基准 `cc8eae2` 
+>
+> **新增发现（2026-12-06）**：本次审计未覆盖 `contact.cap_bonus` 的断链 —— 
+> `ModifierCollector.java:330` 把它硬编码 `0.0D`，而 13 个节点 JSON 声明了它。
+> 即「13 个节点的数值贡献被收集层丢弃」。见 `STATUS.md` §6.2。
+> **仍然有效**：可配置性判据、因子分类方法、源码优先于文档的纪律。
+> 见 `docs/DOC_STATUS_POLICY.md` §二。
+
 - 审计日期：2026-11-30
 - 审计基线：`quality/economy-persist`（基于 `main` 的 `34715c7`），`mc_gradle test` 全绿
 - 审计范围：`FactorRegistry` / `CalculationContext` / `CoreMath` / `VoidCoreConfig` / `ModifierCollector` / `PowerCoreBlockEntity` 内的数值常量

@@ -1,6 +1,21 @@
 # 阶段 2B 实机验证准备（V2 修订版）
 
-- 建立：2026-12-02
+> **时效：C 已被取代（验收定位部分）** · 写于 2026-12-02 · 复核 2026-12-06
+>
+> **取代者**：`docs/plan/PHASE_2B_RECOVERY_STRATEGY.md`（D18 裁决，同一日）。
+> 该文件放弃了「严格恢复原单 / 严格 exactly-once」作为必须目标，
+> 把验收标准改为 R1–R6「能正常玩、出问题能恢复、不永久卡死」，并明确
+> **V2「双侧严格恢复验证」降级为研究性项、不再阻塞开发**。
+>
+> **仍然有效**：§一 / §五 的**技术核验内容**（AE2 requester 契约、恢复边界、
+> `getActionableNode()` 行为）是基于源码的取证，未被推翻，仍可查阅。
+>
+> **已失效**：本文的「验收定位」（把 V2 当作必须通过的关卡）。
+> `SUBMIT_GATE_OPEN` 至今仍是 `false`（2026-12-06 核实）。
+>
+> 见 `docs/DOC_STATUS_POLICY.md` §二。
+
+- 建立：2026-12-02（**验收定位已被 D18 取代**）
 - 修订：2026-12-02（依据架构评审四项修正 + `REQUESTER_COMPARISON_REPORT.md`）
 - 状态：**方案待审。生产代码未改，`SUBMIT_GATE_OPEN = false`**
 - 前置：`docs/research/REQUESTER_COMPARISON_REPORT.md`、`docs/research/TEST_CLASSPATH_PROBE_RESULT.md`

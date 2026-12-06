@@ -1,5 +1,11 @@
 # 存档与状态一致性审计（P1-B3）
 
+> **时效：A 现行（结论未变）** · 审计 2026-11-30 · 复核 2026-12-06
+>
+> 复核确认：跨字段存档不变量的结论仍成立，相关测试（`PersistenceCrossFieldInvariantsTest` 等）仍在。
+> 注意：审计基线的 `SUBMIT_GATE_OPEN` 仍为 `false`，与文中假设一致。
+> 见 `docs/DOC_STATUS_POLICY.md` §二。
+
 - 审计日期：2026-11-30
 - 审计基线：`quality/economy-persist`（基于 `main` 的 `34715c7`）
 - 审计对象：`PowerCoreBlockEntity` 的存档写入 + 三个纯 JDK 编解码器 + 队列/合成单状态机

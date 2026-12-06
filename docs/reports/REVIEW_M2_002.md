@@ -1,4 +1,9 @@
 # M2-002 审查报告（主代理自审版）
+> **时效：D 历史快照** · 复核 2026-12-06 · 基准 `cc8eae2`
+>
+> M2-002 自审记录（`nuclear_input` / AE UI 重建）。勿作现状依据。
+> 见 `docs/DOC_STATUS_POLICY.md` §二。
+
 
 > 原本委派给 verify-b 子代理，但它上下文耗尽未产出报告。以下 14 项由主代理逐项自查完成。
 > 审查对象：`b460ae5`（nuclear_input）、`8350a57`（AE UI 重建）+ 未提交的 `docs/archive/SIDE_CONFIG_DESIGN.md` 与卡槽括号线修正。

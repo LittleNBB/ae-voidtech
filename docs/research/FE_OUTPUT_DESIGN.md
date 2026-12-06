@@ -1,5 +1,12 @@
 # FE_OUTPUT_DESIGN.md — FE 输出设计（AD-2b 裁决后）
 
+> **时效：B 局部过期** · 裁决后 2026-11-27 · 复核 2026-12-06
+>
+> **已过期**：文中「FE 尚未实装」类描述 —— `Capabilities.EnergyStorage.BLOCK` 已注册，
+> `FeEnergyHandler` 已实现（`canReceive=false`）、六面（顶除外）暴露、卡槽 UI 已有。
+> **仍然有效**：AD-2b 的模式切换语义（插卡=FE 出口、不插=AE 直出，单源互斥无双发）。
+> 见 `docs/DOC_STATUS_POLICY.md` §二。
+
 > M1.5-004 · 2026-11-27
 > **性质：设计文档，不含代码改动**（`src/` diff = 0，已核验）。
 

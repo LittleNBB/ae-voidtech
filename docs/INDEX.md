@@ -2,9 +2,32 @@
 
 > 本文件是 void-core 所有文档的**唯一导航入口**，同时定义**归类标准**。
 > 新增文档时请按 §1 判定性质、放入对应目录、在 §3 表格加一行。
+>
+> ## ⚠️ 先读这一节（2026-12-06 时效审计结论）
+>
+> **用户要求**：把文档从新到旧查看，越旧的可能越失真，对旧文档做废除/归档/修正，
+> 并在文档最前面给出理由。**已全部执行，理由写在各文件头部。**
+>
+> **统一判据见 `docs/DOC_STATUS_POLICY.md`**（A 现行 / B 局部过期 / C 已被取代 /
+> D 历史快照 / E 已废止）。**只读本文表格而不读那份策略，会漏掉「为什么」。**
+>
+> **三条你必须知道的结论**：
+>
+> 1. **文档失效的根因是 12-03～12-06 的三次大跳跃**（18 个方块、三套多方块蓝图、
+>    `PaymentPlan` 支付层），而文档体系最后一次成规模更新停在 **12-02**。
+>    于是 `STATUS` / `ROADMAP` / `PENDING_VERIFICATION` 三份主状态文档**同时失真**，
+>    其中 `ROADMAP` 把已完成的活列为「未开始」。
+> 2. **「状态描述」失效快，「不变量」失效慢** —— 所以一份 11-28 写的文档可能
+>    仍然有效（如 `SAVE_MIGRATION_CONTRACT`），而一份 12-02 写的文档可能部分过期。
+>    **按章节判，不按整份文件判。**
+> 3. **本轮新发现的代码缺陷**：13 个 `contact.cap_bonus` 节点因 `ModifierCollector.java:330`
+>    硬编码 `0.0D` 而**效果为空**。详见 `docs/plan/STATUS.md` §6.2。
+>
+> **移动了 0 份文件** —— 本轮只加头注与就地修正，因为 500+ 处裸文件名引用会因改名失效
+> （见 §1.3）。归档关系已在 §3.5 表格中维持。
 
-- 最后整理：2026-12-02
-- 文档总数：**62 份**（不含 `project-compass/` 的工具生成产物）
+- 最后整理：**2026-12-06 22:40（时效审计）**
+- 文档总数：**75 份**（含新增的 `DOC_STATUS_POLICY.md`；不含 `project-compass/` 工具产物）
 - 归档前状态：根目录平铺 50 份 md + 1.03 MB，无分类，多份内容已被取代
 
 ---
@@ -16,15 +39,19 @@
 | 序 | 文件 | 为什么 |
 |---|---|---|
 | 1 | `../README.md` | 这个模组是什么、怎么构建运行 |
-| 2 | `INDEX.md`（本文） | 文档分布与分类标准 |
-| 3 | `plan/STATUS.md` | **现在什么状态**、哪些工作被暂停 |
-| 4 | `plan/ROADMAP.md` | 接下来做什么、按什么顺序、什么不能碰 |
-| 5 | `../规划.txt` | **产品唯一权威**（用户原始需求，850 行） |
-| 6 | `plan/PLAN_V2.md` | 计划与技术权威（产品规则的转述 + 技术实施） |
-| 7 | `design/ARCH_DECISIONS.md` | 已裁决的架构决策清单（滚动更新） |
-| 8 | 按任务查 `design/` | 具体实现前必读对应规格 |
+| 2 | `DOC_STATUS_POLICY.md` | **哪些文档还能信、为什么**（时效五档 + 本轮实测依据） |
+| 3 | `INDEX.md`（本文） | 文档分布与分类标准 |
+| 4 | `plan/STATUS.md` | **现在什么状态**、哪些工作被暂停（**头部有旧值对照表**） |
+| 5 | `plan/SYSTEM_VERIFICATION.md` | **唯一与代码同步的验收清单**（顶部多方块 8 条） |
+| 6 | `design/POWER_CALCULATION_MODEL.md` | **当前生产实现的集中说明**（发电/联系度/输出） |
+| 7 | `plan/ROADMAP.md` | 接下来做什么、什么不能碰（**读第一、二、七章；第三～六章以代码为准**） |
+| 8 | `../规划.txt` | **产品唯一权威**（用户原始需求，850 行） |
+| 9 | `design/ARCH_DECISIONS.md` | 已裁决的架构决策（AD-0…AD-16，**全部仍有效**） |
+| 10 | 按任务查 `design/` | 具体实现前必读对应规格 |
 
-⚠ **不要**从 `archive/PLAN.md` 开始读 —— 它的产品规则已过时。
+⚠ **不要**从 `archive/PLAN.md` 开始读 —— 它的产品规则已作废。
+⚠ **不要**把 `plan/PLAN_V2.md` 的**第二部分（技术实施）**当依据 —— 它写于 11-27，已严重过期。
+⚠ `plan/PENDING_VERIFICATION.md` 已整份失真（D 历史快照），**不要当待办清单**。
 
 ---
 
@@ -92,45 +119,49 @@
 
 「可据以实施」列：✅ = 可以照它写代码；⚠ = 主体有效但有局部过期；❌ = 不要照着做。
 
+> **2026-12-06 时效审计**：下表「时效」列是本轮新增的判定（A 现行 / B 局部过期 /
+> C 已被取代 / D 历史快照 / E 已废止）。**每份文件的头部都写了具体理由**，
+> 本表只给结论。判据见 `DOC_STATUS_POLICY.md` §二。
+
 ### 3.1 `plan/` — 现行规划与状态（13）
 
 | 文件 | 状态 | 用途 | 可据以实施 |
 |---|---|---|---|
-| `PLAN_V2.md` | 现行 v2.0 | 产品规则转述 + 技术实施参考 | ✅ |
-| `ROADMAP.md` | 滚动更新 | 做什么、按什么顺序、什么不能碰 | ✅ |
-| `STATUS.md` | 2026-12-02 | 当前状态；**A 档验证已被用户主动暂停；下一步是方块创建 + 多方块** | ✅ |
-| `RISKS.md` | 滚动更新 | 风险清单（按严重度） | ✅ |
-| `CONFLICTS.md` | 滚动更新 | 产品设计冲突清单（规划.txt ↔ PLAN.md ↔ 代码） | ✅ |
-| `SYSTEM_VERIFICATION.md` | **未完成** | 系统可行验证清单，多数项未勾 | ✅ |
-| `PENDING_VERIFICATION.md` | 未完成 | 遗留事项与客户端验收批次 | ✅ |
-| `HANDOFF_PARALLEL_MULTIBLOCK.md` | **进行中** | 多方块工作线的并行交接 | ✅ |
-| `DEV_SCRIPTS.md` | 现行 | `tools/` 下开发脚本的操作手册 | ✅ |
-| `PHASE_2B_C_PLAN.md` | 已批准 | **阶段 2B-C 管理命令**的设计与约束 | ✅ |
+| `PLAN_V2.md` | **B 分半**（11-27） | 第一部分产品规则 A 有效；**第二部分技术实施严重过期，勿用** | ⚠ |
+| `ROADMAP.md` | **B 局部过期**（11-29，12-06 复核） | **第一/二/七章有效**（硬约束、D1–D18、文档规矩）；三～六章「做了没有」以代码为准 | ⚠ |
+| `STATUS.md` | **B 局部过期**（12-02，12-06 复核） | 当前状态。**头部有旧值/实测对照表**；A 档验证用户已暂停；多方块已落地；新增 §6.2 `cap_bonus` 断链 | ⚠ |
+| `RISKS.md` | **B 局部过期**（11-28，12-06 复核） | 头部有重排后状态表；新增 **R12（`cap_bonus` 断链）**；R11 已修 | ⚠ |
+| `CONFLICTS.md` | **B 局部过期**（11-27，12-06 复核） | 冲突登记册，C1–C22 仍作引用锚点；**C8/C12/C20/C21 的「代码立场」已变** | ⚠ |
+| `SYSTEM_VERIFICATION.md` | **A 现行**（12-06） | **唯一与代码同步的验收清单**。顶部「多方块阶段验收」8 条是当前主线 | ✅ |
+| `PENDING_VERIFICATION.md` | **D 历史快照，整份失真** | 11-28 的遗留清单。7 条已逐条证伪，**不要当待办** | ❌ |
+| `HANDOFF_PARALLEL_MULTIBLOCK.md` | **D 历史快照（任务已完成）** | 多方块开工交接。**接收方已干完**；`module:` 通道已实现，`structure_formed` 仍未实现 | ❌ |
+| `DEV_SCRIPTS.md` | **A 现行** | `tools/` 开发脚本手册。`file.encoding=GBK` 不可改 | ✅ |
+| `PHASE_2B_C_PLAN.md` | **B 局部过期** | 三项源码核验仍有效；**基线 `bc656b0` 已落后 16 提交** | ⚠ |
 | `PHASE_2B_RECOVERY_STRATEGY.md` | **现行（D18）** | **合成任务恢复策略：可用性优先**。三条底线 + R1–R6 验收标准。**改恢复行为前先读这个** | ✅ |
-| `PHASE_2B_VM_VERIFICATION.md` | 部分被取代 | 实机验证准备。§一/§五 的技术核验仍有效；**验收定位已被上面的策略文档取代** | ⚠ |
+| `PHASE_2B_VM_VERIFICATION.md` | **C 已被取代**（验收定位） | §一/§五 技术核验仍有效；**验收定位被 D18 策略文档取代** | ⚠ |
 | `V2_TEST_DATA_INJECTION_PLAN.md` | 降级为可选 | 方案乙（真实 NBT 来源）研究。**D18 后不再阻塞** | ⚠ |
 
 ### 3.2 `design/` — 当前有效的设计规格（17）
 
 | 文件 | 状态 | 用途 | 可据以实施 |
 |---|---|---|---|
-| `ARCH_DECISIONS.md` | 滚动更新 | 架构决策清单（AD-1…），**16 处被引用** | ✅ |
-| `FACTOR_SPEC.md` | **部分过期** | 因子结构规格；当前数量、默认值与消费位置以新模型文档和代码为准 | ⚠ |
-| `MODIFIER_ARCHITECTURE.md` | 架构有效，进度说明部分过期 | 可扩展数值升级因子系统审计与设计；Step 3a 已接入 | ⚠ |
+| `ARCH_DECISIONS.md` | **A 现行** | AD-0…AD-16 **全部未被推翻**，是「为什么这么定」的权威出处 | ✅ |
+| `FACTOR_SPEC.md` | **B 局部过期** | 因子表有效；**「实现未启动」已过期**；`cap_bonus` 存在断链 | ⚠ |
+| `MODIFIER_ARCHITECTURE.md` | **B 局部过期** | 分层架构有效；**「Step 3 暂缓」已过期，已全部完成**；`ContactGrowthModel` 仍未做 | ⚠ |
 | `POWER_CALCULATION_MODEL.md` | **当前实现** | 发电计算模型集中说明：输入、吞吐、EMA、联系度、输出、AE/FE 与模块接入边界 | ✅ |
-| `CONTACT_MODEL.md` | **部分被取代** | 两阶段联系度设计背景；旧输出公式与 Step 3 状态已过期 | ⚠ |
-| `ENERGY_ECONOMY_MODEL.md` | **计算部分整体被取代** | 历史能源经济方案；现行公式见 `POWER_CALCULATION_MODEL.md` | ❌ |
-| `PREREQUISITE_MODEL.md` | 数据模型冻结 | N of M 统一前置模型，**36 处代码引用** | ✅ |
-| `RULE_COMPONENTS_DESIGN.md` | 接口冻结 | 规则组件接口设计 | ✅ |
-| `UPGRADE_TREE_GRAPH_DESIGN.md` | 拓扑冻结 | 升级树拓扑模型（内容未定） | ✅ |
-| `AUTO_UPGRADE_QUEUE_DESIGN.md` | 2026-12-02 | 自动升级队列；**已实现，但提交门禁仍关闭** | ✅ |
-| `QUEUE_GUI_DESIGN.md` | 2026-12-02 | 队列 GUI；**已实施，§11 是实施记录（实现是底部抽屉，不是原设计的右侧栏）** | ✅ |
-| `SAVE_MIGRATION_CONTRACT.md` | M2-006 冻结 | 存档迁移契约 | ✅ |
-| `TERMINAL_ARCHITECTURE.md` | 已裁决实施中 | 虚空升级终端架构 | ✅ |
-| `UI_LAYOUT_CONTRACT.md` | 现行 | UI 契约（按 AE2 源码对齐） | ⚠ 头部标「部分过期」 |
-| `UI_SPEC.md` | 现行 | GUI 视觉规范（摘要） | ✅ |
-| `UPGRADE_CONTENT_API.md` | 已实现 | 升级节点内容 API（作者手册） | ✅ |
-| `UPGRADE_COST_DESIGN.md` | 设计阶段 | 升级成本设计（范围已修正） | ✅ |
+| `CONTACT_MODEL.md` | **B 局部过期** | 对数映射模型有效；旧输出公式过期；**超限只由编织环控制** | ⚠ |
+| `ENERGY_ECONOMY_MODEL.md` | **C 已被取代** | 计算部分失效；现行公式见 `POWER_CALCULATION_MODEL.md` | ❌ |
+| `PREREQUISITE_MODEL.md` | **A 现行** | N-of-M 前置模型已实现冻结；`structure_formed` 不在其中 | ✅ |
+| `RULE_COMPONENTS_DESIGN.md` | **B 局部过期** | 职责边界仍冻结；**「实现待定」已过期，四组件全部已实现** | ⚠ |
+| `UPGRADE_TREE_GRAPH_DESIGN.md` | **B 局部过期** | 拓扑已落地（143 节点）；**`structure_formed` 确认未实现** | ⚠ |
+| `AUTO_UPGRADE_QUEUE_DESIGN.md` | **A 现行** | 已实现；复核确认 `SUBMIT_GATE_OPEN` 仍为 false | ✅ |
+| `QUEUE_GUI_DESIGN.md` | **A 现行** | 已实施；实际是**底部抽屉**而非右侧栏 | ✅ |
+| `SAVE_MIGRATION_CONTRACT.md` | **A 现行** | 契约语义未变（`Map<ResourceLocation,Integer>`） | ✅ |
+| `TERMINAL_ARCHITECTURE.md` | **A 现行** | 三页签已落地；WTLib 无线终端仍未做 | ✅ |
+| `UI_LAYOUT_CONTRACT.md` | **B 局部过期** | AE2 取证有效；**描述的是旧核心 GUI**，分面配置已删、升级入口已迁走 | ⚠ |
+| `UI_SPEC.md` | **A 现行** | 视觉规范来自外部逐像素实测，不随本项目代码变动 | ✅ |
+| `UPGRADE_CONTENT_API.md` | **B 局部过期** | 作者手册有效；**「一次性购买未落地」已过期**（`max_level` 出现 0 次） | ⚠ |
+| `UPGRADE_COST_DESIGN.md` | **B 局部过期** | 成本结构设计有效；**「未实现」已过期，已数据化** | ⚠ |
 
 ### 3.3 `research/` — 取证与实测（13）
 
