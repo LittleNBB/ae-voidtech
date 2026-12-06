@@ -12,6 +12,12 @@
     "voidcore:matter_conversion_coil",
     "voidcore:matter_conversion_lens",
     "voidcore:matter_conversion_junction",
-    "voidcore:matter_conversion_anchor"
+    "voidcore:matter_conversion_anchor",
+    "voidcore:matter_conversion_infill",
+    "voidcore:void_weaving_frame",
+    "voidcore:void_weaving_filament",
+    "voidcore:void_weaving_coupler",
+    "voidcore:void_weaving_phase_aligner",
+    "voidcore:void_weaving_controller"
   ]
 }

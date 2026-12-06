@@ -14,6 +14,7 @@ import org.jetbrains.annotations.Nullable;
 import dev.voidcore.VoidCore;
 import dev.voidcore.menu.CoreStatus;
 import dev.voidcore.menu.UpgradeTreeMenu;
+import dev.voidcore.structure.StructureConstruction;
 import dev.voidcore.upgrade.UpgradeNode;
 import dev.voidcore.upgrade.client.ClientQueueState;
 import dev.voidcore.upgrade.client.ClientTreeState;
@@ -190,16 +191,6 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
     @Nullable
     private ConstructionPanel constructionPanel;
 
-    /**
-     * 建造页本帧是否要状态 / 进度行（{@code true} = 外框多留一条给它）。
-     *
-     * <p>由 {@link ConstructionPanel#update} 在 {@code renderBg} 里先算出、再据此取
-     * {@link #activeFrameHeight()}，所以同一帧内就一致（不存在「第一帧状态行被切掉一截」）。
-     * 字段留着而不是每次现算，是因为 {@code hasClickedOutside} 也要读同一个判据 ——
-     * 两处各算一次会在点击与绘制之间出现一个像素级的错位窗口。</p>
-     */
-    private boolean constructionStatusRow;
-
     private int footerX;
     private int footerY;
     private int footerW;
@@ -237,17 +228,22 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
         this.ensureTabs();
         this.finishPointer();
         this.mountTreeControls();
-        // 建造页的面板与三颗按钮：**每次 init 都重建**。原版 rebuildWidgets 会清空子控件表，
-        // 旧实例已经不在表里了 —— 继续改它的 visible 只是改一个没人绘制的对象，
-        // 表现为「窗口一改大小，建造按钮就再也不出现」。页签按钮同理（见 ensureTabs）。
-        this.constructionPanel = new ConstructionPanel(this.font);
+        // 调整窗口时重建按钮，保留已经打开的材料清单和滚动位置。
+        if (this.constructionPanel == null) {
+            this.constructionPanel = new ConstructionPanel(this.font);
+        }
         this.constructionPanel.mount(this::addRenderableWidget, new ConstructionPanel.Actions() {
             @Override
-            public void build(dev.voidcore.structure.StructureConstruction.Target target) {
-                UpgradeTreeScreen.this.sendBuildButton(
-                        target == dev.voidcore.structure.StructureConstruction.Target.RING
-                                ? UpgradeTreeMenu.BUILD_RING_BUTTON
-                                : UpgradeTreeMenu.BUILD_SPHERE_BUTTON);
+            public void build(StructureConstruction.Target target) {
+                UpgradeTreeScreen.this.sendBuildButton(buildButtonOf(target));
+            }
+
+            @Override
+            public void preview(StructureConstruction.Target target, boolean refresh) {
+                if (!refresh) {
+                    UpgradeTreeScreen.this.menu.clearConstructionPreview();
+                }
+                UpgradeTreeScreen.this.sendBuildButton(previewButtonOf(target));
             }
 
             @Override
@@ -416,8 +412,7 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
         if (this.statusPanel != null) {
             this.statusPanel.clearHovers();
         }
-        // 建造页不是当前页时，它的三颗按钮必须彻底退出命中与焦点（可见性一撤就同时不参与
-        // 两者）——否则在树页同一坐标按一下会「操作一个看不见的建造按钮」。
+        // 建造页离开时释放控件焦点和本次材料快照。
         if (this.constructionPanel != null && tab != Tab.CONSTRUCTION) {
             // 屏幕级焦点也要放掉：{@code widget.setFocused(false)} 只动控件自己的标志位，
             // 屏幕的 {@code getFocused()} 仍然指着它 —— 键盘切页后按 Enter 会把事件送回
@@ -427,6 +422,8 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
                 this.setFocused(null);
             }
             this.constructionPanel.hideWidgets();
+            this.constructionPanel.closePreview();
+            this.menu.clearConstructionPreview();
         }
         // 树的平移 / 缩放 / 队列一律不动：切页是「看另一块内容」，不是「重开终端」。
         this.applyTabSelection();
@@ -860,6 +857,14 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (this.activeTab == Tab.CONSTRUCTION && this.constructionPanel != null) {
+            // 材料清单开着时滚材料行；否则滚结构卡列表（矮窗口下第三张卡靠它才能到达）。
+            // 两个分支共用这一个入口，且都在树页的缩放/拖动之前返回 —— 不干扰那些手势。
+            if (this.constructionPanel.scrollMaterials(mouseX, mouseY, scrollY)
+                    || this.constructionPanel.scrollCards(mouseX, mouseY, scrollY)) {
+                return true;
+            }
+        }
         if (inInspector(mouseX, mouseY)) {
             this.inspector.scroll(scrollY);
             return true;
@@ -916,13 +921,42 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
      *
      * @param buttonId {@link UpgradeTreeMenu#BUILD_SPHERE_BUTTON}（0）/
      *                 {@link UpgradeTreeMenu#BUILD_RING_BUTTON}（1）/
-     *                 {@link UpgradeTreeMenu#STOP_CONSTRUCTION_BUTTON}（2）
+     *                 {@link UpgradeTreeMenu#STOP_CONSTRUCTION_BUTTON}（2）/
+     *                 {@link UpgradeTreeMenu#PREVIEW_SPHERE_BUTTON}（3）/
+     *                 {@link UpgradeTreeMenu#PREVIEW_RING_BUTTON}（4）/
+     *                 {@link UpgradeTreeMenu#BUILD_WEAVING_RING_BUTTON}（5）/
+     *                 {@link UpgradeTreeMenu#PREVIEW_WEAVING_RING_BUTTON}（6）
      */
     private void sendBuildButton(int buttonId) {
         if (this.minecraft == null || this.minecraft.gameMode == null) {
             return;
         }
         this.minecraft.gameMode.handleInventoryButtonClick(this.menu.containerId, buttonId);
+    }
+
+
+    /**
+     * 建造目标 → 菜单按钮 id（<b>显式三分支</b>）。
+     *
+     * <p>旧写法是 {@code target == RING ? RING : SPHERE}：加第三个目标后，
+     * 编织环会静默发成「建造球体」的按钮 —— 服务端照做，玩家在世界里看到的是球体在动，
+     * 而界面什么错也没报。穷举 switch 让「新增目标」变成编译错误。</p>
+     */
+    private static int buildButtonOf(StructureConstruction.Target target) {
+        return switch (target) {
+            case SPHERE -> UpgradeTreeMenu.BUILD_SPHERE_BUTTON;
+            case RING -> UpgradeTreeMenu.BUILD_RING_BUTTON;
+            case WEAVING_RING -> UpgradeTreeMenu.BUILD_WEAVING_RING_BUTTON;
+        };
+    }
+
+    /** 材料预演目标 → 菜单按钮 id（同上，显式三分支）。 */
+    private static int previewButtonOf(StructureConstruction.Target target) {
+        return switch (target) {
+            case SPHERE -> UpgradeTreeMenu.PREVIEW_SPHERE_BUTTON;
+            case RING -> UpgradeTreeMenu.PREVIEW_RING_BUTTON;
+            case WEAVING_RING -> UpgradeTreeMenu.PREVIEW_WEAVING_RING_BUTTON;
+        };
     }
 
 
@@ -1020,10 +1054,12 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
         // 再摆几何 —— 顺序不能反：状态行要不要出现会改变外框高度，而外框高度决定按钮的纵向位置
         // 与「越界就藏起来」这条判断。
         if (this.activeTab == Tab.CONSTRUCTION && this.constructionPanel != null) {
-            this.constructionStatusRow = this.constructionPanel.update(true, this.linkUsable(),
-                    this.menu.getCoreStatus(), this.menu.getConstructionProgress());
-        } else {
-            this.constructionStatusRow = false;
+            boolean live = this.linkUsable();
+            if (!live) {
+                this.menu.clearConstructionPreview();
+            }
+            this.constructionPanel.update(live, this.menu.getCoreStatus(),
+                    this.menu.getConstructionProgress(), this.menu.getConstructionPreview());
         }
         int frameH = this.activeFrameHeight();
         if (this.activeTab == Tab.CONSTRUCTION && this.constructionPanel != null) {
@@ -1094,12 +1130,8 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
         if (this.activeTab == Tab.TREE) {
             return this.imageHeight;
         }
-        if (this.activeTab == Tab.CONSTRUCTION) {
-            // 建造页：两张卡 + 底部留白（约 108px）；真有状态 / 进度行时再多约 20px。
-            // 状态行的判据留一帧缓存（见 constructionStatusRow 的注释），并且**只在链路可用时**
-            // 才算 —— 断链时页面只画一句连接提示，不需要那条行的高度。
-            boolean withRow = this.constructionStatusRow && this.linkUsable();
-            int wanted = ConstructionPanel.frameHeight(withRow);
+        if (this.activeTab == Tab.CONSTRUCTION && this.constructionPanel != null) {
+            int wanted = this.constructionPanel.frameHeight();
             int min = Math.min(this.imageHeight, STRIP_BOTTOM);
             return Math.clamp(wanted, min, this.imageHeight);
         }

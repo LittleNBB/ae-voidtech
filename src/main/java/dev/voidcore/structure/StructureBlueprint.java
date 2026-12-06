@@ -72,10 +72,27 @@ public enum StructureBlueprint {
     MATTER_CONVERSION_RING(
             ResourceLocation.fromNamespaceAndPath("voidcore", "matter_conversion_ring"),
             new Vec3i(33, 32, 27),
-            new Vec3i(69, 64, 52));
+            new Vec3i(69, 64, 52)),
 
-    /** 单个蓝图对外的格位描述：世界坐标 + 该位置应有的方块状态（已旋转）。 */
-    public record Placement(BlockPos position, BlockState expected) {
+    /**
+     * 虚境编织环的 4,272 个必需格位，包括与物质转换环共用的 147 格导轨和锚块。
+     * 设备校验朝向，线束和导轨校验轴向。
+     */
+    VOID_WEAVING_RING(
+            ResourceLocation.fromNamespaceAndPath("voidcore", "void_weaving_ring"),
+            new Vec3i(16, 35, 36),
+            new Vec3i(36, 71, 72));
+
+    /**
+     * 单个蓝图对外的格位描述：世界坐标 + 该位置应有的方块状态（已旋转）。
+     *
+     * @param decorative {@code true} = 该格位是<b>可选装饰</b>：不参与成型判定，
+     *                   只作为搭建目标；玩家在那一格放了任何方块都算「已完成」，绝不覆盖。
+     *                   所有构造点都必须显式给出它 —— 没有「默认当结构格位」的便捷重载，
+     *                   因为漏传一次就会把一个可选格位变成成型必需，那种错误只在
+     *                   「蓝图缺一块永远不成立」时才显形。
+     */
+    public record Placement(BlockPos position, BlockState expected, boolean decorative) {
         public Placement {
             if (position == null || expected == null) {
                 throw new IllegalArgumentException("Placement 的坐标与期望状态都不能为 null");
@@ -116,10 +133,13 @@ public enum StructureBlueprint {
      * 必需格位总数；蓝图不可用时为 0。
      *
      * <p>界面拿它和 {@link StructureCheck#matched()} 拼「进度 1234/7672」。</p>
+     *
+     * <p><b>只数结构格位</b>：可选装饰格位不计入 —— 否则「进度满了」与「环能用了」
+     * 会变成两件事，玩家会在结构已经成立的情况下看到 90% 的进度条。</p>
      */
     public int requiredCells(ServerLevel level) {
         Pattern pattern = this.pattern(level);
-        return pattern == null || !pattern.valid ? 0 : pattern.size();
+        return pattern == null || !pattern.valid ? 0 : pattern.requiredCount();
     }
 
     // =====================================================================
@@ -150,7 +170,9 @@ public enum StructureBlueprint {
 
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         int matched = 0;
-        for (int i = 0; i < pattern.size(); i++) {
+        // 只遍历**必需**段：可选装饰格位不参与成型判定（缺了环照样成立）。
+        int required = pattern.requiredCount();
+        for (int i = 0; i < required; i++) {
             int wx = corePos.getX() + pattern.rotatedX(i, rotation);
             int wy = corePos.getY() + pattern.y(i);
             int wz = corePos.getZ() + pattern.rotatedZ(i, rotation);
@@ -185,15 +207,19 @@ public enum StructureBlueprint {
     // =====================================================================
 
     /**
-     * 列出全部必需格位的世界坐标与应有状态（不含可选馈通格位，即球体那一个界膜）。
+     * 列出全部<b>搭建</b>格位的世界坐标与应有状态：先结构格位、后可选装饰格位。
      *
      * <p>本方法<b>只读缓存</b>：命中缓存时零扫描、零世界读取、零写入，也没有区块加载。
      * 缓存未命中会构建一次模式（读模板、不读世界），这与 {@link #inspect} 用的是同一份
      * 缓存条目 —— 因此搭建用的格位表与判定用的格位表<b>必然一致</b>，不会出现
      * 「判定通过但搭建位置不同」的错位。</p>
      *
-     * <p>顺序与 {@link #inspect} 的遍历顺序相同（y→x→z 升序），也就是自下而上：
-     * 搭建方按返回值顺序放置即可，倒塌/支撑问题最少。</p>
+     * <p><b>两段顺序</b>：结构格位在前（y→x→z 升序，自下而上），可选装饰格位在后
+     * （同样 y→x→z）。结构搭完环就能用，装饰是随后补的 —— 顺序即优先级，搭建方按返回值
+     * 顺序放就能得到这个效果，不需要它自己判断哪一格是结构、哪一格是装饰。</p>
+     *
+     * <p>可选格位<b>不参与</b> {@link #inspect}，也不计入 {@link #requiredCells}：
+     * 缺了它们环照样成立（旧模板里根本没有这些方块）。</p>
      *
      * @return 不可变列表；蓝图缺失、为空或无效时返回空列表（调用方不得据此认为结构成立）
      */
@@ -202,12 +228,14 @@ public enum StructureBlueprint {
         if (pattern == null || !pattern.valid) {
             return List.of();
         }
+        int required = pattern.requiredCount();
         List<Placement> result = new ArrayList<>(pattern.size());
         for (int i = 0; i < pattern.size(); i++) {
             int wx = corePos.getX() + pattern.rotatedX(i, rotation);
             int wy = corePos.getY() + pattern.y(i);
             int wz = corePos.getZ() + pattern.rotatedZ(i, rotation);
-            result.add(new Placement(new BlockPos(wx, wy, wz), pattern.state(i).rotate(rotation)));
+            result.add(new Placement(new BlockPos(wx, wy, wz),
+                    pattern.state(i).rotate(rotation), i >= required));
         }
         return Collections.unmodifiableList(result);
     }
@@ -310,9 +338,69 @@ public enum StructureBlueprint {
             return Pattern.invalid();
         }
 
-        // 排序：y→x→z（与原版 StructureTemplate 的排序一致），保证前缀计数与遍历顺序稳定。
-        List<Long> keys = new ArrayList<>(cells.keySet());
-        keys.sort((a, b) -> {
+        // 可选装饰格位：与必需格位同一套位置/重复校验，但**不要求存在**——
+        // 旧模板（或玩家自定义模板）里没有这些方块是合法状态，那时本段就是空表。
+        // 与必需格位的 key 集合相斥：同一坐标既要求成立又允许装饰会让判定与搭建互相打架，
+        // 直接判模板自相矛盾。
+        Map<Long, BlockState> optionalCells = new HashMap<>();
+        for (Supplier<Block> block : this.optionalBlockSuppliers()) {
+            Block optional = block.get();
+            if (optional == null) {
+                // 可选方块没注册（模组装配异常）：装饰只是装饰，跳过即可，不该让整份蓝图失效。
+                continue;
+            }
+            List<StructureTemplate.StructureBlockInfo> infos =
+                    template.filterBlocks(BlockPos.ZERO, samplingSettings(), optional);
+            for (StructureTemplate.StructureBlockInfo info : infos) {
+                BlockPos templatePos = info.pos();
+                if (templatePos.getX() < 0 || templatePos.getY() < 0 || templatePos.getZ() < 0
+                        || templatePos.getX() >= declared.getX()
+                        || templatePos.getY() >= declared.getY()
+                        || templatePos.getZ() >= declared.getZ()) {
+                    return Pattern.invalid();
+                }
+                if (templatePos.equals(this.pivot)) {
+                    return Pattern.invalid();
+                }
+                BlockPos relative = templatePos.subtract(this.pivot);
+                long key = relative.asLong();
+                if (excluded.contains(key)) {
+                    continue;
+                }
+                if (cells.containsKey(key)) {
+                    // 同一个坐标既被要求成立、又被声明为可选装饰：模板自相矛盾。
+                    return Pattern.invalid();
+                }
+                if (optionalCells.put(key, info.state()) != null) {
+                    return Pattern.invalid();
+                }
+            }
+        }
+
+        // 排序：两段各自 y→x→z（与原版 StructureTemplate 的排序一致），保证遍历顺序稳定。
+        List<Long> requiredKeys = sorted(cells.keySet());
+        List<Long> optionalKeys = sorted(optionalCells.keySet());
+        int requiredCount = requiredKeys.size();
+        int count = requiredCount + optionalKeys.size();
+        int[] xs = new int[count];
+        int[] ys = new int[count];
+        int[] zs = new int[count];
+        BlockState[] states = new BlockState[count];
+        for (int i = 0; i < count; i++) {
+            boolean isRequired = i < requiredCount;
+            long key = isRequired ? requiredKeys.get(i) : optionalKeys.get(i - requiredCount);
+            xs[i] = BlockPos.getX(key);
+            ys[i] = BlockPos.getY(key);
+            zs[i] = BlockPos.getZ(key);
+            states[i] = isRequired ? cells.get(key) : optionalCells.get(key);
+        }
+        return new Pattern(xs, ys, zs, states, requiredCount, true);
+    }
+
+    /** 把一组相对偏移按 y→x→z 升序排好（判定顺序与搭建顺序共用同一个规则）。 */
+    private static List<Long> sorted(Set<Long> keys) {
+        List<Long> result = new ArrayList<>(keys);
+        result.sort((a, b) -> {
             int ya = BlockPos.getY(a);
             int yb = BlockPos.getY(b);
             if (ya != yb) {
@@ -325,20 +413,7 @@ public enum StructureBlueprint {
             }
             return Integer.compare(BlockPos.getZ(a), BlockPos.getZ(b));
         });
-
-        int count = keys.size();
-        int[] xs = new int[count];
-        int[] ys = new int[count];
-        int[] zs = new int[count];
-        BlockState[] states = new BlockState[count];
-        for (int i = 0; i < count; i++) {
-            long key = keys.get(i);
-            xs[i] = BlockPos.getX(key);
-            ys[i] = BlockPos.getY(key);
-            zs[i] = BlockPos.getZ(key);
-            states[i] = cells.get(key);
-        }
-        return new Pattern(xs, ys, zs, states, true);
+        return result;
     }
 
     /**
@@ -367,6 +442,35 @@ public enum StructureBlueprint {
                     ModBlocks.MATTER_CONVERSION_LENS::get,
                     ModBlocks.MATTER_CONVERSION_JUNCTION::get,
                     ModBlocks.MATTER_CONVERSION_ANCHOR::get);
+            // 编织环：两种自有硬件 + 与转换环共享的导轨/锚块 + 本轮新增的三个模块。
+            // 共享格位必须在这里列出，否则 filterBlocks 会漏掉那 147 格 —— 它们既不计入
+            // 必需格位、也不会被判定，等于凭空少掉一块结构。
+            case VOID_WEAVING_RING -> List.of(
+                    ModBlocks.VOID_WEAVING_FRAME::get,
+                    ModBlocks.VOID_WEAVING_FILAMENT::get,
+                    ModBlocks.MATTER_CONVERSION_RAIL::get,
+                    ModBlocks.MATTER_CONVERSION_ANCHOR::get,
+                    ModBlocks.VOID_WEAVING_COUPLER::get,
+                    ModBlocks.VOID_WEAVING_PHASE_ALIGNER::get,
+                    ModBlocks.VOID_WEAVING_CONTROLLER::get);
+        };
+    }
+
+    /**
+     * 本蓝图的<b>可选装饰</b>方块类型：只作为搭建目标，不参与成型判定，也不要求模板里存在。
+     *
+     * <p>物质转换环的 {@code matter_conversion_infill} 用来在视觉上填掉导轨之间的长缺口
+     * （854 格）。它们<b>不</b>属于原六个结构类型，{@link #requiredCells} 与
+     * {@link #inspect} 一个都不数 —— 旧模板里没有这些方块时，这里返回空表，
+     * 本蓝图的行为与加入该特性之前完全一致。</p>
+     *
+     * <p>取 {@code Supplier} 的理由与 {@link #requiredBlockSuppliers} 相同：避免过早触发
+     * 注册表解析。</p>
+     */
+    private List<Supplier<Block>> optionalBlockSuppliers() {
+        return switch (this) {
+            case MATTER_CONVERSION_RING -> List.of(ModBlocks.MATTER_CONVERSION_INFILL::get);
+            case CENTRAL_SPHERE, VOID_WEAVING_RING -> List.of();
         };
     }
 
@@ -380,6 +484,9 @@ public enum StructureBlueprint {
         return switch (this) {
             case CENTRAL_SPHERE -> Set.of(BlockPos.asLong(0, -2, 24));
             case MATTER_CONVERSION_RING -> Set.of();
+            // 编织环不豁免任何格位：与转换环共享的那 147 格是真实的结构格位，
+            // 豁免它们等于让「拆掉共享导轨」不产生任何结论。
+            case VOID_WEAVING_RING -> Set.of();
         };
     }
 
@@ -510,22 +617,34 @@ public enum StructureBlueprint {
         private final int[] ys;
         private final int[] zs;
         private final BlockState[] states;
+        /**
+         * 必需格位数：数组前 {@code requiredCount} 项是结构格位（参与判定），
+         * 之后是可选装饰格位（只作为搭建目标）。
+         */
+        private final int requiredCount;
         private final boolean valid;
 
-        private Pattern(int[] xs, int[] ys, int[] zs, BlockState[] states, boolean valid) {
+        private Pattern(int[] xs, int[] ys, int[] zs, BlockState[] states,
+                        int requiredCount, boolean valid) {
             this.xs = xs;
             this.ys = ys;
             this.zs = zs;
             this.states = states;
+            this.requiredCount = requiredCount;
             this.valid = valid;
         }
 
         static Pattern invalid() {
-            return new Pattern(new int[0], new int[0], new int[0], new BlockState[0], false);
+            return new Pattern(new int[0], new int[0], new int[0], new BlockState[0], 0, false);
         }
 
         int size() {
             return this.xs.length;
+        }
+
+        /** 必需格位数（判定与进度用这个，不是 {@link #size()}）。 */
+        int requiredCount() {
+            return this.requiredCount;
         }
 
         int y(int i) {

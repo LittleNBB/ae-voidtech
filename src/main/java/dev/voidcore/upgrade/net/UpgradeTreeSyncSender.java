@@ -126,6 +126,14 @@ public final class UpgradeTreeSyncSender {
                 UpgradeTreeSyncPayload.TYPE,
                 UpgradeTreeSyncPayload.STREAM_CODEC,
                 UpgradeTreeSyncHandler::handle);
+        // 材料预演报告：与升级树同一条共享协议通道（同一份版本契约、同一个 registrar），
+        // 所以「两端协议版本一致」这一条对它同样成立。
+        // 仍然只注册 playToClient：这个包只有「服务端算完发给请求者」一个方向，
+        // 客户端不会把预览发上来 —— 少一个方向就少一个可被伪造的入口。
+        registrar.playToClient(
+                dev.voidcore.structure.MaterialPreviewPayload.TYPE,
+                dev.voidcore.structure.MaterialPreviewPayload.STREAM_CODEC,
+                dev.voidcore.structure.MaterialPreviewPayload::handle);
         VoidCore.LOGGER.debug("[voidcore] 已注册升级树同步载荷（playToClient, version={}）",
                 UpgradeTreeSyncPayload.PROTOCOL_VERSION);
     }

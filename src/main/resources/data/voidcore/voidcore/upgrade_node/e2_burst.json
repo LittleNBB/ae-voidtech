@@ -5,7 +5,7 @@
   "role": "leaf_reward",
   "pacing": "major_mechanism",
   "category": "throughput",
-  "enabled": true,
+  "enabled": false,
   "note": "突发吞噬：时代Ⅱ末端奖励，只能选一次（机制节点）",
   "costs": [
     {

@@ -85,9 +85,69 @@ public final class UpgradeCost {
         return new UpgradeCost(List.of());
     }
 
-    /** 是否没有任何需求。 */
+    /**
+     * 是否没有任何需求。
+     *
+     * <p><b>{@code preResolved} 在懒展开路径下是 {@code null}</b>（构造器只在预展开路径赋值），
+     * 所以这里必须先判空再问 {@code isEmpty()} —— 直接链式调用会让
+     * {@code UpgradeCost.ofEntries(List.of())}（真正的免费节点）在
+     * {@code canAffordNow} 里抛 NPE，而那正好是「免费节点不能买」这种最刺眼的表现。</p>
+     */
     public boolean isEmpty() {
-        return entries.isEmpty() && preResolved.isEmpty();
+        return entries.isEmpty() && (preResolved == null || preResolved.isEmpty());
+    }
+
+    /**
+     * 支付用的<b>需求视图</b>：每条需求 = 一组<b>等价候选物品</b> + <b>一个总数</b>。
+     *
+     * <p>与 {@link #items()} 的区别就是这一条：标签展开出的成员是<b>候选</b>，
+     * 合计凑够 {@code count} 即算支付，而不是每个成员各要 {@code count}。
+     * 具体物品（以及预展开的旧构造路径）是「只有一个候选」的退化情形。</p>
+     *
+     * <p><b>标签在访问时展开</b>：调用点一定在服务端运行时，那时
+     * {@code registry.tags} 已绑定完成（见类注释 M2-042 的实测证据）。</p>
+     *
+     * <p><b>为什么不用 {@link #items()} 反过来推</b>：那个列表里同一标签的每个成员
+     * 都带着<b>完整</b>需求量，成员数 > 1 时无法区分「N 个候选合起来要这么多」
+     * 与「N 个物品各要这么多」—— 而这是什么，只有 {@link CostEntry#isTag()} 知道。
+     * 所以判定必须回到成本项本身。</p>
+     *
+     * @return 需求列表；空列表 = 免费。<b>{@code null} = 解析不出（未知/空标签、
+     *         未知物品），必须按「买不了」处理 —— 绝不当成零需求</b>
+     */
+    @Nullable
+    public List<PaymentPlan.Need> needs() {
+        if (preResolved != null) {
+            // 预展开路径：构造时已按物品聚合，因此每个物品天然只有一条精确需求。
+            List<PaymentPlan.Need> out = new ArrayList<>(preResolved.size());
+            for (ItemStack stack : preResolved) {
+                if (stack == null || stack.isEmpty()) {
+                    return null;
+                }
+                out.add(PaymentPlan.item(itemIdOf(stack.getItem()), stack.getCount()));
+            }
+            return List.copyOf(out);
+        }
+        List<PaymentPlan.Need> out = new ArrayList<>(entries.size());
+        for (CostEntry entry : entries) {
+            List<ItemStack> expanded = expandOne(entry);
+            if (expanded.isEmpty()) {
+                // 未知物品 / 空标签 / 未定义标签：不可支付（不是免费）。
+                return null;
+            }
+            List<String> ids = new ArrayList<>(expanded.size());
+            for (ItemStack stack : expanded) {
+                ids.add(itemIdOf(stack.getItem()));
+            }
+            out.add(entry.isTag()
+                    ? PaymentPlan.anyOf(ids, entry.count())      // 候选合计 count 个
+                    : PaymentPlan.item(ids.get(0), entry.count())); // 唯一候选，精确数量
+        }
+        return List.copyOf(out);
+    }
+
+    private static String itemIdOf(Item item) {
+        return BuiltInRegistries.ITEM.getKey(item).toString();
     }
 
     /**

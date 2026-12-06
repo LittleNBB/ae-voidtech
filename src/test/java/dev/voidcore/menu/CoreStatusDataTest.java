@@ -51,8 +51,16 @@ class CoreStatusDataTest {
     private static CoreStatus sample(CoreStatus.Connection connection,
                                      CoreStatus.FormationReport sphere,
                                      CoreStatus.FormationReport ring, int quantum) {
+        return sample(connection, sphere, ring, CoreStatus.FormationReport.EMPTY, quantum);
+    }
+
+    /** 同上，带第三份结构报告（虚境编织环）。 */
+    private static CoreStatus sample(CoreStatus.Connection connection,
+                                     CoreStatus.FormationReport sphere,
+                                     CoreStatus.FormationReport ring,
+                                     CoreStatus.FormationReport weavingRing, int quantum) {
         return new CoreStatus(connection, CoreStatus.OutputMode.FE, 777, 12.5F, 3.25F, 64.0F,
-                4200, 100000, sphere, ring, quantum);
+                4200, 100000, sphere, ring, weavingRing, quantum);
     }
 
     @Nested
@@ -60,16 +68,18 @@ class CoreStatusDataTest {
     class RoundTrip {
 
         @Test
-        @DisplayName("完整读数写→读一致（含三种浮点、六态连接、两结构报告与量子态）")
+        @DisplayName("完整读数写→读一致（含三种浮点、六态连接、三结构报告与量子态）")
         void fullRoundTrip() {
             CoreStatus.FormationReport sphere =
                     CoreStatus.FormationReport.of(5, 1234, 100, 64, -30);
             CoreStatus.FormationReport ring =
                     CoreStatus.FormationReport.of(2, 99, -7, -64, 8);
+            CoreStatus.FormationReport weaving =
+                    CoreStatus.FormationReport.of(6, 4242, -1, 65, 12);
             for (CoreStatus.Connection connection : CoreStatus.Connection.values()) {
                 for (CoreStatus.OutputMode mode : CoreStatus.OutputMode.values()) {
                     CoreStatus source = new CoreStatus(connection, mode, 777, 12.5F, 3.25F, 64.0F,
-                            4200, 100000, sphere, ring, 4);
+                            4200, 100000, sphere, ring, weaving, 4);
                     Slots slots = new Slots();
                     slots.write(source);
                     assertEquals(source, slots.read(),
@@ -79,36 +89,42 @@ class CoreStatusDataTest {
         }
 
         @Test
-        @DisplayName("槽数与连接状态槽的位置是硬契约")
+        @DisplayName("槽数与连接状态槽的位置是硬契约（24 槽 / 最后一位）")
         void slotLayout() {
-            assertEquals(19, CoreStatus.DATA_COUNT, "客户端与服务端必须同长");
-            assertEquals(18, CoreStatus.CONNECTION_SLOT, "连接状态必须是最后一位");
+            assertEquals(24, CoreStatus.DATA_COUNT, "客户端与服务端必须同长");
+            assertEquals(23, CoreStatus.CONNECTION_SLOT, "连接状态必须是最后一位");
             assertEquals(CoreStatus.DATA_COUNT - 1, CoreStatus.CONNECTION_SLOT);
             assertEquals(5, CoreStatus.REPORT_SLOTS, "一份结构报告 = 方块 + xyz + 状态");
+            assertEquals(7, CoreStatus.SPHERE_SLOT, "球体报告下标是既有契约，不许漂");
             assertEquals(CoreStatus.SPHERE_SLOT + CoreStatus.REPORT_SLOTS, CoreStatus.RING_SLOT,
                     "两个报告必须紧邻，中间不留洞");
-            assertEquals(CoreStatus.RING_SLOT + CoreStatus.REPORT_SLOTS, CoreStatus.QUANTUM_SLOT,
-                    "量子链接槽紧跟第二个报告");
-            assertEquals(CoreStatus.CONNECTION_SLOT, CoreStatus.QUANTUM_SLOT + 1,
-                    "连接状态之后不允许再有槽");
+            assertEquals(17, CoreStatus.QUANTUM_SLOT, "量子链接槽下标是既有契约，不许漂");
+            assertEquals(CoreStatus.QUANTUM_SLOT + 1, CoreStatus.WEAVING_RING_SLOT,
+                    "编织环报告追加在量子链接之后（不动既有下标）");
+            assertEquals(18, CoreStatus.WEAVING_RING_SLOT);
+            assertEquals(CoreStatus.WEAVING_RING_SLOT + CoreStatus.REPORT_SLOTS,
+                    CoreStatus.CONNECTION_SLOT,
+                    "编织环报告之后必须正好是连接状态槽（没有别的槽）");
         }
 
         @Test
-        @DisplayName("旧 8 参构造 = 两个空报告 + 空链接槽，且与新 record 的 equals 互通")
+        @DisplayName("旧 8 参构造 = 三个空报告 + 空链接槽，且与新 record 的 equals 互通")
         void legacyConstructorIsAnEmptyReport() {
             CoreStatus legacy = new CoreStatus(CoreStatus.Connection.READY,
                     CoreStatus.OutputMode.AE, 500, 2.0F, 1.5F, 8.0F, 0, 0);
             CoreStatus explicit = new CoreStatus(CoreStatus.Connection.READY,
                     CoreStatus.OutputMode.AE, 500, 2.0F, 1.5F, 8.0F, 0, 0,
-                    CoreStatus.FormationReport.EMPTY, CoreStatus.FormationReport.EMPTY, 0);
-            assertEquals(explicit, legacy, "8 参便捷构造必须等价于「两报告为空 + 链接为 0」");
+                    CoreStatus.FormationReport.EMPTY, CoreStatus.FormationReport.EMPTY,
+                    CoreStatus.FormationReport.EMPTY, 0);
+            assertEquals(explicit, legacy, "8 参便捷构造必须等价于「三报告为空 + 链接为 0」");
             assertEquals(0, legacy.sphere().stateId(), "空报告的状态 id = 0（CHECKING）");
             assertEquals(CoreStatus.FormationReport.EMPTY, legacy.sphere());
+            assertEquals(CoreStatus.FormationReport.EMPTY, legacy.weavingRing());
             assertFalse(legacy.sphere().hasDetail(), "空报告没有细节");
         }
 
         @Test
-        @DisplayName("两个报告互不串位：改动球体不影响环")
+        @DisplayName("三个报告互不串位：改动其中一个不影响另外两个与量子链接")
         void reportsDoNotBleed() {
             CoreStatus base = sample(CoreStatus.Connection.READY,
                     CoreStatus.FormationReport.EMPTY, CoreStatus.FormationReport.EMPTY, 0);
@@ -120,7 +136,22 @@ class CoreStatusDataTest {
             CoreStatus back = slots.read();
             assertEquals(withSphere.sphere(), back.sphere());
             assertEquals(base.ring(), back.ring(), "写球体不该动到环的槽");
+            assertEquals(base.weavingRing(), back.weavingRing(), "写球体不该动到编织环的槽");
             assertEquals(0, back.quantumLinkState());
+        }
+
+        @Test
+        @DisplayName("只写编织环：球体与环保持空、量子链接保持原值（下标不重叠）")
+        void weavingRingIsItsOwnSlots() {
+            CoreStatus.FormationReport weaving = CoreStatus.FormationReport.of(5, 4242, -9, 71, 300);
+            Slots slots = new Slots();
+            slots.write(sample(CoreStatus.Connection.READY,
+                    CoreStatus.FormationReport.EMPTY, CoreStatus.FormationReport.EMPTY, weaving, 4));
+            CoreStatus back = slots.read();
+            assertEquals(weaving, back.weavingRing());
+            assertEquals(CoreStatus.FormationReport.EMPTY, back.sphere());
+            assertEquals(CoreStatus.FormationReport.EMPTY, back.ring());
+            assertEquals(4, back.quantumLinkState(), "编织环的槽不许压到量子链接槽");
         }
     }
 
@@ -213,9 +244,22 @@ class CoreStatusDataTest {
             CoreStatus fromZero = new Slots().read();
             assertEquals(0, fromZero.sphere().stateId(), "状态 id 0 = CHECKING");
             assertEquals(0, fromZero.ring().stateId());
+            assertEquals(0, fromZero.weavingRing().stateId(), "第三份报告默认也是 CHECKING");
             assertFalse(fromZero.sphere().hasDetail(),
                     "方块 id 0 = 没有细节：界面据此不显示「期望方块 @ x,y,z」");
+            assertFalse(fromZero.weavingRing().hasDetail(), "编织环默认没有细节");
             assertEquals(0, fromZero.quantumLinkState(), "0 = EMPTY = 空槽");
+        }
+
+        @Test
+        @DisplayName("全 0 的槽块已占满 24 槽：越界下标读到 0 而不是崩溃")
+        void everyDeclaredSlotIsZeroOrMore() {
+            Slots slots = new Slots();
+            for (int i = 0; i < CoreStatus.DATA_COUNT; i++) {
+                assertEquals(0, slots.values[i], "第 " + i + " 槽的初始值必须是 0");
+            }
+            assertEquals(CoreStatus.DATA_COUNT, slots.values.length,
+                    "槽块长度必须等于 DATA_COUNT");
         }
 
         @Test
@@ -378,6 +422,116 @@ class CoreStatusDataTest {
                 assertEquals(id, slots.read().quantumLinkState(),
                         constant + " 必须能原样往返");
             }
+        }
+    }
+
+    /**
+     * 联系度不再夹到 1000‰。
+     *
+     * <h2>为什么这条必须在离线覆盖</h2>
+     * <p>虚境编织环成型后服务端会算出 &gt;100% 的真实联系度。旧实现
+     * {@code Math.clamp(core.getContactPermille(), 0, 1000)} 会把它压回 1000，
+     * 于是<b>只有玩家付清全部材料、把环建好的那一刻</b>这个 bug 才会显形，
+     * 而且表现为「界面清清楚楚写着 100.0%，但产量明显超过上限」。
+     * 夹取现在是展示层的职责（条形填充夹 0..1），采样层必须原样转发。
+     */
+    @Nested
+    @DisplayName("6. 超过 100% 的联系度必须原样上线")
+    class OverCapContact {
+
+        @Test
+        @DisplayName("1425‰（142.5%）原样往返，不被夹成 1000")
+        void contactPermilleKeepsOverCapValue() {
+            Slots slots = new Slots();
+            slots.write(new CoreStatus(CoreStatus.Connection.READY, CoreStatus.OutputMode.AE,
+                    1425, 2.0F, 1.5F, 8.0F, 0, 0));
+            assertEquals(1425, slots.read().contactPermille(),
+                    "超限联系度必须在数据槽里原样保存（夹取交给展示层）");
+
+            slots.write(new CoreStatus(CoreStatus.Connection.READY, CoreStatus.OutputMode.AE,
+                    1000, 2.0F, 1.5F, 8.0F, 0, 0));
+            assertEquals(1000, slots.read().contactPermille(), "刚好 100% 仍是 1000");
+
+            slots.write(new CoreStatus(CoreStatus.Connection.READY, CoreStatus.OutputMode.AE,
+                    2000, 2.0F, 1.5F, 8.0F, 0, 0));
+            assertEquals(2000, slots.read().contactPermille(), "200% 也不被截断");
+        }
+
+        @Test
+        @DisplayName("采样点不再有 1000 的上限（源码契约：getContactPermille 直传）")
+        void sampleDoesNotClampContact() throws Exception {
+            String source = java.nio.file.Files.readString(
+                            java.nio.file.Path.of("src/main/java/dev/voidcore/menu/CoreStatusData.java"))
+                    .replaceAll("(?s)/\\*.*?\\*/", "")
+                    .replaceAll("(?m)//[^\\r\\n]*", "");
+            assertFalse(source.contains("Math.clamp(core.getContactPermille()"),
+                    "采样层不许再夹联系度：夹取是展示层（条形填充）的职责");
+            assertTrue(source.contains("core.getContactPermille()"),
+                    "采样必须转发核心的真实联系度");
+        }
+    }
+
+    /**
+     * 采样点的源码契约。
+     *
+     * <h2>为什么这里只能查源码</h2>
+     * <p>{@code CoreStatusData.sample(...)} 的入参是 {@code PowerCoreBlockEntity}，
+     * 而 test 源集零 MC 依赖（见类注释）—— 直接调用会让整个源集编译失败。
+     * 所以「空核心清空三份报告」「编织环报告真的被转发」这两条用源码断言钉住，
+     * 行为本身由上面的槽位往返用例覆盖（那是纯 JDK 的）。
+     */
+    @Nested
+    @DisplayName("7. 采样点的源码契约")
+    class SampleContract {
+
+        private String source() throws Exception {
+            return java.nio.file.Files.readString(
+                            java.nio.file.Path.of("src/main/java/dev/voidcore/menu/CoreStatusData.java"))
+                    .replaceAll("(?s)/\\*.*?\\*/", "")
+                    .replaceAll("(?m)//[^\\r\\n]*", "");
+        }
+
+        @Test
+        @DisplayName("编织环报告必须被转发（少这一句，界面永远显示「检测中」）")
+        void weavingReportIsForwarded() throws Exception {
+            String source = source();
+            assertTrue(source.contains("core.getWeavingRingFormation()"),
+                    "采样必须包含第三份结构报告的核心来源");
+            assertTrue(source.contains("report(core.getSphereFormation())")
+                            && source.contains("report(core.getRingFormation())")
+                            && source.contains("report(core.getWeavingRingFormation())"),
+                    "三份报告必须各自取自己的来源，不许互相顶替");
+        }
+
+        @Test
+        @DisplayName("空核心 = 干净的一块（8 参构造，三报告 EMPTY、联系度 0）")
+        void nullCoreClearsEverything() throws Exception {
+            String source = source();
+            int start = source.indexOf("static CoreStatus sample(");
+            assertTrue(start >= 0);
+            int end = source.indexOf("\n    }", start);
+            String body = source.substring(start, end);
+            int nullBranch = body.indexOf("if (core == null)");
+            assertTrue(nullBranch >= 0, "必须有「没有核心」的分支");
+            int guardEnd = body.indexOf("\n        }", nullBranch);
+            String guard = body.substring(nullBranch, guardEnd);
+            assertTrue(guard.contains("new CoreStatus("),
+                    "空核心分支必须构造一份全 0 读数");
+            assertFalse(guard.contains("getSphereFormation")
+                            || guard.contains("getRingFormation")
+                            || guard.contains("getWeavingRingFormation"),
+                    "空核心分支不许带上上一台核心的结构报告（那是陈旧快照）");
+        }
+        @Test
+        @DisplayName("槽块长度只认 DATA_COUNT：apply / getCount 不许写死数字")
+        void slotCountComesFromTheSharedConstant() throws Exception {
+            String source = source();
+            assertTrue(source.contains("new int[CoreStatus.DATA_COUNT]"),
+                    "槽块长度必须来自 DATA_COUNT（写死 19 会让新槽永远收不到值）");
+            assertTrue(source.contains("i < CoreStatus.DATA_COUNT"),
+                    "apply 必须遍历 DATA_COUNT —— 少写一位，最后一个槽就永远是 0");
+            assertTrue(source.contains("return CoreStatus.DATA_COUNT;"),
+                    "getCount 必须返回 DATA_COUNT");
         }
     }
 }

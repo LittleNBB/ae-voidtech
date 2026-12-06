@@ -5,6 +5,7 @@ import dev.voidcore.block.MatterConversionControllerBlock;
 import dev.voidcore.block.MatterConversionDirectionalBlock;
 import dev.voidcore.block.PowerCoreBlock;
 import dev.voidcore.block.VoidMembraneBlock;
+import dev.voidcore.block.VoidWeavingControllerBlock;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.RotatedPillarBlock;
@@ -222,6 +223,59 @@ public final class ModBlocks {
 
     public static final DeferredHolder<Block, Block> MATTER_CONVERSION_ANCHOR =
             REGISTER.register("matter_conversion_anchor", () -> new Block(
+                    ringHardwareProps(MapColor.COLOR_BLACK)));
+
+    /**
+     * 物质转换环的装饰填充块：用来在视觉上填掉导轨之间的长缺口。
+     *
+     * <p><b>它不参与成型判定</b>：{@code StructureBlueprint} 把这类方块登记为
+     * 「可选装饰格位」——缺了环照样成立，玩家在那一格放任何方块都算已完成且不会被覆盖。
+     * 因此本方块<b>不能</b>被加进 {@code MATTER_CONVERSION_RING} 的必需类型表，
+     * 否则旧存档里没有这 854 格的环会在升级后突然「不成立」。</p>
+     *
+     * <p>属性沿用 {@link #ringHardwareProps}：它是同一个环上的方块，手感不该有第二种。</p>
+     */
+    public static final DeferredHolder<Block, Block> MATTER_CONVERSION_INFILL =
+            REGISTER.register("matter_conversion_infill", () -> new Block(
+                    ringHardwareProps(MapColor.COLOR_GRAY)));
+
+    // 虚境编织环（第二个环）自有硬件
+
+    /**
+     * 虚境编织环的框架：环的骨架方块，无朝向属性。
+     *
+     * <p>属性与物质转换环硬件完全一致（{@link #ringHardwareProps}）：同一个环系统里的
+     * 方块不该有第二种硬度/抗爆/音效，否则玩家搭完两个环会发现拆起来手感不同。
+     * 配色取 {@code MapColor.METAL}（金属灰），与转换环的黑/灰硬件在同一张地图上可区分。</p>
+     */
+    public static final DeferredHolder<Block, Block> VOID_WEAVING_FRAME =
+            REGISTER.register("void_weaving_frame", () -> new Block(
+                    ringHardwareProps(MapColor.METAL)));
+
+    /**
+     * 虚境编织环的丝线：带 {@code AXIS} 的柱状方块，编织环的斜向纹理由它构成。
+     *
+     * <p>必须是 {@link RotatedPillarBlock} 而不是普通 {@link Block}：模板里这批格位
+     * 带 {@code axis} 属性（{@code y} / {@code z} 两种），判定要校验轴向 ——
+     * 换成普通方块就没有 {@code AXIS}，蓝图里那些状态直接解析不了。</p>
+     */
+    public static final DeferredHolder<Block, RotatedPillarBlock> VOID_WEAVING_FILAMENT =
+            REGISTER.register("void_weaving_filament", () -> new RotatedPillarBlock(
+                    ringHardwareProps(MapColor.METAL)));
+
+    /** 安装在双环交会处的编织耦合器。 */
+    public static final DeferredHolder<Block, MatterConversionDirectionalBlock> VOID_WEAVING_COUPLER =
+            REGISTER.register("void_weaving_coupler", () -> new MatterConversionDirectionalBlock(
+                    ringHardwareProps(MapColor.COLOR_GRAY)));
+
+    /** 沿编织环布置的相位校准器。 */
+    public static final DeferredHolder<Block, MatterConversionDirectionalBlock> VOID_WEAVING_PHASE_ALIGNER =
+            REGISTER.register("void_weaving_phase_aligner", () -> new MatterConversionDirectionalBlock(
+                    ringHardwareProps(MapColor.COLOR_LIGHT_BLUE)));
+
+    /** 编织环的就地状态查询入口。 */
+    public static final DeferredHolder<Block, VoidWeavingControllerBlock> VOID_WEAVING_CONTROLLER =
+            REGISTER.register("void_weaving_controller", () -> new VoidWeavingControllerBlock(
                     ringHardwareProps(MapColor.COLOR_BLACK)));
 
     private static BlockBehaviour.Properties ringHardwareProps(MapColor mapColor) {

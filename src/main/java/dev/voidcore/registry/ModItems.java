@@ -176,4 +176,31 @@ public final class ModItems {
     public static final DeferredHolder<Item, BlockItem> MATTER_CONVERSION_ANCHOR =
             REGISTER.register("matter_conversion_anchor",
                     () -> new BlockItem(ModBlocks.MATTER_CONVERSION_ANCHOR.get(), new Item.Properties()));
+
+    /** 物质转换环的装饰填充块（不参与成型判定，见 {@code ModBlocks#MATTER_CONVERSION_INFILL}）。 */
+    public static final DeferredHolder<Item, BlockItem> MATTER_CONVERSION_INFILL =
+            REGISTER.register("matter_conversion_infill",
+                    () -> new BlockItem(ModBlocks.MATTER_CONVERSION_INFILL.get(), new Item.Properties()));
+
+    // 虚境编织环自有硬件。与上方同理：显示名只写 `block.voidcore.<id>` 一份。
+
+    public static final DeferredHolder<Item, BlockItem> VOID_WEAVING_FRAME =
+            REGISTER.register("void_weaving_frame",
+                    () -> new BlockItem(ModBlocks.VOID_WEAVING_FRAME.get(), new Item.Properties()));
+
+    public static final DeferredHolder<Item, BlockItem> VOID_WEAVING_FILAMENT =
+            REGISTER.register("void_weaving_filament",
+                    () -> new BlockItem(ModBlocks.VOID_WEAVING_FILAMENT.get(), new Item.Properties()));
+
+    public static final DeferredHolder<Item, BlockItem> VOID_WEAVING_COUPLER =
+            REGISTER.register("void_weaving_coupler",
+                    () -> new BlockItem(ModBlocks.VOID_WEAVING_COUPLER.get(), new Item.Properties()));
+
+    public static final DeferredHolder<Item, BlockItem> VOID_WEAVING_PHASE_ALIGNER =
+            REGISTER.register("void_weaving_phase_aligner",
+                    () -> new BlockItem(ModBlocks.VOID_WEAVING_PHASE_ALIGNER.get(), new Item.Properties()));
+
+    public static final DeferredHolder<Item, BlockItem> VOID_WEAVING_CONTROLLER =
+            REGISTER.register("void_weaving_controller",
+                    () -> new BlockItem(ModBlocks.VOID_WEAVING_CONTROLLER.get(), new Item.Properties()));
 }

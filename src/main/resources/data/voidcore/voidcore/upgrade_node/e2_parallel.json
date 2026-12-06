@@ -5,7 +5,7 @@
   "role": "junction",
   "pacing": "major_mechanism",
   "category": "throughput",
-  "enabled": true,
+  "enabled": false,
   "note": "并行吞噬通道：同时处理多条输入（机制节点）",
   "costs": [
     {

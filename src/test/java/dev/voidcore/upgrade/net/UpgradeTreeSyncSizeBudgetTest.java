@@ -73,6 +73,7 @@ class UpgradeTreeSyncSizeBudgetTest {
         }
 
         // Phase 3：max_level 已从线格式删除，不再计入预算（原来这里算 1 字节）。
+        b += 1;                                   // enabled
         b += 1;                                   // era 存在位
         if (n.era() != null) {
             b += 1;

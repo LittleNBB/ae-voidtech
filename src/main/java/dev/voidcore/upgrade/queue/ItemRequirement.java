@@ -3,28 +3,8 @@ package dev.voidcore.upgrade.queue;
 import java.util.Objects;
 
 /**
- * 一条<b>具体的</b>物品需求：某个物品 id 差多少个。
- *
- * <h2>为什么只有两个字段（这是刻意的）</h2>
- * <p>上游 {@code dev.voidcore.logic.UpgradeCost} 的成本项可能是<b>物品标签</b>（如
- * {@code c:ingots/copper}），由 {@code CostEntry} 记录「这是个 tag 还是具体物品」。但
- * {@code UpgradeCost#items()} 已经把标签<b>展开成具体物品</b>了 —— 每个 tag 成员各占一项，
- * 且每项数量都等于 tag 声明的需求量（语义是「任一成员都算数」）。</p>
- *
- * <p>所以队列这一层看到的永远是「已展开」的形状。若这里再加一个 {@code fromTag} 之类的来源标记，
- * 就会产生两个后果：</p>
- * <ul>
- *   <li><b>没人能正确用它</b>。调度器要下合成单（{@link QueueAction.Craft}），而 AE2 的合成请求
- *       必须落到具体物品上；「这是个 tag」这个信息在展开之后已经<b>不可执行</b>了。</li>
- *   <li><b>它会引诱后来者重新解释 tag</b>。一旦有字段暗示「本项来自 tag」，
- *       下一个人就会想「那我是不是该在这里再做一次 tag 匹配」。而 tag 的绑定时机是本项目踩过的坑
- *       （见 {@code UpgradeCost} 类注释：{@code AddReloadListenerEvent} 阶段 tag size=0，
- *       服务端启动后才 1）。队列<b>严格复用既有成本语义</b>，不自己重新解释 tag —— 展开一次、
- *       在 {@code UpgradeCost} 那一层完成，是本项目唯一的正确位置。</li>
- * </ul>
- *
- * <p>换句话说：这两个字段不是「够用的近似」，而是<b>展开之后的全部信息</b>。
- * 少一个字段会丢信息，多一个字段则会造出一个假的决策点。</p>
+ * 一条具体物品的缺口。标签成本先累计可用的成员，剩余数量以一个有效成员表示，
+ * 便于队列展示缺口以及查询该物品的 AE2 合成样板。
  *
  * <h2>为什么 {@code amount} 是 {@code long}</h2>
  * <p>与 AE2 的库存口径对齐：{@code MEStorage#extract} 的数量参数与返回值都是 {@code long}

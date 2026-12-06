@@ -7,6 +7,7 @@ import java.util.Locale;
 import org.jetbrains.annotations.Nullable;
 
 import dev.voidcore.menu.CoreStatus;
+import dev.voidcore.modifier.ModifierCollector;
 import dev.voidcore.structure.FormationState;
 import dev.voidcore.structure.StructureCheck;
 import net.minecraft.client.gui.Font;
@@ -127,14 +128,28 @@ public final class CoreStatusPanel {
     /** 单行结构状态的高度（8px 字 + 上下各 3px，比普通行略松，避免两行粘成一块）。 */
     private static final int STRUCTURE_ROW_H = 14;
 
-    /** 两行结构状态的总高（含分隔间隙与 1px 分隔线）。 */
-    public static final int STRUCTURE_BLOCK_H = STRUCTURE_GAP + 1 + STRUCTURE_ROW_H * 2;
+    /** 结构状态的行数：中央球体 / 物质转换环 / 虚境编织环（外加可选的环加成行）。 */
+    private static final int STRUCTURE_ROWS = 3;
+
+    /** 三行结构状态的总高（含分隔间隙与 1px 分隔线）。 */
+    public static final int STRUCTURE_BLOCK_H = STRUCTURE_GAP + 1 + STRUCTURE_ROW_H * STRUCTURE_ROWS;
 
     /** 右对齐的状态文字与左标签之间至少留的间隔。 */
     private static final int STRUCTURE_LABEL_GAP = 6;
 
     /** 联系度横条的填充高度（外加 1px 外描边，总高 5）。 */
     private static final int BAR_H = 3;
+
+    /**
+     * 联系度超过 100% 时数字与填充用的「深紫灰」。
+     *
+     * <p><b>为什么不用 {@link VoidPalette#SHADOW}</b>（{@code #878FA5}）：那一档是为
+     * <b>深色底</b>上的次要文字准备的，压在浅色 {@link VoidPalette#PANEL} 上时
+     * 8px 像素字体的对比度不足，142.5% 这种关键读数会「看得见但读不清」。
+     * 这个色比 {@link VoidPalette#OUTLINE} 更偏紫、更沉，与四档的浅色填充形成明确区别，
+     * 又仍在同一紫灰家族里（不是新色相）。</p>
+     */
+    private static final int CONTACT_OVER_CAP = 0xFF5B4773;
 
     private static final String ELLIPSIS = "...";
 
@@ -182,7 +197,7 @@ public final class CoreStatusPanel {
         // 结构行的位置与说明行无关：它紧跟在指标之后。两者同时存在时
         // 结构行在前（它是读数的一部分），说明行在所有内容之后（它是对整块的注解）。
         if (withStructure && readable) {
-            bottom += STRUCTURE_BLOCK_H;
+            bottom += structureHeight(status);
         }
         if (hasNote && readable) {
             bottom += density == Density.WIDE ? NOTE_H_WIDE : NOTE_H_COMPACT;
@@ -254,9 +269,10 @@ public final class CoreStatusPanel {
     // ---- 结构状态两行（终端状态页专属）----------------------------------------------------
 
     /**
-     * 两行多方块结构状态：左「中央虚空核心」/「物质转换环」，右本地化状态；活动中的环显示「加成生效」。
+     * 三行多方块结构状态：左「中央虚空核心」/「物质转换环」/「虚境编织环」，右本地化状态；
+     * 活动中的环显示「加成生效」，成型的编织环显示「超限已解锁」。
      *
-     * <p><b>只画状态，不画进度</b>：这两行回答的是「建成了吗 / 差哪一块」，
+     * <p><b>只画状态，不画进度</b>：这几行回答的是「建成了吗 / 差哪一块」，
      * 而不是「建了百分之几」—— 报数（{@code matched}）没有同步下来（每个报告只有 5 个槽：
      * 饼干 state id、xyz、状态 id），画一个凭 0 推出的「0/512」是编数据。</p>
      *
@@ -269,14 +285,14 @@ public final class CoreStatusPanel {
      * 玩家不会为了一句 tooltip 去对准 8px 的字。</p>
      *
      * @param yTop 结构块的上沿（= 指标的最后一条基线，由 {@link #draw} 传入）
-     * @return 本次实际占用的高度（含 4px 间隙 + 1px 分隔线 + 两行）
+     * @return 本次实际占用的高度（含 4px 间隙 + 1px 分隔线 + 三行）
      */
     public int drawStructureRows(GuiGraphics g, Font font, CoreStatus status, int x, int yTop, int w) {
         final int innerLeft = x + PAD;
         final int innerRight = x + w - PAD;
         final int rowW = innerRight - innerLeft;
         if (rowW < 8) {
-            return STRUCTURE_BLOCK_H;   // 宽度不够：占位但什么都不画，避免布局跳动
+            return structureHeight(status);
         }
         final int lineY = yTop + STRUCTURE_GAP;
         // 1px 内凹分隔线：与 FE 行上沿、读数面板里的其它分隔线同色（INNER），
@@ -285,23 +301,53 @@ public final class CoreStatusPanel {
 
         int rowY = lineY + 1;
         drawStructureRow(g, font, status.sphere(), innerLeft, innerRight, rowW, rowY,
-                "gui.voidcore.structure.label.sphere", false);
+                "gui.voidcore.structure.label.sphere", StructureKind.SPHERE);
         drawStructureRow(g, font, status.ring(), innerLeft, innerRight, rowW,
-                rowY + STRUCTURE_ROW_H, "gui.voidcore.structure.label.ring", true);
-        return STRUCTURE_BLOCK_H;
+                rowY + STRUCTURE_ROW_H, "gui.voidcore.structure.label.ring", StructureKind.RING);
+        drawStructureRow(g, font, status.weavingRing(), innerLeft, innerRight, rowW,
+                rowY + 2 * STRUCTURE_ROW_H, "gui.voidcore.structure.label.weaving_ring",
+                StructureKind.WEAVING_RING);
+        if (ringBonusActive(status)) {
+            // 批次 / 效率行始终紧跟三行结构报告之后（旧环的行为一字不改）。
+            int bonusY = rowY + STRUCTURE_ROWS * STRUCTURE_ROW_H;
+            Component bonus = ringBonusLine();
+            g.drawString(font, clip(font, bonus.getString(), rowW), innerLeft, bonusY, VoidPalette.OUTLINE, false);
+            addHover(innerLeft, bonusY - 2, rowW, STRUCTURE_ROW_H, List.of(bonus));
+        }
+        return structureHeight(status);
+    }
+
+    private static int structureHeight(CoreStatus status) {
+        return STRUCTURE_BLOCK_H + (ringBonusActive(status) ? STRUCTURE_ROW_H : 0);
+    }
+
+    private static boolean ringBonusActive(CoreStatus status) {
+        return FormationState.fromId(status.sphere().stateId()) == FormationState.FORMED
+                && FormationState.fromId(status.ring().stateId()) == FormationState.FORMED;
+    }
+
+    /** 编织环是否成型（决定「超限已解锁」文案与联系度说明行）。 */
+    static boolean weavingRingActive(CoreStatus status) {
+        return FormationState.fromId(status.weavingRing().stateId()) == FormationState.FORMED;
+    }
+
+    static Component ringBonusLine() {
+        return Component.translatable("gui.voidcore.structure.ring.benefits",
+                String.format(Locale.ROOT, "%+.2f", ModifierCollector.RING_BATCH_RATIO_BONUS),
+                String.format(Locale.ROOT, "%.2f", 1.0D + ModifierCollector.RING_EFFICIENCY_BONUS));
     }
 
     /**
      * 画一行结构状态。
      *
-     * @param isRing {@code true} = 物质转换环（已成型时改用「加成生效」文案）
+     * @param kind 该行描述的是哪个结构（决定「已成型」时的专属文案）
      */
     private void drawStructureRow(GuiGraphics g, Font font, CoreStatus.FormationReport report,
                                   int innerLeft, int innerRight, int rowW, int rowY,
-                                  String labelKey, boolean isRing) {
+                                  String labelKey, StructureKind kind) {
         StructureCheck check = toCheck(report);
         FormationState state = check.state();
-        Component statusText = statusComponent(state, isRing);
+        Component statusText = statusComponent(state, kind);
         Component label = Component.translatable(labelKey);
 
         // 状态右对齐：先量它，标签只能用剩下的宽度。
@@ -381,14 +427,34 @@ public final class CoreStatusPanel {
     }
 
     /**
+     * 结构种类 —— 只影响「已成型」这一态的文案。
+     *
+     * <p>为什么不用 {@code boolean isRing}：加上虚境编织环后就有三种结构、
+     * 三种「成型意味着什么」的说法（球体是结构本体、物质转换环是批次与效率加成、
+     * 编织环是联系度上限解除）。布尔参数会立刻退化成「非球体即环」的兜底，
+     * 于是编织环建成时显示「加成生效」—— 一句说给另一种结构的话。</p>
+     */
+    public enum StructureKind {
+        SPHERE,
+        RING,
+        WEAVING_RING
+    }
+
+    /**
      * 结构状态 → 本地化文案。
      *
-     * @param isRing 活动中的环（{@code FORMED}）改用「加成生效」：
-     *               对玩家来说环建成的意义就是「加成开始生效」，说「已成型」是描述模型不是描述结果。
+     * @param kind {@code FORMED} 时改用该结构专属的说法：物质转换环「加成生效」、
+     *             虚境编织环「超限已解锁」—— 对玩家来说建成的意义是那个结果，
+     *             说「已成型」只是描述模型。
      */
-    public static Component statusComponent(FormationState state, boolean isRing) {
-        if (isRing && state == FormationState.FORMED) {
-            return Component.translatable("gui.voidcore.structure.ring.active");
+    public static Component statusComponent(FormationState state, StructureKind kind) {
+        if (state == FormationState.FORMED) {
+            return switch (kind) {
+                case RING -> Component.translatable("gui.voidcore.structure.ring.active");
+                case WEAVING_RING ->
+                        Component.translatable("gui.voidcore.structure.weaving_ring.active");
+                case SPHERE -> Component.translatable(stateKey(state));
+            };
         }
         return Component.translatable(stateKey(state));
     }
@@ -532,6 +598,21 @@ public final class CoreStatusPanel {
      * <p><b>低档位对比度</b>：档位色在 250‰ 以下是 {@link VoidPalette#DISABLED}，与横条轨道同色 ——
      * 那样「有一点联系」和「一点都没有」看起来一样。这里把最低档提到
      * {@link VoidPalette#SHADOW}（下一档的色阶），不新增色相：这是可读性下限，不是新档位。</p>
+     *
+     * <h2>超过 100%（虚境编织环成型后）</h2>
+     * <p>服务端会报出 &gt;1000‰ 的真实值，这里是<b>唯一</b>负责「读起来是什么样」的地方：</p>
+     * <ul>
+     *   <li><b>数字画真实值</b>（142.5%），不再夹到 100.0% —— 夹掉它等于把玩家刚建好的
+     *       那个环的效果藏起来；</li>
+     *   <li><b>横条填充恒在 0..1</b>：条是「相对 100% 的进度尺」，超出的部分没有像素可以画，
+     *       按比例放大就会画到轨道外面去（那是像素溢出，不是超限显示）；</li>
+     *   <li><b>超限时数字与填充换成深紫灰</b>（{@link #CONTACT_OVER_CAP}）：
+     *       与四档硬切的浅色形成对比，玩家一眼看出「这条已经超出刻度尺」，
+     *       同时不引入新色相（07 铁律：只用调色板里的颜色）。</li>
+     * </ul>
+     *
+     * <p><b>窄面板 / 大数字</b>：数字照旧按像素宽度裁剪，裁掉时完整读数进 tooltip
+     * （{@link #renderTooltips}）—— 142.5% 比 99.9% 宽一点点，英文标签下正好会撞。</p>
      */
     private void drawContactRow(GuiGraphics g, Font font, CoreStatus status, int x, int y, int w,
                                 boolean wide) {
@@ -543,9 +624,15 @@ public final class CoreStatusPanel {
             return;
         }
 
-        int permille = Math.clamp(status.contactPermille(), 0, 1000);
-        String number = String.format(Locale.ROOT, "%.1f%%", permille / 10.0D);
-        int numberW = font.width(number);
+        // 真实值（可能 >1000）：负数仍是坏包，夹到 0；上限只用来防止溢出格式化。
+        final int permille = Math.max(0, status.contactPermille());
+        // 条只认 0..1000 —— 与像素宽度无关，纯粹是「尺子有多长」。
+        final int barPermille = Math.min(permille, 1000);
+        final boolean overCap = permille > 1000;
+        final String number = String.format(Locale.ROOT, "%.1f%%", permille / 10.0D);
+        // 数字按像素宽裁剪（窄面板 / 142.5% 这种更宽的值都会撞），裁掉时整串进 tooltip。
+        String numberText = clip(font, number, rowW);
+        int numberW = font.width(numberText);
         int numberX = innerRight - numberW;
 
         // 标签可用宽度 = 数字左沿 - 间距；窄到放不下就先把数字让出去（数字是信息主体）。
@@ -554,10 +641,16 @@ public final class CoreStatusPanel {
         String labelRaw = label.getString();
         String labelText = clip(font, labelRaw, labelMax);
         int labelW = font.width(labelText);
+        // 超限时数字与填充都用「深紫灰」：浅色 PANEL 上 SHADOW（#878FA5）对比度不足，
+        // 8px 像素字体下几乎读不出来；这个色比 OUTLINE 更紫更沉，既区别于四档的浅色，
+        // 又不引入新的色相家族（仍是同一紫灰系）。
+        final int numberColor = overCap ? CONTACT_OVER_CAP : VoidPalette.OUTLINE;
         if (!labelText.isEmpty()) {
             g.drawString(font, labelText, innerLeft, rowY, VoidPalette.OUTLINE, false);
         }
-        g.drawString(font, number, numberX, rowY, VoidPalette.OUTLINE, false);
+        if (!numberText.isEmpty()) {
+            g.drawString(font, numberText, innerRight - numberW, rowY, numberColor, false);
+        }
 
         int barX = innerLeft + labelW + 4;
         int barRight = numberX - 4;
@@ -567,9 +660,11 @@ public final class CoreStatusPanel {
             g.fill(barX, barTop, barRight, barTop + BAR_H + 2, VoidPalette.OUTLINE);
             g.fill(barX + 1, barTop + 1, barRight - 1, barTop + BAR_H + 1, VoidPalette.DISABLED);
             int barW = barRight - barX - 2;
-            int filled = Math.round(barW * (permille / 1000.0F));
+            // 填充比例恒在 [0,1]：>100% 不会把色块画到轨道外（见方法注释）。
+            int filled = Math.round(barW * (barPermille / 1000.0F));
+            filled = Math.clamp(filled, 0, barW);
             if (filled > 0) {
-                int color = VoidPalette.contactTier(permille);
+                int color = overCap ? CONTACT_OVER_CAP : VoidPalette.contactTier(barPermille);
                 if (color == VoidPalette.DISABLED) {
                     color = VoidPalette.SHADOW;   // 见方法注释：与轨道同色会「看不见」
                 }
@@ -582,8 +677,15 @@ public final class CoreStatusPanel {
             }
         }
 
-        addHover(innerLeft, rowY - 1, rowW, 10,
-                List.of(Component.translatable("gui.voidcore.core_status.tip.contact", number)));
+        // 完整读数（含 &gt;100% 的真实值）永远在 tooltip 里，不受像素裁剪影响。
+        // 编织环成型时再补一句「联系度可超 100%」的说明：数字一旦超过 100.0%，
+        // 玩家需要一个「这是设计而不是显示 bug」的解释，而这一行正是它的落点。
+        List<Component> tip = new ArrayList<>(2);
+        tip.add(Component.translatable("gui.voidcore.core_status.tip.contact", number));
+        if (weavingRingActive(status)) {
+            tip.add(Component.translatable("gui.voidcore.structure.weaving_ring.contact_hint"));
+        }
+        addHover(innerLeft, rowY - 1, rowW, 10, tip);
     }
 
     // ---- 吞吐两列 -------------------------------------------------------------------------

@@ -487,6 +487,17 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     private StructureCheck ringCheck = StructureCheck.of(FormationState.CHECKING);
 
     /**
+     * 虚境编织环的最近一次检查结果。语义同 {@link #ringCheck}。
+     *
+     * <p>它与物质转换环是<b>两份独立的结论</b>，不是同一条链上的两级：两个环各自整环成立
+     * 才各自算数，谁先建好都不影响另一个的判定（共享格位是同一批方块，会被两个蓝图
+     * 各自比对一次，任一方拆掉共享格位就双方一起失效 —— 那正是共享硬件应有的语义）。</p>
+     *
+     * <p>初值 {@link FormationState#CHECKING}：还没扫过。同样<b>不存档</b>（见本组字段的说明）。</p>
+     */
+    private StructureCheck weavingRingCheck = StructureCheck.of(FormationState.CHECKING);
+
+    /**
      * 最近一次球体检查用的旋转（环的配向由它唯一确定）。
      *
      * <p>{@link Rotation#NONE} 是「还不知道」的占位。存在这里而不是每次从世界读，
@@ -838,17 +849,23 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         if (this.currentEraRank() < MULTIBLOCK_MIN_ERA_RANK) {
             this.sphereCheck = StructureCheck.of(FormationState.LOCKED);
             this.ringCheck = StructureCheck.of(FormationState.LOCKED);
+            this.weavingRingCheck = StructureCheck.of(FormationState.LOCKED);
             this.sphereRotation = Rotation.NONE;
             return;
         }
 
-        // ④ 完整扫描：球体优先，因为环的配向由球体决定。
+        // ④ 完整扫描：球体优先，因为两个环的配向都由球体决定。
         scanSphere();
         // ⑤ 环：只有球体成型时才检查（否则报 NEEDS_SPHERE，且**不**做定点检查）。
         if (this.sphereCheck.formed()) {
             scanRing();
+            // ⑥ 虚境编织环：排在**物质转换环之后**，用的仍是球体的配向。
+            //    顺序不是随便排的：两者共享 147 格硬件，先判转换环能让「共享格位坏了」
+            //    这类问题先在玩家更熟悉的那个环上暴露出来，编织环的结论只描述它自己。
+            scanWeavingRing();
         } else {
             this.ringCheck = StructureCheck.of(FormationState.NEEDS_SPHERE);
+            this.weavingRingCheck = StructureCheck.of(FormationState.NEEDS_SPHERE);
         }
     }
     /**
@@ -882,6 +899,12 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
                 serverLevel(), this.worldPosition, this.sphereRotation);
     }
 
+    /** 按球体配向检查编织环，控制器和其他设备一起由蓝图校验。 */
+    private void scanWeavingRing() {
+        this.weavingRingCheck = StructureBlueprint.VOID_WEAVING_RING.inspect(
+                serverLevel(), this.worldPosition, this.sphereRotation);
+    }
+
     /**
      * 「已成型结构所在区块是否还加载着」的廉价检测，<b>每 tick</b> 都跑。
      *
@@ -898,23 +921,28 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      *
      * <h2>对应关系</h2>
      * <ul>
-     *   <li>球体失载 → 球体 {@code CHUNKS_UNLOADED}，环同时降级为 {@code NEEDS_SPHERE}
+     *   <li>球体失载 → 球体 {@code CHUNKS_UNLOADED}，两个环同时降级为 {@code NEEDS_SPHERE}
      *       （球体没了，环的配向就没了依据）；</li>
-     *   <li>环失载 → 环 {@code CHUNKS_UNLOADED}，球体不受影响。</li>
+     *   <li>环失载 → 该环 {@code CHUNKS_UNLOADED}，球体与另一个环不受影响。</li>
      * </ul>
      */
     private void verifyLoadedChunks() {
         if (this.sphereCheck.formed()
                 && !chunksLoaded(StructureBlueprint.CENTRAL_SPHERE, this.sphereRotation)) {
             this.sphereCheck = StructureCheck.of(FormationState.CHUNKS_UNLOADED);
-            // 球体一旦失载，环的配向基准随之作废 —— 两个状态必须一起降级，
+            // 球体一旦失载，环的配向基准随之作废 —— 三个状态必须一起降级，
             // 否则环会停在 FORMED 而加成照样发（球体是环的前提）。
             this.ringCheck = StructureCheck.of(FormationState.NEEDS_SPHERE);
+            this.weavingRingCheck = StructureCheck.of(FormationState.NEEDS_SPHERE);
             return;
         }
         if (this.ringCheck.formed()
                 && !chunksLoaded(StructureBlueprint.MATTER_CONVERSION_RING, this.sphereRotation)) {
             this.ringCheck = StructureCheck.of(FormationState.CHUNKS_UNLOADED);
+        }
+        if (this.weavingRingCheck.formed()
+                && !chunksLoaded(StructureBlueprint.VOID_WEAVING_RING, this.sphereRotation)) {
+            this.weavingRingCheck = StructureCheck.of(FormationState.CHUNKS_UNLOADED);
         }
     }
 
@@ -1033,6 +1061,17 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     /** 物质转换环的当前状态；球体未成型时为 {@link FormationState#NEEDS_SPHERE}。 */
     public StructureCheck getRingFormation() {
         return this.ringCheck;
+    }
+
+    /**
+     * 虚境编织环的当前状态；球体未成型时为 {@link FormationState#NEEDS_SPHERE}。
+     *
+     * <p>与 {@link #getRingFormation()} 并列的第二份结论，<b>不</b>是它的派生值：
+     * 两个环各自整环成立才各自为 {@code FORMED}。界面/服务端要判断「允许过载」时
+     * 应当读它（{@code CoreMath.tick} 的 {@code allowOvercap} 入参）。</p>
+     */
+    public StructureCheck getWeavingRingFormation() {
+        return this.weavingRingCheck;
     }
 
     /**
@@ -1813,7 +1852,11 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         double consumed = fromInput + fromFluid + fromChemical + fromAe;
 
         // Context 已带运行期状态（contact / ema / decay 进度），直接用。
-        CoreMath.Result out = CoreMath.tick(ctx, consumed, this.level.getGameTime());
+        // 过载开关取<b>真实</b>的编织环成型状态：只有虚境编织环整环成立时才允许联系度
+        // 越过当前饱和点。这里读的是本 tick 刚刷新的结构结论（tickStructure 在本方法
+        // 之前调用），所以环成型/失去成型的同一 tick 就能生效，不会多一拍延迟。
+        CoreMath.Result out = CoreMath.tick(ctx, consumed, this.level.getGameTime(),
+                this.weavingRingCheck.formed());
 
         double prevContact = this.contact;
 
@@ -2465,7 +2508,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     public void loadTag(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadTag(tag, registries);
         // 损坏/被改过的存档也不能把 NaN 或负值带进公式（CoreMath 的边界假设）。
-        this.contact = CoreMath.clamp01(tag.getDouble(NBT_CONTACT));        // NaN 清洗必须显式判 isNaN：Math.max(0.0, NaN) 返回的是 NaN 而不是 0（IEEE 754），
+        this.contact = CoreMath.sanitizeContact(tag.getDouble(NBT_CONTACT));
         // 单靠 Math.max 挡不住损坏存档。ema 一旦是 NaN 会沿 EMA 递推永久污染，
         // 表现为「玩家一直投料但联系度永远停在 0」且不自愈。
         this.emaRate = sanitizeNonNegative(tag.getDouble(NBT_EMA));
@@ -2478,7 +2521,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 与「新核心」同一路径，不会让老存档卡住。
         this.lastConsumeTick = tag.contains(NBT_LAST_CONSUME_TICK)
                 ? tag.getLong(NBT_LAST_CONSUME_TICK) : -1L;
-        this.contactDecayFrom = CoreMath.clamp01(tag.getDouble(NBT_CONTACT_DECAY_FROM));
+        this.contactDecayFrom = CoreMath.sanitizeContact(tag.getDouble(NBT_CONTACT_DECAY_FROM));
         // 旧存档里的 "pending" 键已废弃：不读、不报错（getDouble 缺失即 0，这里根本不碰）。
         // M2-001-B：feStored 由 int 升级为 double。旧存档的 "fe" 是 TAG_INT，
         // 而 CompoundTag.getDouble 读 INT 会返回 0（不是抛错），所以必须先探测类型再取，
@@ -2889,7 +2932,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
 
     /** 联系度千分比（GUI 用整型，PLAN §7.3）。 */
     public int getContactPermille() {
-        return (int) Math.round(CoreMath.clamp01(this.contact) * 1000.0D);
+        return CoreMath.toContactPermille(this.contact);
     }
 
     /**

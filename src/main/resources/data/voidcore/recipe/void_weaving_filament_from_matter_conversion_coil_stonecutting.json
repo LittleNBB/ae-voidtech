@@ -1,0 +1,10 @@
+{
+  "type": "minecraft:stonecutting",
+  "ingredient": {
+    "item": "voidcore:matter_conversion_coil"
+  },
+  "result": {
+    "count": 1,
+    "id": "voidcore:void_weaving_filament"
+  }
+}

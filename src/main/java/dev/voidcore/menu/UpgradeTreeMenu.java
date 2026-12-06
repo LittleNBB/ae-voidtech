@@ -42,8 +42,8 @@ import net.minecraft.world.phys.Vec3;
  * 0            : 终端是否接网
  * 1            : 核心是否就绪（旧口径，供老屏幕）
  * 2 .. 65      : 节点购买位打包（每槽 32 个节点，共 2048）
- * 66 .. 84     : CoreStatus 读数块（19 槽）
- * 85 .. 92     : 多方块建造读数块（8 槽）
+ * 66 .. 89     : CoreStatus 读数块（24 槽）
+ * 90 .. 97     : 多方块建造读数块（8 槽）
  * </pre>
  * <p>三个下标都是<b>推导值</b>：{@link #DATA_LEVEL_0} + {@link #LEVEL_CAPACITY} 得状态块起点，
  * 再加 {@link CoreStatus#DATA_COUNT} 得建造块起点。所以状态块长度变化时建造块自动平移，
@@ -87,7 +87,7 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
     /** 建造读数块的槽数（固定 8：目标/状态/已完成/总数/期望状态 id/x/y/z）。 */
     public static final int CONSTRUCTION_DATA_COUNT = 8;
 
-    /** 数据槽总数 = 2 + 64 + 19 + 8 = 93。 */
+    /** 数据槽总数 = 2 + 64 + 24 + 8 = 98。 */
     public static final int DATA_COUNT = DATA_CONSTRUCTION + CONSTRUCTION_DATA_COUNT;
 
     // ---- 建造按钮 id（`clickMenuButton` 的 id 就是这三个）-----------------------------------
@@ -100,6 +100,37 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
 
     /** 停止当前建造（只保留已放下的方块）。 */
     public static final int STOP_CONSTRUCTION_BUTTON = 2;
+
+    /**
+     * 预览中央球体的材料需求（<b>只读</b>，不建作业、不动世界）。
+     *
+     * <p>id 取 3 / 4：{@code clickMenuButton} 的 id 是 vanilla {@code ServerboundContainerButtonClickPacket}
+     * 里的一个 byte，0..127 都是自由区间，现有只有 0/1/2。</p>
+     */
+    public static final int PREVIEW_SPHERE_BUTTON = 3;
+
+    /** 预览物质转换环的材料需求（同样只读；环仍要求球体已成型）。 */
+    public static final int PREVIEW_RING_BUTTON = 4;
+
+    /**
+     * 一键搭建虚境编织环（第二个环；同样以球体成型为前提，共用球心与配向）。
+     *
+     * <p>id 取 5 / 6：紧接 0..4，不动任何既有编号 —— 老客户端的按钮 id 编码保持不变。</p>
+     */
+    public static final int BUILD_WEAVING_RING_BUTTON = 5;
+
+    /** 预览虚境编织环的材料需求（同样只读；只读约束与另两个目标完全一致）。 */
+    public static final int PREVIEW_WEAVING_RING_BUTTON = 6;
+
+    /**
+     * 连续两次预览之间的最小间隔（tick）。
+     *
+     * <p>一次预览要遍历几千个格位（球体 7,672 / 环 2,684）并按物品问一次 ME 网络 ——
+     * 连点按钮等于把这份成本乘上点击频率。0.5 秒足以覆盖正常操作节奏，又不会让玩家
+     * 觉得「点了没反应」。被节流的请求<b>不会</b>被静默丢弃：见
+     * {@link #previewConstruction}。</p>
+     */
+    public static final int PREVIEW_THROTTLE_TICKS = 10;
 
     /** 槽位数量 = 0（树是画布）。 */
     public static final int SLOT_COUNT = 0;
@@ -167,6 +198,36 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
     /** 上次更新时绑定核心是否可用；{@code null} = 还没更过（首次不算变化）。 */
     @Nullable
     private Boolean lastCoreUsable;
+
+    /**
+     * 最近一次收到的材料预演报告（<b>仅客户端</b>有值）。
+     *
+     * <p>服务端这个字段恒 {@code null}：报告由本类算完直接发出去，不需要自己再存一份
+     * （回到本类的服务端实例只会是「上一台核心的旧结论」）。</p>
+     */
+    @Nullable
+    private StructureConstruction.MaterialPreview constructionPreview;
+
+    /**
+     * 每个目标各自的<b>缓存报告</b>（仅服务端用来做节流重发）。
+     *
+     * <p><b>必须按目标分开存</b>：球体与环是两个不同的按钮、两份不同的数字。若共用一格，
+     * 10 tick 内先点球体再点环，环请求会被节流而重发出一份 <b>SPHERE</b> 的报告 ——
+     * 界面上的目标对不上，只能一直等一个永远不会来的结果。用
+     * {@link java.util.EnumMap} 让「一台核心 × 一个目标」各自独立计时。</p>
+     */
+    private final java.util.Map<StructureConstruction.Target, CachedPreview> previewCache =
+            new java.util.EnumMap<>(StructureConstruction.Target.class);
+
+    /**
+     * 一条节流缓存：算它的那一刻（gameTime）+ 那份报告 + 为哪台核心算的。
+     *
+     * <p>{@code core} 参与判定：同一个界面可能先后绑定不同核心（核心被拆后重放、
+     * 区块重载重建实例），拿旧核心的数字冒充新核心的同样是「卡住等不到结果」。</p>
+     */
+    private record CachedPreview(long gameTime, StructureConstruction.MaterialPreview preview,
+                                 PowerCoreBlockEntity core) {
+    }
 
     // ---- 构造 -----------------------------------------------------------------------------
 
@@ -344,9 +405,19 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
     }
 
     /**
+     * 建造读数槽内的目标编码（与 {@link StructureConstruction.Target} 的序数<b>无关</b>）。
+     *
+     * <p>单独定义成常量是因为它们同时被 {@code switch} 的分支标签与文档引用；
+     * 散落的字面量 1/2/3 一旦有人改动，编译不会报错，只有界面会显示错的结构。</p>
+     */
+    private static final int TARGET_CODE_SPHERE = 1;
+    private static final int TARGET_CODE_RING = 2;
+    private static final int TARGET_CODE_WEAVING_RING = 3;
+
+    /**
      * 线格式（8 槽，两端必须一致）：
      * <pre>
-     * 0 目标(0 无 / 1 球体 / 2 环)  1 阶段序数  2 已完成  3 总数  4 期望方块状态 id(0=无)  5 x  6 y  7 z
+     * 0 目标(0 无 / 1 球体 / 2 环 / 3 编织环)  1 阶段序数  2 已完成  3 总数  4 期望方块状态 id(0=无)  5 x  6 y  7 z
      * </pre>
      */
     private static int encode(StructureConstruction.Progress progress, int index) {
@@ -365,20 +436,32 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
         };
     }
 
-    /** 目标编码：0 = 无，1 = 球体，2 = 环（与 {@link #decodeTarget(int)} 成对）。 */
+    /**
+     * 目标编码：{@code 0} = 无，{@code 1} = 球体，{@code 2} = 物质转换环，
+     * {@code 3} = 虚境编织环（与 {@link #decodeTarget(int)} 成对）。
+     *
+     * <p><b>3 是显式新增的一位，不是「非 1 即 2」的兜底</b>：旧写法是
+     * {@code target == SPHERE ? 1 : 2}，那会把第三个目标静默编码成环 —— 界面会拿
+     * 物质转换环的报告去画编织环的卡片与进度行。所以这里改成穷举 switch。</p>
+     */
     private static int targetCode(@Nullable StructureConstruction.Target target) {
         if (target == null) {
             return 0;
         }
-        return target == StructureConstruction.Target.SPHERE ? 1 : 2;
+        return switch (target) {
+            case SPHERE -> TARGET_CODE_SPHERE;
+            case RING -> TARGET_CODE_RING;
+            case WEAVING_RING -> TARGET_CODE_WEAVING_RING;
+        };
     }
 
     /** 反解目标；未知编码（坏包 / 新版本多发）退化成 {@code null} 而不是抛。 */
     @Nullable
     private static StructureConstruction.Target decodeTarget(int code) {
         return switch (code) {
-            case 1 -> StructureConstruction.Target.SPHERE;
-            case 2 -> StructureConstruction.Target.RING;
+            case TARGET_CODE_SPHERE -> StructureConstruction.Target.SPHERE;
+            case TARGET_CODE_RING -> StructureConstruction.Target.RING;
+            case TARGET_CODE_WEAVING_RING -> StructureConstruction.Target.WEAVING_RING;
             default -> null;
         };
     }
@@ -524,6 +607,57 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
     @Nullable
     public Direction getSide() {
         return this.side;
+    }
+
+    // ---- 材料预演（按需、只读）-----------------------------------------------------------
+
+    /**
+     * 最近一次收到的材料预演报告；<b>客户端</b>为网络包写入的那份，服务端为 {@code null}。
+     *
+     * <p><b>它是「点过一次按钮的结果」，不是「此刻的实时状态」</b>：不做自动 tick 重算、
+     * 也没有重试循环。界面想刷新就再点一次按钮。</p>
+     *
+     * <p><b>永远不做跨菜单 / 跨目标推断</b>：报告里带着核心坐标与目标，界面应当据此判断
+     * 「这份报告还属于我现在看的东西吗」，不要让菜单去猜。</p>
+     */
+    @Nullable
+    public StructureConstruction.MaterialPreview getConstructionPreview() {
+        return this.constructionPreview;
+    }
+
+    /**
+     * 清掉手上的预演报告（客户端在<b>动作前 / 退出页签 / 连接变化</b>时调用）。
+     *
+     * <p>不清会怎样：玩家点了「预览球体」→ 关界面 → 对另一台核心再开 → 界面上还挂着
+     * 上一台的数字。清空是廉价的，留着误导读数是昂贵的。</p>
+     *
+     * <p>服务端调用它是无害的空操作（那份状态本来就恒为 {@code null}）。</p>
+     */
+    public void clearConstructionPreview() {
+        this.constructionPreview = null;
+    }
+
+    /**
+     * 客户端接收一份报告：<b>只接受属于本菜单</b>的那一份。
+     *
+     * <p>两道过滤：{@code containerId} 必须等于本菜单的 id（挡住「旧界面的报告写进新界面」），
+     * 且报告不能为 {@code null}。</p>
+     *
+     * <p><b>这里不判「报告属于哪台核心 / 哪个目标」</b>：客户端本来就没有可信的核心绑定
+     * （{@code boundCorePos} 只在服务端由 resolver 建立）。所以归属的另一半交给界面：
+     * 它把 {@link StructureConstruction.MaterialPreview#target()} 与
+     * {@link StructureConstruction.MaterialPreview#corePos()} 和自己正在显示的东西比对，
+     * 不一致就不画。菜单不猜界面在看哪一页。</p>
+     *
+     * @return 是否接收
+     */
+    public boolean acceptConstructionPreview(int payloadContainerId,
+                                             @Nullable StructureConstruction.MaterialPreview preview) {
+        if (preview == null || payloadContainerId != this.containerId) {
+            return false;
+        }
+        this.constructionPreview = preview;
+        return true;
     }
 
     // ---- 权威核心解析 ---------------------------------------------------------------------
@@ -732,8 +866,11 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
     }
 
     /**
-     * 建造按钮。三个 id 是 {@link #BUILD_SPHERE_BUTTON} / {@link #BUILD_RING_BUTTON} /
-     * {@link #STOP_CONSTRUCTION_BUTTON}，其余 id 一律忽略（本菜单没有其它按钮）。
+     * 建造按钮与<b>材料预演</b>按钮。id 是 {@link #BUILD_SPHERE_BUTTON} /
+     * {@link #BUILD_RING_BUTTON} / {@link #STOP_CONSTRUCTION_BUTTON} /
+     * {@link #PREVIEW_SPHERE_BUTTON} / {@link #PREVIEW_RING_BUTTON} /
+     * {@link #BUILD_WEAVING_RING_BUTTON} / {@link #PREVIEW_WEAVING_RING_BUTTON}，
+     * 其余 id 一律忽略（本菜单没有其它按钮）。
      *
      * <h2>三道闸</h2>
      * <ol>
@@ -745,6 +882,9 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
      *
      * <p><b>为什么 stop 只认作业发起者</b>：一个终端可能被多个玩家打开，谁都能点停止就等于
      * 谁都能中断别人的建造。引擎的 {@code cancel(ServerPlayer)} 内部做这个判断。</p>
+     *
+     * <p><b>预览走完全相同的闸 1 / 闸 2</b>：预览会读世界并读到「这台核心缺什么」，
+     * 虽然不改任何东西，但一个无效绑定下的预览等于把别的核心的数据喂给这个界面。</p>
      */
     @Override
     public boolean clickMenuButton(Player player, int id) {
@@ -755,7 +895,9 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
         if (this.owner == null || this.owner != serverPlayer || serverPlayer.containerMenu != this) {
             return false;
         }
-        if (id != BUILD_SPHERE_BUTTON && id != BUILD_RING_BUTTON && id != STOP_CONSTRUCTION_BUTTON) {
+        if (id != BUILD_SPHERE_BUTTON && id != BUILD_RING_BUTTON && id != STOP_CONSTRUCTION_BUTTON
+                && id != PREVIEW_SPHERE_BUTTON && id != PREVIEW_RING_BUTTON
+                && id != BUILD_WEAVING_RING_BUTTON && id != PREVIEW_WEAVING_RING_BUTTON) {
             return false;
         }
         // 闸 2：这一次实时解析出来的核心。
@@ -768,7 +910,15 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
                     StructureConstruction.Target.SPHERE);
             case BUILD_RING_BUTTON -> beginConstruction(core, serverPlayer,
                     StructureConstruction.Target.RING);
+            case BUILD_WEAVING_RING_BUTTON -> beginConstruction(core, serverPlayer,
+                    StructureConstruction.Target.WEAVING_RING);
             case STOP_CONSTRUCTION_BUTTON -> stopConstruction(core, serverPlayer);
+            case PREVIEW_SPHERE_BUTTON -> previewConstruction(core, serverPlayer,
+                    StructureConstruction.Target.SPHERE);
+            case PREVIEW_RING_BUTTON -> previewConstruction(core, serverPlayer,
+                    StructureConstruction.Target.RING);
+            case PREVIEW_WEAVING_RING_BUTTON -> previewConstruction(core, serverPlayer,
+                    StructureConstruction.Target.WEAVING_RING);
             default -> false;
         };
     }
@@ -784,6 +934,8 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
         // 不必等下一次 broadcastChanges。用刚操作的那台核心读，不依赖 liveCore。
         engine.start(player, target, () -> player.containerMenu == this && getCoreForPurchase() == core);
         applyProgress(progressOf(core));
+        // 世界已经开始变了：缓存的预演数字不再描述「此刻开工要花多少」，直接丢掉。
+        this.previewCache.clear();
         return true;
     }
 
@@ -795,6 +947,64 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
         }
         engine.cancel(player);
         applyProgress(progressOf(core));
+        // 停止后世界状态与「上次预览时」不同（已经放下去的那些方块不会回滚），缓存作废。
+        this.previewCache.clear();
+        return true;
+    }
+
+    /**
+     * 材料预演：算一次只读报告并发回给<b>请求者本人</b>。
+     *
+     * <h2>它不改任何状态</h2>
+     * <p>不建作业、不取消作业、不动 {@link #construction} 数据槽、不动背包与世界、
+     * 不加载区块 —— 那些事全在 {@link StructureConstruction#preview} 的「只读」约束里。</p>
+     *
+     * <h2>节流：<b>按目标分开</b>，且必须给客户端一个回应</h2>
+     * <p>一次扫描要遍历几千个格位，连点按钮等于把成本乘上点击频率，所以有一个很短的窗口
+     * （{@link #PREVIEW_THROTTLE_TICKS}）。窗口内的点击<b>不</b>重算，但会重发<b>同一个目标、
+     * 同一台核心</b>的那份缓存报告（{@link #previewCache}）。</p>
+     *
+     * <p>三件事一个都不能少，否则界面会卡在「等待结果」：</p>
+     * <ol>
+     *   <li><b>按目标缓存</b>（{@code EnumMap}）：球体与环各自计时。共用一格的话，
+     *       先点球体再点环会把 SPHERE 的报告当成环的回应 —— 界面按目标过滤后什么都不显示；</li>
+     *   <li><b>按核心缓存</b>（{@link CachedPreview#core()}）：换核心后旧数字不再有效；</li>
+     *   <li><b>先判有无再算间隔</b>：没有缓存就不节流（首击永远真算），
+     *       也避免 {@code Long.MIN_VALUE} 参与减法。</li>
+     * </ol>
+     *
+     * <h2>什么时候清缓存</h2>
+     * <p>开工（{@link #beginConstruction}）与停止（{@link #stopConstruction}）之后，
+     * 世界已经变了：旧报告的数字不再描述「此刻开工要花多少」，直接丢弃比留着更安全。</p>
+     *
+     * @return 是否处理了这次点击（{@code false} 只在引擎缺失时）
+     */
+    private boolean previewConstruction(PowerCoreBlockEntity core, ServerPlayer player,
+                                        StructureConstruction.Target target) {
+        StructureConstruction engine = core.getStructureConstruction();
+        if (engine == null) {
+            return false;
+        }
+        long now = player.level() == null ? 0L : player.level().getGameTime();
+        CachedPreview cached = this.previewCache.get(target);
+        // 先判「有没有缓存、是不是同一台核心」，再判间隔：没有缓存就必须真算，
+        // 而不是拿一个不存在的旧值去比时间。
+        boolean throttled = cached != null
+                && cached.core() == core
+                && cached.preview().target() == target
+                // 时钟回退（换维度 / 越过 Long 边界）时间隔为负 —— 那也当成「该重算了」。
+                && now >= cached.gameTime()
+                && now - cached.gameTime() < PREVIEW_THROTTLE_TICKS;
+        StructureConstruction.MaterialPreview preview;
+        if (throttled) {
+            preview = cached.preview();
+        } else {
+            preview = engine.preview(player, target);
+            this.previewCache.put(target, new CachedPreview(now, preview, core));
+        }
+        // 只发请求者：预演是他点的，别人手上有别人的界面。
+        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                new dev.voidcore.structure.MaterialPreviewPayload(this.containerId, preview));
         return true;
     }
 }

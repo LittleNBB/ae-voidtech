@@ -16,40 +16,19 @@ import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
-/**
- * 终端第三页「多方块建造」（{@code UpgradeTreeScreen} 只负责切页、递状态、转发动作）。
- *
- * <h2>为什么单独一个类</h2>
- * <p>{@code UpgradeTreeScreen} 已有两千行，树 / 队列 / 读数三件事都在里面。建造页是<b>终端专属</b>的
- * 一小片静态版式（两张结构卡 + 一行状态 + 三颗原生按钮），塞进屏幕类只会让那里的阅读成本再涨一截。
- * 本类只做三件事：算几何、按服务端快照决定按钮能不能按、画卡片与悬停文案。</p>
- *
- * <h2>一切都以服务端快照为准（不做乐观更新）</h2>
- * <p>卡片状态读 {@link CoreStatus} 里的两条结构报告（与本屏状态页同一份读数），建造进度读
- * {@code UpgradeTreeMenu#getConstructionProgress()}。客户端<b>不推进任何进度</b>：点按钮只是发一个
- * 原版菜单按钮包（屏幕侧 {@code handleInventoryButtonClick}），下一份快照到达之前界面不动，
- * 所以不会出现「显示建成、其实服务端拒绝了」。</p>
- *
- * <h2>版式（相对面板左上角，父级核定）</h2>
- * <pre>
- * x+8 .. x+w-8     内容带（与读数页同一条左右内缩）
- * y+40   高 28     卡片 1「中央虚空核心」
- * y+71   高 28     卡片 2「物质转换环」（间隔 3px，其间一条 1px 分隔线）
- * y+104  高 16     状态 / 进度行（RUNNING 时右侧接「暂停」按钮）
- * </pre>
- * <p>空闲态外框只到第二张卡下沿（{@link #IDLE_FRAME_DY} ≈ 108px）；真有状态 / 进度行时才长到
- * {@link #FRAME_DY}（≈ 128px）。两张卡片右侧固定留 54px 给原生按钮，文字只用剩下的宽度并做像素裁剪
- * —— 窄窗口下是接口变窄，而不是文字糊到按钮上。</p>
- */
+/** 终端建造页。结构状态、进度及按需查询的材料清单使用服务端快照。 */
 final class ConstructionPanel {
 
     /** 屏幕侧的动作入口（发包是屏幕的职责：本类不认识网络，也不认识菜单容器）。 */
     interface Actions {
 
         void build(StructureConstruction.Target target);
+
+        void preview(StructureConstruction.Target target, boolean refresh);
 
         void stop();
     }
@@ -64,19 +43,20 @@ final class ConstructionPanel {
     private static final int CARD_H = 28;
     /** 两张卡片之间的间隔（其间画 1px 分隔线）。 */
     private static final int CARD_GAP = 3;
-    /** 第二张卡片上沿。 */
-    private static final int CARD2_DY = START_DY + CARD_H + CARD_GAP;
-    /** 状态 / 进度行上沿（第二张卡之下留 5px）。 */
-    private static final int STATUS_DY = CARD2_DY + CARD_H + 5;
+    /** 结构卡的数量（球体 / 物质转换环 / 虚境编织环）—— 一页里始终只有这三张。 */
+    private static final int CARD_COUNT = 3;
+    /** 状态 / 进度行上沿（最后一张卡之下留 5px）。 */
+    private static final int STATUS_DY = START_DY + cardsTotalH() + 5;
     /** 状态 / 进度行高度（与「暂停」按钮同高）。 */
     private static final int STATUS_H = 16;
     /** 内容底部留白。 */
     private static final int BOTTOM_MARGIN = 9;
 
-    /** 空闲态外框高度：两张卡 + 底部留白（≈108px）。 */
-    static final int IDLE_FRAME_DY = START_DY + CARD_H * 2 + CARD_GAP + BOTTOM_MARGIN;
+    /** 空闲态外框高度：三张卡 + 底部留白（≈140px）。 */
+    private static final int IDLE_FRAME_DY = START_DY + CARD_H * CARD_COUNT
+            + CARD_GAP * (CARD_COUNT - 1) + BOTTOM_MARGIN;
     /** 有状态行时的外框高度（多约 20px）。 */
-    static final int FRAME_DY = STATUS_DY + STATUS_H + BOTTOM_MARGIN;
+    private static final int FRAME_DY = STATUS_DY + STATUS_H + BOTTOM_MARGIN;
 
     /** 按钮宽度（父级核定的 54px；窄面板下按可用带宽收窄，见 {@link #buttonWidth()}）。 */
     private static final int BUTTON_W = 54;
@@ -96,12 +76,90 @@ final class ConstructionPanel {
     private static final int MIN_TEXT_W = 12;
 
     /**
+     * 卡片列表每次滚动的步长 = 一张卡 + 一个间隔。
+     *
+     * <p>不能用单张卡高：可视区恰好 28..30px（只能装一张卡 + 半个间隔）时，
+     * 步长 28 会让「第一张 → 第二张 → 第三张」跳过一个 ——
+     * 移动量必须覆盖「一整格 + 间隙」才能保证每一张都能被滚到。</p>
+     */
+    private static final int CARD_SCROLL_STEP = CARD_H + CARD_GAP;
+
+    /** 状态行距外框底的最小留白（外框被夹短时，页脚最多贴到这个位置）。 */
+    private static final int FOOTER_BOTTOM_GAP = 2;
+
+    private static final int PREVIEW_CORE_DY = START_DY + 19;
+    private static final int PREVIEW_SUMMARY_DY = PREVIEW_CORE_DY + 12;
+    private static final int PREVIEW_COLUMNS_DY = PREVIEW_SUMMARY_DY + 14;
+    private static final int PREVIEW_ROWS_DY = PREVIEW_COLUMNS_DY + 13;
+    private static final int MATERIAL_ROW_H = 20;
+
+    /**
      * 本页外框高度。
      *
      * @param withStatusRow 是否要画底部状态 / 进度行
      */
-    static int frameHeight(boolean withStatusRow) {
-        return withStatusRow ? FRAME_DY : IDLE_FRAME_DY;
+    int frameHeight() {
+        if (this.previewTarget != null) {
+            int rows = this.preview == null ? 0 : this.preview.materials().size();
+            return rows == 0 ? PREVIEW_ROWS_DY
+                    : PREVIEW_ROWS_DY + rows * MATERIAL_ROW_H + BOTTOM_MARGIN;
+        }
+        return this.statusRowWanted ? FRAME_DY : IDLE_FRAME_DY;
+    }
+
+    // ---- 卡片列表的滚动 -------------------------------------------------------------------
+
+    /**
+     * 卡片区的纵向可滚动偏移（像素，{@code 0} = 从第一张卡开始）。
+     *
+     * <p><b>为什么要滚</b>：三张卡 + 状态行在常规窗口里放得下（{@value #FRAME_DY}px），
+     * 但窗口被压到很矮时 {@code activeFrameHeight()} 会把外框夹短 —— 那时若照旧画三张卡，
+     * 第三张（虚境编织环）会被外框底切掉，玩家既看不到也点不到它。
+     * 所以卡片列表在这里独立滚动，<b>底部状态行不参与滚动</b>（它是页脚语义，
+     * 跟着卡片跑会让「暂停」按钮无处安放）。</p>
+     */
+    private int cardScroll;
+    /** 本帧卡片区可视高度（{@link #layout} 写入）。 */
+    private int cardViewH;
+    /** 本帧卡片区上沿（相对面板左上角）。 */
+    private int cardViewTop;
+    /** 本帧页脚（状态行 / 暂停按钮）的绝对 y；外框被夹短时会被上提。 */
+    private int footerTop;
+    /** 本帧页脚是否真的出现（要同时满足「需要」与「没有把卡片区挤没」）。 */
+    private boolean footerVisible;
+
+    /** 三张卡 + 间隔的总高。 */
+    private static int cardsTotalH() {
+        return CARD_H * CARD_COUNT + CARD_GAP * (CARD_COUNT - 1);
+    }
+
+    /** 卡片区可滚动的最大偏移（{@code 0} = 三张卡全放得下，不滚）。 */
+    private int maxCardScroll() {
+        return Math.max(0, cardsTotalH() - this.cardViewH);
+    }
+
+    private int cardDy(int index) {
+        return START_DY + index * (CARD_H + CARD_GAP) - this.cardScroll;
+    }
+
+    /**
+     * 卡片区的滚动入口（与材料清单共用屏幕那一个 {@code mouseScrolled} 回调）。
+     *
+     * @return 是否吃掉了这次滚动
+     */
+    boolean scrollCards(double x, double y, double amount) {
+        if (this.previewTarget != null || amount == 0 || maxCardScroll() == 0) {
+            return false;
+        }
+        // 只在卡片视口内滚：页脚与标题行都不吃滚轮。
+        int top = this.top + this.cardViewTop;
+        int bottom = top + this.cardViewH;
+        if (x < this.bandLeft || x >= this.bandRight || y < top || y >= bottom) {
+            return false;
+        }
+        this.cardScroll = Math.clamp(this.cardScroll - (int) Math.signum(amount) * CARD_SCROLL_STEP,
+                0, maxCardScroll());
+        return true;
     }
 
     // ---- 悬停区 ---------------------------------------------------------------------------
@@ -126,6 +184,14 @@ final class ConstructionPanel {
     @Nullable
     private Button ringButton;
     @Nullable
+    private Button weavingButton;
+    private Button sphereMaterials;
+    private Button ringMaterials;
+    private Button weavingMaterials;
+    private Button refreshButton;
+    private Button backButton;
+    private List<Button> widgets = List.of();
+    @Nullable
     private Button stopButton;
 
     /** 本帧「暂停」按钮是否该出现（只有 RUNNING 才有可停的东西）。 */
@@ -134,6 +200,12 @@ final class ConstructionPanel {
     private boolean statusRowWanted;
     /** 本帧控件是否允许可见（离开本页 / 链路不可用时整组撤掉）。 */
     private boolean widgetsAllowed;
+    @Nullable
+    private StructureConstruction.Target previewTarget;
+    @Nullable
+    private StructureConstruction.MaterialPreview preview;
+    private int firstMaterialRow;
+    private int visibleMaterialRows;
 
     // ---- 本帧几何（{@link #layout} 写入，其余方法只读）------------------------------------
 
@@ -150,7 +222,7 @@ final class ConstructionPanel {
     }
 
     /**
-     * 建三颗按钮并交给屏幕登记。
+     * 创建原生按钮并交给屏幕登记。
      *
      * <p><b>每次 {@code init} 都要调</b>：原版 {@code rebuildWidgets} 会清空子控件再走一遍 init，
      * 而旧实例已经脱离控件表 —— 留着旧引用去改 {@code visible} 是在改一个没人绘制的对象，
@@ -167,16 +239,52 @@ final class ConstructionPanel {
         this.ringButton = new PixelButton(0, 0, BUTTON_W, BUTTON_H, this.font,
                 Component.translatable("gui.voidcore.construction.build"),
                 b -> actions.build(StructureConstruction.Target.RING));
+        // 第三张卡（虚境编织环）：与另两张同一颗按钮、同一套文案。
+        this.weavingButton = new PixelButton(0, 0, BUTTON_W, BUTTON_H, this.font,
+                Component.translatable("gui.voidcore.construction.build"),
+                b -> actions.build(StructureConstruction.Target.WEAVING_RING));
+        this.sphereMaterials = new PixelButton(0, 0, BUTTON_W, BUTTON_H, this.font,
+                Component.translatable("gui.voidcore.construction.materials"),
+                b -> openPreview(StructureConstruction.Target.SPHERE, actions));
+        this.ringMaterials = new PixelButton(0, 0, BUTTON_W, BUTTON_H, this.font,
+                Component.translatable("gui.voidcore.construction.materials"),
+                b -> openPreview(StructureConstruction.Target.RING, actions));
+        this.weavingMaterials = new PixelButton(0, 0, BUTTON_W, BUTTON_H, this.font,
+                Component.translatable("gui.voidcore.construction.materials"),
+                b -> openPreview(StructureConstruction.Target.WEAVING_RING, actions));
+        this.backButton = new PixelButton(0, 0, BUTTON_W, BUTTON_H, this.font,
+                Component.translatable("gui.voidcore.construction.materials.back"),
+                b -> closePreview());
+        this.refreshButton = new PixelButton(0, 0, BUTTON_W, BUTTON_H, this.font,
+                Component.translatable("gui.voidcore.construction.materials.refresh"),
+                b -> {
+                    if (this.previewTarget != null) {
+                        actions.preview(this.previewTarget, true);
+                    }
+                });
         this.stopButton = new PixelButton(0, 0, BUTTON_W, BUTTON_H, this.font,
                 Component.translatable("gui.voidcore.construction.stop"),
                 b -> actions.stop());
-        this.widgetsAllowed = false;
-        hide(this.sphereButton);
-        hide(this.ringButton);
-        hide(this.stopButton);
-        adder.accept(this.sphereButton);
-        adder.accept(this.ringButton);
-        adder.accept(this.stopButton);
+        this.widgets = List.of(this.sphereMaterials, this.sphereButton, this.ringMaterials, this.ringButton,
+                this.weavingMaterials, this.weavingButton,
+                this.refreshButton, this.backButton, this.stopButton);
+        for (Button button : this.widgets) {
+            hide(button);
+            adder.accept(button);
+        }
+    }
+
+    private void openPreview(StructureConstruction.Target target, Actions actions) {
+        this.previewTarget = target;
+        this.preview = null;
+        this.firstMaterialRow = 0;
+        actions.preview(target, false);
+    }
+
+    void closePreview() {
+        this.previewTarget = null;
+        this.preview = null;
+        this.firstMaterialRow = 0;
     }
 
     /**
@@ -193,41 +301,61 @@ final class ConstructionPanel {
      * 结构报告（{@code FormationState.LOCKED}）里。拿历史相位当门禁会造成一个回不去的死锁：
      * 玩家在时代Ⅰ 点过一次建造，之后升到时代Ⅱ，那条陈旧的 {@code LOCKED} 读数会一直留在快照里，
      * 按钮于是永远点不动。</p>
-     *
-     * @return 本帧是否需要状态行（供屏幕决定外框高度；必须在 {@link #layout} 之前调用）
      */
-    boolean update(boolean tabActive, boolean linkUsable, CoreStatus status,
-                   @Nullable StructureConstruction.Progress progress) {
+    void update(boolean linkUsable, CoreStatus status, @Nullable StructureConstruction.Progress progress,
+                @Nullable StructureConstruction.MaterialPreview report) {
         FormationState sphere = stateOf(status.sphere());
         FormationState ring = stateOf(status.ring());
+        FormationState weaving = stateOf(status.weavingRing());
         boolean sphereFormed = sphere == FormationState.FORMED;
         boolean ringFormed = ring == FormationState.FORMED;
+        boolean weavingFormed = weaving == FormationState.FORMED;
         StructureConstruction.Phase phase = progress == null
                 ? StructureConstruction.Phase.IDLE : progress.phase();
         boolean running = phase == StructureConstruction.Phase.RUNNING;
-        boolean live = tabActive && linkUsable;
-
-        this.widgetsAllowed = live;
-        this.stopWanted = live && running;
-        this.statusRowWanted = live && phase != StructureConstruction.Phase.IDLE;
-
-        setEnabled(this.sphereButton, live
-                && !sphereFormed
-                && sphere != FormationState.LOCKED
-                && !running);
-        setEnabled(this.ringButton, live
-                && !ringFormed
-                && ring != FormationState.LOCKED
-                && !running
-                && sphereFormed);
-        setEnabled(this.stopButton, this.stopWanted);
-
-        if (!live) {
-            hide(this.sphereButton);
-            hide(this.ringButton);
-            hide(this.stopButton);
+        this.widgetsAllowed = linkUsable;
+        if (!linkUsable || running) {
+            closePreview();
         }
-        return this.statusRowWanted;
+        this.preview = report != null && report.target() == this.previewTarget ? report : null;
+        boolean previewOpen = this.previewTarget != null;
+        this.stopWanted = linkUsable && running;
+        this.statusRowWanted = linkUsable && phase != StructureConstruction.Phase.IDLE;
+        boolean canStart = linkUsable && !previewOpen && !running;
+        boolean sphereAvailable = canStart && !sphereFormed && sphere != FormationState.LOCKED;
+        // 环的两颗按钮在**已成型**时仍然可用：环的「物质填充」是可选项，
+        // 建好的环完全可能缺一部分填方块，玩家需要一个入口去补 —— 那时按钮文案变成
+        // 「补装」（{@code gui.voidcore.construction.patch}），语义从「从零建」变成「补齐」。
+        // 所以门禁只要求：球体已成型 + 时代已解锁 + 当前没有别的建造在跑。
+        boolean ringAvailable = canStart && ring != FormationState.LOCKED && sphereFormed;
+        // 编织环与物质转换环走**同一套**前置（球体成型 + 时代已解锁 + 未在建），
+        // 但编织环**没有**装饰性填充格位：它建完就是建完了，再点一次什么也不会补，
+        // 所以成型后必须禁用（不像物质转换环可以「补装」可选的物质填充）。
+        boolean weavingAvailable = canStart && !weavingFormed
+                && weaving != FormationState.LOCKED && sphereFormed;
+        setEnabled(this.sphereButton, sphereAvailable);
+        setEnabled(this.sphereMaterials, sphereAvailable);
+        setEnabled(this.ringButton, ringAvailable);
+        setEnabled(this.ringMaterials, ringAvailable);
+        setEnabled(this.weavingButton, weavingAvailable);
+        setEnabled(this.weavingMaterials, weavingAvailable);
+        setEnabled(this.backButton, previewOpen);
+        setEnabled(this.refreshButton, previewOpen);
+        setEnabled(this.stopButton, this.stopWanted);
+        // 只有物质转换环有装饰性填充格位：它建好之后仍可能缺一部分「物质填充」，
+        // 玩家需要一个入口去补，所以按钮保持可用、文案从「建造」换成「补装」。
+        setMessage(this.ringButton, ringFormed
+                ? "gui.voidcore.construction.patch" : "gui.voidcore.construction.build");
+        if (!linkUsable) {
+            hideWidgets();
+        }
+    }
+
+    /** 改一颗按钮的文案；{@code null} / 未挂载时静默跳过。 */
+    private static void setMessage(@Nullable Button button, String key) {
+        if (button != null) {
+            button.setMessage(Component.translatable(key));
+        }
     }
 
     private static void setEnabled(@Nullable Button button, boolean enabled) {
@@ -244,9 +372,7 @@ final class ConstructionPanel {
 
     /** 离开本页（含键盘切页）时把控件全藏掉：可见性一撤，命中与焦点一起消失。 */
     void hideWidgets() {
-        hide(this.sphereButton);
-        hide(this.ringButton);
-        hide(this.stopButton);
+        this.widgets.forEach(ConstructionPanel::hide);
         this.hovers.clear();
         this.widgetsAllowed = false;
         this.stopWanted = false;
@@ -260,8 +386,7 @@ final class ConstructionPanel {
      * 按钮上时才清，否则会把页签按钮的焦点也一起清掉，Tab 导航立刻断。</p>
      */
     boolean owns(@Nullable Object widget) {
-        return widget != null
-                && (widget == this.sphereButton || widget == this.ringButton || widget == this.stopButton);
+        return widget != null && this.widgets.contains(widget);
     }
 
     private static void hide(@Nullable AbstractWidget widget) {
@@ -283,33 +408,88 @@ final class ConstructionPanel {
         this.bandRight = left + Math.max(PAD_X, width - PAD_X);
         this.frameBottom = top + frameHeight;
 
+        // 页脚位置：常规窗口就是 STATUS_DY；外框被窗口夹短时上提到「还能塞下一行 + 2px」，
+        // 这样矮窗口下「暂停」按钮与进度行照旧可用（旧行为），代价是卡片视口变矮 —— 由卡片列表滚动兜住。
+        int footerLimit = frameHeight - STATUS_H - FOOTER_BOTTOM_GAP;
+        int footerDy = Math.min(STATUS_DY, Math.max(START_DY, footerLimit));
+        // 只有还留得下一整张卡（再加页脚自身的 2px 留白）才画页脚：
+        // 再挤下去页脚会把卡片区吃掉，那时玩家更需要看到卡片（可滚），而不是一行进度字。
+        this.footerVisible = this.statusRowWanted
+                && footerDy - START_DY >= CARD_H + FOOTER_BOTTOM_GAP;
+        this.footerTop = top + (this.statusRowWanted ? footerDy : STATUS_DY);
+
+        // 卡片区 = 第一张卡上沿 → 页脚上沿（页脚不滚，所以它是卡片区的硬底）。
+        this.cardViewTop = START_DY;
+        int viewBottom = this.footerVisible ? footerDy - FOOTER_BOTTOM_GAP
+                : frameHeight - BOTTOM_MARGIN;
+        this.cardViewH = Math.max(0, viewBottom - START_DY);
+        this.cardScroll = Math.clamp(this.cardScroll, 0, maxCardScroll());
+
         int btnW = buttonWidth();
         boolean usable = this.widgetsAllowed && this.bandRight - this.bandLeft >= MIN_BAND_W && btnW > 0;
         int btnX = this.bandRight - btnW;
-        // 按钮只在对应卡片真的画出来时才出现：外框被夹短时卡片会整张跳过，
-        // 此时留一颗「对着空白按建造」的按钮比没有按钮更糟。判据与 card() 完全一致。
-        place(this.sphereButton, usable && cardFits(START_DY),
-                btnX, top + START_DY + (CARD_H - BUTTON_H) / 2, btnW);
-        place(this.ringButton, usable && cardFits(CARD2_DY),
-                btnX, top + CARD2_DY + (CARD_H - BUTTON_H) / 2, btnW);
-        place(this.stopButton, usable && this.stopWanted && statusRowFits(),
-                btnX, top + STATUS_DY + 1, btnW);
+        int altX = btnX - BUTTON_GAP - btnW;
+        boolean previewOpen = this.previewTarget != null;
+        for (int i = 0; i < CARD_COUNT; i++) {
+            int dy = cardDy(i);
+            int btnY = top + dy + (CARD_H - BUTTON_H) / 2;
+            boolean fits = usable && !previewOpen && cardFits(dy);
+            place(buttonOf(i), fits, btnX, btnY, btnW);
+            place(materialsOf(i), fits, altX, btnY, btnW);
+        }
+        place(this.backButton, usable && previewOpen, btnX, top + START_DY, btnW);
+        place(this.refreshButton, usable && previewOpen, altX, top + START_DY, btnW);
+        place(this.stopButton, usable && !previewOpen && this.stopWanted && this.footerVisible,
+                btnX, this.footerTop + 1, btnW);
+        this.visibleMaterialRows = Math.max(0, (frameHeight - PREVIEW_ROWS_DY - BOTTOM_MARGIN) / MATERIAL_ROW_H);
+        this.firstMaterialRow = Math.min(this.firstMaterialRow, lastMaterialPageStart());
     }
 
-    /** 该档卡片是否完整落在内容底之上（与 {@link #card} 同一条判据）。 */
+    /** 第 {@code index} 张卡的「建造」按钮（顺序与卡片顺序一致）。 */
+    @Nullable
+    private Button buttonOf(int index) {
+        return switch (index) {
+            case 0 -> this.sphereButton;
+            case 1 -> this.ringButton;
+            case 2 -> this.weavingButton;
+            default -> null;
+        };
+    }
+
+    /** 第 {@code index} 张卡的「材料」按钮（顺序与卡片顺序一致）。 */
+    @Nullable
+    private Button materialsOf(int index) {
+        return switch (index) {
+            case 0 -> this.sphereMaterials;
+            case 1 -> this.ringMaterials;
+            case 2 -> this.weavingMaterials;
+            default -> null;
+        };
+    }
+
+    /** 第 {@code index} 张卡的标题键。 */
+    private static String labelOf(int index) {
+        return switch (index) {
+            case 0 -> "gui.voidcore.structure.label.sphere";
+            case 1 -> "gui.voidcore.structure.label.ring";
+            default -> "gui.voidcore.structure.label.weaving_ring";
+        };
+    }
+
+    /** 该档卡片是否完整落在卡片区之内（与 {@link #card} 同一条判据）。 */
     private boolean cardFits(int dy) {
-        return this.top + dy + CARD_H <= this.frameBottom;
+        int top = this.top + dy;
+        return dy >= START_DY - this.cardScroll
+                && top + CARD_H <= this.frameBottom
+                && top >= this.top + this.cardViewTop
+                && top + CARD_H <= this.top + this.cardViewTop + this.cardViewH;
     }
 
-    /** 状态行是否完整落在内容底之上（与 {@link #statusRow} 同一条判据）。 */
-    private boolean statusRowFits() {
-        return this.top + STATUS_DY + STATUS_H <= this.frameBottom;
-    }
-
-    /** 按钮宽度：父级核定 54px，但不把内容带挤没（窄面板下按带宽收窄）。 */
-    private int buttonWidth() {
+    /**
+     * 留出结构名和右侧两颗按钮的空间。
+     */    private int buttonWidth() {
         int bandW = this.bandRight - this.bandLeft;
-        return Math.max(0, Math.min(BUTTON_W, bandW - MIN_BAND_W / 2));
+        return Math.max(0, Math.min(BUTTON_W, (bandW - MIN_TEXT_W - BUTTON_GAP * 2) / 3));
     }
 
     private void place(@Nullable Button button, boolean visible, int x, int y, int w) {
@@ -327,27 +507,68 @@ final class ConstructionPanel {
     // ---- 绘制 -----------------------------------------------------------------------------
 
     /**
-     * 画本页主体：两张结构卡 + （有内容时）底部状态行。
+     * 画本页主体：三张结构卡 + （有内容时）底部状态行。
      *
-     * <p>裁剪到内容带与内容底：极窄 / 极短窗口下多出来的字被切断，而不是画到外框外面去。</p>
+     * <p>裁剪到内容带与内容底：极窄 / 极短窗口下多出来的字被切断，而不是画到外框外面去。
+     * 卡片区另有一层裁剪（{@link #cardViewTop} 到状态行上沿）：窗口矮到三张卡放不下时，
+     * 卡片在那一层里滚动，<b>底部状态行与页脚不受影响</b>。</p>
      */
     void render(GuiGraphics g, CoreStatus status,
                 @Nullable StructureConstruction.Progress progress) {
         this.hovers.clear();
-        if (this.bandRight - this.bandLeft < MIN_BAND_W) {
+        if (this.bandRight - this.bandLeft < MIN_BAND_W || this.frameBottom <= this.top + START_DY) {
             return;
         }
         g.enableScissor(this.bandLeft, this.top + START_DY, this.bandRight, this.frameBottom);
         try {
-            card(g, START_DY, false, "gui.voidcore.structure.label.sphere", status.sphere());
-            card(g, CARD2_DY, true, "gui.voidcore.structure.label.ring", status.ring());
+            if (this.previewTarget != null) {
+                renderMaterials(g);
+                return;
+            }
+            int viewBottom = this.top + this.cardViewTop + this.cardViewH;
+            g.enableScissor(this.bandLeft, this.top + this.cardViewTop, this.bandRight, viewBottom);
+            try {
+                for (int i = 0; i < CARD_COUNT; i++) {
+                    int dy = cardDy(i);
+                    if (cardFits(dy)) {
+                        card(g, dy, i, status);
+                    }
+                }
+            } finally {
+                g.disableScissor();
+            }
+            if (maxCardScroll() > 0) {
+                drawCardScrollRail(g);
+            }
             if (this.statusRowWanted) {
                 statusRow(g, progress);
-            }
-        } finally {
+            }        } finally {
             // 必须配对关闭：异常路径下没关会让后面整屏都被裁剪。
             g.disableScissor();
         }
+    }
+
+    /**
+     * 卡片区可滚动时在内容带右沿画一条极细的滚动条。
+     *
+     * <p>不画的话玩家完全看不出「下面还有一张卡」—— 三张卡里的第三张正好是最新加的
+     * 虚境编织环，它被藏在框外而不给任何提示，等于这个功能在矮窗口下不存在。</p>
+     */
+    private void drawCardScrollRail(GuiGraphics g) {
+        int railTop = this.top + this.cardViewTop;
+        int railH = this.cardViewH;
+        if (railH <= 4) {
+            return;
+        }
+        int total = cardsTotalH();
+        int thumbH = Math.max(6, Math.min(railH, railH * this.cardViewH / total));
+        int travel = Math.max(0, railH - thumbH);
+        int max = maxCardScroll();
+        // 先乘后除：max 通常远大于 railH（几十 px 对上百 px），
+        // 先除会把比例截断成 0 —— 滚动时拇指不动，看起来像滚轮失效。
+        int thumbY = railTop + (max <= 0 ? 0 : travel * this.cardScroll / max);
+        g.fill(this.bandRight - 2, railTop, this.bandRight, railTop + railH, VoidPalette.INNER);
+        g.fill(this.bandRight - 2, thumbY, this.bandRight, thumbY + thumbH, VoidPalette.OUTLINE);
     }
 
     /**
@@ -366,27 +587,179 @@ final class ConstructionPanel {
                 centerY - 4, VoidPalette.OUTLINE);
     }
 
+    private void renderMaterials(GuiGraphics g) {
+        // 显式三分支：新增目标时编译报错，而不是静默显示球体的标题。
+        String targetKey = switch (this.previewTarget == null
+                ? StructureConstruction.Target.SPHERE : this.previewTarget) {
+            case SPHERE -> "gui.voidcore.structure.label.sphere";
+            case RING -> "gui.voidcore.structure.label.ring";
+            case WEAVING_RING -> "gui.voidcore.structure.label.weaving_ring";
+        };
+        int right = this.bandRight - (buttonWidth() + BUTTON_GAP) * 2;
+        previewLine(g, Component.translatable(targetKey), START_DY + 3, right);
+
+        StructureConstruction.MaterialPreview report = this.preview;
+        if (report == null) {
+            previewLine(g, Component.translatable("gui.voidcore.construction.materials.wait"),
+                    PREVIEW_CORE_DY, this.bandRight);
+            return;
+        }
+        BlockPos core = report.corePos();
+        previewLine(g, Component.translatable("gui.voidcore.construction.materials.core",
+                core.getX(), core.getY(), core.getZ(), report.dimension().toString()),
+                PREVIEW_CORE_DY, this.bandRight);
+
+        if (report.phase() == StructureConstruction.Phase.COMPLETE) {
+            previewLine(g, Component.translatable("gui.voidcore.construction.materials.complete"),
+                    PREVIEW_SUMMARY_DY, this.bandRight);
+            return;
+        }
+        if (report.phase() != StructureConstruction.Phase.IDLE) {
+            StructureConstruction.Progress progress = new StructureConstruction.Progress(report.target(),
+                    report.phase(), report.completed(), report.total(), report.position(), report.expected());
+            Component status = statusLine(progress);
+            if (status != null) {
+                previewLine(g, status, PREVIEW_SUMMARY_DY, this.bandRight);
+            }
+            if (report.position() != null && report.expected() != null) {
+                Component detail = StructureCheck.mismatch(FormationState.WRONG_STATE,
+                        report.position(), report.expected(), report.completed()).detailMessage();
+                if (detail != null) {
+                    previewLine(g, detail, PREVIEW_COLUMNS_DY, this.bandRight);
+                }
+            }
+            return;
+        }
+
+        int required = report.total() - report.completed();
+        int missing = report.materials().stream().mapToInt(StructureConstruction.Material::missing).sum();
+        Component summary = Component.translatable("gui.voidcore.construction.materials.summary", required, missing);
+        previewLine(g, summary, PREVIEW_SUMMARY_DY, this.bandRight);
+        if (this.visibleMaterialRows == 0 && !report.materials().isEmpty()) {
+            List<Component> details = new ArrayList<>();
+            details.add(summary);
+            for (StructureConstruction.Material material : report.materials()) {
+                details.add(Component.translatable("gui.voidcore.construction.materials.line",
+                        material.item().getDescription(), material.required(), material.missing()));
+            }
+            int y = this.top + PREVIEW_SUMMARY_DY;
+            if (y + this.font.lineHeight <= this.frameBottom) {
+                this.hovers.addFirst(new Hover(this.bandLeft, y - 1, this.bandRight - this.bandLeft,
+                        this.font.lineHeight + 1, details));
+            }
+            return;
+        }
+        drawMaterialRows(g, report.materials());
+    }
+
+    private void previewLine(GuiGraphics g, Component line, int dy, int right) {
+        int y = this.top + dy;
+        if (y + this.font.lineHeight > this.frameBottom) {
+            return;
+        }
+        int width = Math.max(0, right - this.bandLeft);
+        String text = CoreStatusPanel.clip(this.font, line.getString(), width);
+        g.drawString(this.font, text, this.bandLeft, y, VoidPalette.OUTLINE, false);
+        if (!text.equals(line.getString())) {
+            this.hovers.add(new Hover(this.bandLeft, y - 1, width, this.font.lineHeight + 1, List.of(line)));
+        }
+    }
+
+    private void drawMaterialRows(GuiGraphics g, List<StructureConstruction.Material> materials) {
+        int count = Math.min(this.visibleMaterialRows, materials.size());
+        if (count == 0) {
+            return;
+        }
+        int right = this.bandRight - 6;
+        int columnWidth = Math.min(60, (right - this.bandLeft - 20) / 3);
+        int requiredRight = right - columnWidth - 4;
+        int nameRight = requiredRight - columnWidth - 4;
+        int headerY = this.top + PREVIEW_COLUMNS_DY;
+        previewLine(g, Component.translatable("gui.voidcore.construction.materials"),
+                PREVIEW_COLUMNS_DY, nameRight);
+        drawQuantity(g, Component.translatable("gui.voidcore.construction.materials.required").getString(),
+                requiredRight, headerY, columnWidth);
+        drawQuantity(g, Component.translatable("gui.voidcore.construction.materials.missing").getString(),
+                right, headerY, columnWidth);
+        int rowsTop = this.top + PREVIEW_ROWS_DY;
+        g.fill(this.bandLeft, rowsTop - 3, this.bandRight, rowsTop - 2, VoidPalette.INNER);
+        for (int i = 0; i < count; i++) {
+            StructureConstruction.Material material = materials.get(this.firstMaterialRow + i);
+            ItemStack icon = new ItemStack(material.item());
+            int y = rowsTop + i * MATERIAL_ROW_H;
+            if (i % 2 == 0) {
+                g.fill(this.bandLeft, y, this.bandRight - 4, y + MATERIAL_ROW_H - 1, VoidPalette.SLOT);
+            }
+            g.renderItem(icon, this.bandLeft + 2, y + 1);
+            Component name = icon.getHoverName();
+            int nameX = this.bandLeft + 21;
+            String clipped = CoreStatusPanel.clip(this.font, name.getString(), Math.max(0, nameRight - nameX));
+            g.drawString(this.font, clipped, nameX, y + 5, VoidPalette.OUTLINE, false);
+            if (material.missing() > 0) {
+                g.fill(right - columnWidth, y + 2, right + 2, y + MATERIAL_ROW_H - 3, VoidPalette.INNER);
+            }
+            drawQuantity(g, Integer.toString(material.required()), requiredRight, y + 5, columnWidth);
+            drawQuantity(g, Integer.toString(material.missing()), right, y + 5, columnWidth);
+            this.hovers.add(new Hover(this.bandLeft, y, this.bandRight - this.bandLeft, MATERIAL_ROW_H,
+                    List.of(name, Component.translatable("gui.voidcore.construction.materials.summary",
+                            material.required(), material.missing()))));
+        }
+        if (count < materials.size()) {
+            int railH = count * MATERIAL_ROW_H;
+            int thumbH = Math.max(5, railH * count / materials.size());
+            int thumbY = rowsTop + (railH - thumbH) * this.firstMaterialRow / lastMaterialPageStart();
+            g.fill(this.bandRight - 2, rowsTop, this.bandRight, rowsTop + railH, VoidPalette.INNER);
+            g.fill(this.bandRight - 2, thumbY, this.bandRight, thumbY + thumbH, VoidPalette.OUTLINE);
+        }
+    }
+
+    private void drawQuantity(GuiGraphics g, String value, int right, int y, int width) {
+        String text = CoreStatusPanel.clip(this.font, value, Math.max(0, width));
+        g.drawString(this.font, text, right - this.font.width(text), y, VoidPalette.OUTLINE, false);
+    }
+
+    private int lastMaterialPageStart() {
+        return this.preview == null ? 0 : Math.max(0, this.preview.materials().size() - this.visibleMaterialRows);
+    }
+
+    boolean scrollMaterials(double x, double y, double amount) {
+        int last = lastMaterialPageStart();
+        if (last == 0 || this.visibleMaterialRows == 0 || amount == 0
+                || x < this.bandLeft || x >= this.bandRight
+                || y < this.top + PREVIEW_COLUMNS_DY || y >= this.frameBottom) {
+            return false;
+        }
+        this.firstMaterialRow = Math.clamp(this.firstMaterialRow - (int) Math.signum(amount), 0, last);
+        return true;
+    }
+
     /**
      * 一张结构卡：浅底（{@link VoidPalette#SLOT}）+ 名称 + 紧贴其下的状态字 + 下沿 1px 分隔线。
      *
      * <p>除名称与服务端状态外不加任何字；状态字用 {@link VoidPalette#OUTLINE}（卡片底是浅色，
      * {@code SHADOW} 在像素字体上对比度不够 —— 与读数面板同一结论）。</p>
      */
-    private void card(GuiGraphics g, int dy, boolean isRing, String labelKey,
-                      CoreStatus.FormationReport report) {
+    private void card(GuiGraphics g, int dy, int index, CoreStatus status) {
         int y0 = this.top + dy;
-        if (y0 + CARD_H > this.frameBottom) {
-            return;   // 窗口太矮：整张卡不画（比画半张好）
+        if (y0 < this.top + this.cardViewTop || y0 + CARD_H >
+                this.top + this.cardViewTop + this.cardViewH) {
+            return;   // 滚出可视区 / 窗口太矮：整张卡不画（比画半张好）
         }
         g.fill(this.bandLeft, y0, this.bandRight, y0 + CARD_H, VoidPalette.SLOT);
         g.fill(this.bandLeft, y0 + CARD_H, this.bandRight, y0 + CARD_H + 1, VoidPalette.INNER);
 
+        CoreStatus.FormationReport report = switch (index) {
+            case 0 -> status.sphere();
+            case 1 -> status.ring();
+            case 2 -> status.weavingRing();
+            default -> throw new IllegalArgumentException("Invalid structure index: " + index);
+        };
         StructureCheck check = toCheck(report);
-        Component label = Component.translatable(labelKey);
-        Component statusText = CoreStatusPanel.statusComponent(check.state(), isRing);
+        Component label = Component.translatable(labelOf(index));
+        Component statusText = CoreStatusPanel.statusComponent(check.state(), kindOf(index));
 
         int textLeft = this.bandLeft + TEXT_PAD;
-        int textRight = this.bandRight - buttonWidth() - BUTTON_GAP;
+        int textRight = this.bandRight - (buttonWidth() + BUTTON_GAP) * 2;
         int textW = Math.max(0, textRight - textLeft);
         if (textW >= MIN_TEXT_W) {
             String labelText = CoreStatusPanel.clip(this.font, label.getString(), textW);
@@ -403,14 +776,26 @@ final class ConstructionPanel {
         // 悬停覆盖卡片里「有字的那一段」（玩家不会为一句 tooltip 去对准 8px 的字）；
         // 右侧按钮区不算：那里有自己的含义（点它就建造），tooltip 糊在按钮上只是挡视线。
         List<Component> lines = new ArrayList<>(2);
-        lines.add(statusText);
+        lines.add(Component.translatable("gui.voidcore.structure.tip.header", label, statusText));
         // 细节文案只有一个来源（StructureCheck#detailMessage()）：这里不再自己拼一遍
         // 「期望方块 + 坐标 + 朝向」，否则同一句话会在悬停里出现两遍。
         Component detail = check.detailMessage();
         if (detail != null) {
             lines.add(detail);
         }
+        if (index == 1 && check.formed()) {
+            lines.add(CoreStatusPanel.ringBonusLine());
+        }
         this.hovers.add(new Hover(this.bandLeft, y0, Math.max(1, textW + TEXT_PAD), CARD_H, lines));
+    }
+
+    /** 卡片 {@code index} 的结构种类（决定成型时的专属文案）。 */
+    private static CoreStatusPanel.StructureKind kindOf(int index) {
+        return switch (index) {
+            case 0 -> CoreStatusPanel.StructureKind.SPHERE;
+            case 1 -> CoreStatusPanel.StructureKind.RING;
+            default -> CoreStatusPanel.StructureKind.WEAVING_RING;
+        };
     }
 
     /**
@@ -421,10 +806,10 @@ final class ConstructionPanel {
      */
     private void statusRow(GuiGraphics g, @Nullable StructureConstruction.Progress progress) {
         Component line = statusLine(progress);
-        if (line == null) {
+        if (line == null || !this.footerVisible) {
             return;
         }
-        int y = this.top + STATUS_DY;
+        int y = this.footerTop;
         if (y + STATUS_H > this.frameBottom) {
             return;
         }

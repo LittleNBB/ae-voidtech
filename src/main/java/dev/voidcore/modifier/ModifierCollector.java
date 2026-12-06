@@ -53,6 +53,8 @@ public final class ModifierCollector {
      * 一眼能分辨「这条 +25% 是玩家买的节点给的，还是多方块结构给的」。</p>
      */
     public static final String MODULE_MATTER_CONVERSION_RING = "module:matter_conversion_ring";
+    public static final double RING_BATCH_RATIO_BONUS = 0.25D;
+    public static final double RING_EFFICIENCY_BONUS = 0.10D;
 
     /**
      * 物质转换环模块的贡献集合（<b>不可变、2 条</b>）。
@@ -77,9 +79,9 @@ public final class ModifierCollector {
      */
     private static final List<FactorContribution> RING_MODULE_CONTRIBUTIONS = List.of(
             new FactorContribution(FactorRegistry.THROUGHPUT_BATCH_RATIO,
-                    MergeRule.ADD, 0.25D, MODULE_MATTER_CONVERSION_RING),
+                    MergeRule.ADD, RING_BATCH_RATIO_BONUS, MODULE_MATTER_CONVERSION_RING),
             new FactorContribution(FactorRegistry.OUTPUT_EFFICIENCY,
-                    MergeRule.MULTIPLY, 0.10D, MODULE_MATTER_CONVERSION_RING));
+                    MergeRule.MULTIPLY, RING_EFFICIENCY_BONUS, MODULE_MATTER_CONVERSION_RING));
 
     /**
      * 物质转换环模块的贡献：<b>只有球体与环同时成型</b>才给。

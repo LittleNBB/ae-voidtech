@@ -13,44 +13,43 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
+import net.neoforged.neoforge.common.util.TriState;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 
 /**
- * 发电核心方块（PLAN §4.1 #3 / §6.1）：承载 {@link PowerCoreBlockEntity}，接入 ME 网格。
+ * 发电核心方块：承载 {@link PowerCoreBlockEntity}，接入 ME 网格。
  *
- * <p><b>必须继承 AE2 的 {@link AEBaseEntityBlock}</b>（javap 实测：
- * {@code abstract class AEBaseEntityBlock<P extends AEBaseBlockEntity> extends AEBaseBlock implements EntityBlock}），
- * 理由见 PLAN §6.1A 第 3 条：{@code AEBaseBlockEntity#getItemFromBlockEntity()} 假定方块是 AE 方块，
- * 且 {@code AEBaseBlock} 的朝向/属性/命名逻辑都建立在这个假设上。</p>
+ * <p>必须继承 AE2 的 {@link AEBaseEntityBlock}：{@code AEBaseBlockEntity#getItemFromBlockEntity()}
+ * 与基类的朝向/属性/命名逻辑都假定方块是 AE 方块（PLAN §6.1A）。</p>
  *
- * <p><b>两个“不做”</b>：</p>
- * <ul>
- *   <li>**不覆写 {@code newBlockEntity}**：基类实现是 {@code blockEntityType.create(pos, state)}，
- *       依赖 {@code setBlockEntity(...)} 在 {@code FMLCommonSetupEvent} 里被调用过
- *       （见 {@code VoidCore} 构造函数；不调用 → NPE，PLAN §6.1B 关键约束）。</li>
- *   <li>**不加朝向/变体属性**：基类 {@code getOrientationStrategy()} 默认 {@code OrientationStrategies.none()}，
- *       所以 blockstate 保持 {@code {"variants": {"": ...}}}（PLAN §4.2）。</li>
- * </ul>
+ * <p>两个“不做”：不覆写 {@code newBlockEntity}（基类靠 {@code setBlockEntity(...)}，
+ * 见 {@code VoidCore} 的 {@code FMLCommonSetupEvent}）；不加朝向属性（基类
+ * {@code getOrientationStrategy()} 默认 none）。</p>
  *
- * <h2>右键判定顺序（用户裁决 2026-11：「发电核心点开只能查看状态，在虚空升级终端里才能查看升级」）</h2>
+ * <h2>右键路由</h2>
  * <pre>
- *   空手        → 打开只读状态 GUI（Service 端 openMenu，readOnly = true）
- *   手持任意物品 → 投料 1 个（M1 主通道，绝不开窗）
- *   旁观模式    → PASS（不投料、不开窗）
+ *   旁观                          → 不接管
+ *   潜行 + 主手方块物品            → 不接管，原版放置/使用照常
+ *   潜行 + 主手非方块物品          → 投料 1 个
+ *   其余（普通右键，空手或手持任意物品）→ 只读状态 GUI，不消耗
  * </pre>
  *
- * <p>这三条<b>不是</b>在本类里各写一遍 if，而是统一交给
- * {@link PowerCoreInteraction#decide(boolean, boolean)} 判定（纯函数，{@code logic/} 下零 MC 依赖，
- * 由 {@code PowerCoreInteractionTest} 覆盖）。本类只负责执行判定结果 —— 这样「顺序」这条
- * 唯一的逻辑就有单测，而「真的弹窗 / 真的扣物品」留在实机验证。</p>
+ * <p>判定统一在 {@link #interactionFor(ItemStack, Player)}（包装
+ * {@link PowerCoreInteraction#decide}），方块层只执行结果。</p>
  *
- * <p>原 {@code void_core_panel} 的特殊分支已删除（该物品已废弃，见 {@code PLAN_V2} 与
- * {@code ModItems} 的注释）：现在<b>没有任何物品能打开 GUI</b>，开窗入口只剩空手，
- * 于是「手持物品」永远只能是投料，投料通道不会被打断。</p>
+ * <p>{@link #onRightClickBlock} 存在的原因：1.21.1 的
+ * {@code ServerPlayerGameMode#useItemOn} 以
+ * {@code getUseBlock().isTrue() || (isDefault() && !(isSecondaryUseActive() && 手非空))}
+ * 决定是否调用方块使用，所以潜行手持物品时 {@code useItemOn} 根本不会被调用
+ * （随后是 {@code Item#useOn}，即放置）。事件里只设 {@code useBlock=TRUE} 把派发纠正回来，
+ * 不动 {@code useItem}，别的物品的 {@code onItemUseFirst} 仍优先。投料被拒时
+ * {@code useItemOn} 仍返回 {@code SUCCESS}，因此不会滑到放置。</p>
  */
 public class PowerCoreBlock extends AEBaseEntityBlock<PowerCoreBlockEntity> {
 
@@ -60,101 +59,118 @@ public class PowerCoreBlock extends AEBaseEntityBlock<PowerCoreBlockEntity> {
         super(properties);
     }
 
-    /**
-     * 1.20.5+ 每个方块子类都要提供 codec（PLAN §6.1B [UNVERIFIED]：AE 基类是否已提供）。
-     *
-     * <p>返回类型写成具体类 {@code MapCodec<PowerCoreBlock>}：它能协变匹配任何
-     * {@code MapCodec<? extends ...>} 的抽象声明，且 {@code public} 加宽不会与 {@code protected} 冲突。</p>
-     */
+    /** 1.20.5+ 方块子类要提供 codec；返回具体类型以协变匹配抽象声明。 */
     @Override
     public MapCodec<PowerCoreBlock> codec() {
         return CODEC;
     }
 
-    /** 基类默认可能是 INVISIBLE，明确要求渲染方块模型（PLAN §4.2 的 blockstate/model）。 */
+    /** 基类默认可能是 INVISIBLE，明确要求渲染模型（PLAN §4.2）。 */
     @Override
     public RenderShape getRenderShape(BlockState state) {
         return RenderShape.MODEL;
     }
 
+    /** 两个分发点共用的判定入口：四个入参只在这里写一次。 */
+    private static PowerCoreInteraction.Action interactionFor(ItemStack stack, Player player) {
+        return PowerCoreInteraction.decide(
+                stack.isEmpty(),
+                player.isSecondaryUseActive(),
+                stack.getItem() instanceof BlockItem,
+                player.isSpectator());
+    }
+
     /**
-     * 手持物品右键：投料（PLAN §5.2「M1 主通道」）。
+     * 游戏总线监听：把「潜行 + 手持非方块物品右键本方块」的派发纠正回 {@code useItemOn}。
      *
-     * <p>返回 {@code SUCCESS} 会阻止“手持方块右击放置”的默认行为，保证右键永远是投料
-     * （即使手里拿的是方块）。只有服务端改状态，客户端返回 {@code SUCCESS} 仅用于挥臂动作。</p>
+     * <p>只改派发（{@code useBlock=TRUE}），扣物品仍在 {@link #useItemOn}，两端天然一致。
+     * 别处已取消、或 {@code useBlock}/{@code useItem} 被显式设为 {@code FALSE} 时不动手。
+     * 注册点在 {@code VoidCore} 构造函数。</p>
+     */
+    public static void onRightClickBlock(PlayerInteractEvent.RightClickBlock event) {
+        if (event.isCanceled() || event.getHand() != InteractionHand.MAIN_HAND) {
+            return;
+        }
+        if (event.getUseBlock().isFalse() || event.getUseItem().isFalse()) {
+            return;
+        }
+        Player player = event.getEntity();
+        Level level = player.level();
+        BlockPos pos = event.getPos();
+        if (!(level.getBlockState(pos).getBlock() instanceof PowerCoreBlock)) {
+            return;
+        }
+        if (!(level.getBlockEntity(pos) instanceof PowerCoreBlockEntity)) {
+            return;
+        }
+        ItemStack stack = player.getItemInHand(InteractionHand.MAIN_HAND);
+        if (interactionFor(stack, player) != PowerCoreInteraction.Action.FEED) {
+            return;
+        }
+        // 绕过原版潜行旁路。useItem 保持 DEFAULT：其他物品的 onItemUseFirst 仍优先。
+        event.setUseBlock(TriState.TRUE);
+    }
+
+    /**
+     * 主手右键：普通右键开状态页，潜行 + 非方块物品投料。
      *
-     * <p>投料与否由 {@link PowerCoreBlockEntity#feed} 判定：{@code false}（空栈/客户端）时交回
-     * AE 基类，保留其记忆卡等工具交互。</p>
-     *
-     * <p><b>空手必须交回基类</b>：原版 {@code ServerPlayerGameMode#useItemOn} 只有在
-     * {@code useItemOn} 返回 {@code PASS_TO_DEFAULT_BLOCK_INTERACTION} + 空栈时才会继续调
-     * {@link #useWithoutItem}。这里对空栈返回 {@code super.useItemOn(...)}，正好是那个信号，
-     * 所以「空手开窗」走的是原版的既定路径，而不是我们伪造的旁路。</p>
+     * <p>FEED 分支无论 {@code feed} 成败都返回 {@code SUCCESS}：消费动作会让原版
+     * 不再走 {@code Item#useOn}，投料被拒（槽满、工具类物品）也不会滑到放置。
+     * OPEN_STATUS 分支不碰物品栈。副手不单开一条路，避免弹出两次菜单。</p>
      */
     @Override
     public ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos,
                                            Player player, InteractionHand hand, BlockHitResult hitResult) {
-        PowerCoreInteraction.Action action = PowerCoreInteraction.decide(stack.isEmpty(), player.isSpectator());
-        if (action == PowerCoreInteraction.Action.FEED && !stack.isEmpty()
-                && level.getBlockEntity(pos) instanceof PowerCoreBlockEntity core) {
-            if (!level.isClientSide() && core.feed(stack, player)) {
-                // 物品被虚空吞噬：创造模式不扣（与原版“创造不消耗”一致，方便反复验证）。
-                if (!player.getAbilities().instabuild) {
+        if (hand != InteractionHand.MAIN_HAND) {
+            return super.useItemOn(stack, state, level, pos, player, hand, hitResult);
+        }
+        PowerCoreInteraction.Action action = interactionFor(stack, player);
+        if (action == PowerCoreInteraction.Action.FEED) {
+            if (!stack.isEmpty() && level.getBlockEntity(pos) instanceof PowerCoreBlockEntity core) {
+                if (!level.isClientSide() && core.feed(stack, player) && !player.getAbilities().instabuild) {
                     stack.shrink(1);
                 }
+                return ItemInteractionResult.SUCCESS;
             }
-            return ItemInteractionResult.SUCCESS;
         }
         if (action == PowerCoreInteraction.Action.OPEN_STATUS) {
-            // 空手：直接在这里开窗，而不是「返回 PASS 等原版回调 useWithoutItem」。
-            //
-            // 原版 ServerPlayerGameMode#useItemOn 确实会在「未消费 + 空栈」时回调
-            // useWithoutItem，但那是一条**隐式**契约（对 AE 基类的覆写行为有假设）。
-            // 这里显式处理，判定顺序就完全由 PowerCoreInteraction 决定，
-            // 不依赖基类有没有消费这个交互。useWithoutItem 仍保留同一入口作为兜底
-            // （两条路径互斥：本方法返回 SUCCESS 时原版不会回调它）。
             return openStatus(level, pos, player)
                     ? ItemInteractionResult.SUCCESS
                     : ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
         }
-        // 旁观 / 无 BE：交回 AE 基类（它仍要处理记忆卡等工具交互）。
+        // 旁观 / 潜行放置方块 / 无 BE：交回 AE 基类（工具类交互）。
         return super.useItemOn(stack, state, level, pos, player, hand, hitResult);
     }
 
     /**
-     * 空手右键：打开<b>只读</b>状态 GUI（用户裁决：「发电核心点开只能查看状态」）。
-     *
-     * <p>这是 {@link #useItemOn} 开窗分支的兜底入口：原版在「交互未被消费且空手」时会走到这里。
-     * 两条路径调用同一个 {@link #openStatus}，行为完全一致。</p>
-     *
-     * @see #openStatus(Level, BlockPos, Player)
+     * 空手右键兜底：只有判定本身就是「开状态页」时才接管，
+     * 避免把旁观者或原版潜行放置的右键顺手变成开窗。
      */
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player,
                                                BlockHitResult hit) {
+        if (interactionFor(player.getMainHandItem(), player) != PowerCoreInteraction.Action.OPEN_STATUS) {
+            return InteractionResult.PASS;
+        }
         return openStatus(level, pos, player) ? InteractionResult.SUCCESS : InteractionResult.PASS;
     }
 
     /**
      * 打开只读状态页（两条右键路径的唯一实现）。
      *
-     * <p>开窗必须发生在服务端：{@link ServerPlayer#openMenu} 才是真正的下发路径，
-     * 客户端调用 {@code Player#openMenu} 是空实现。所以这里显式先判 {@code isClientSide}
-     * 再走 {@link ServerPlayer}，不依赖那个空实现 —— 客户端只返回 {@code SUCCESS} 用于挥臂。</p>
+     * <p>开窗必须在服务端（{@link ServerPlayer#openMenu}）；客户端调用 {@code Player#openMenu} 是空实现，
+     * 所以这里显式分支，客户端只返回用于挥臂。readOnly 通过附加数据下发——客户端没有 BE，
+     * 无法自行推断这是状态页还是升级终端页，必须在
+     * {@code PowerCoreMenu(int, Inventory, FriendlyByteBuf)} 里按同样顺序读回。</p>
      *
-     * <p><b>readOnly 走 buffer 的第二个字段</b>：客户端没有 BE，无法自己推断这个菜单是
-     * 状态页还是（未来的）升级终端页。所以服务端把 {@code true} 写进附加数据，
-     * 客户端在 {@code PowerCoreMenu(int, Inventory, FriendlyByteBuf)} 里按<b>同样顺序</b>读回。
-     * 未来虚空升级终端开同一菜单时要写 {@code false}，否则会把终端也变成只读。</p>
-     *
-     * @return {@code true} = 已处理（服务端已开窗 / 客户端已挥臂）；{@code false} = 无 BE，交回原版
+     * @return {@code true} = 已处理；{@code false} = 无 BE，交回原版
      */
     private static boolean openStatus(Level level, BlockPos pos, Player player) {
         if (!(level.getBlockEntity(pos) instanceof PowerCoreBlockEntity core)) {
             return false;
         }
         if (level.isClientSide()) {
-            return true;   // 只做挥臂；开窗由服务端决定
+            return true;
         }
         if (!(player instanceof ServerPlayer serverPlayer)) {
             return false;
@@ -165,7 +181,7 @@ public class PowerCoreBlock extends AEBaseEntityBlock<PowerCoreBlockEntity> {
                         Component.translatable("gui.voidcore.power_core.status")),
                 buf -> {
                     buf.writeBlockPos(corePos);
-                    buf.writeBoolean(true);   // readOnly —— 客户端构造按同样顺序读
+                    buf.writeBoolean(true);
                 });
         return true;
     }

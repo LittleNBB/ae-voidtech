@@ -824,4 +824,122 @@ class CoreMathTest {
             return v;
         }
     }
+
+    // ---- 9. 过载基础（虚境编织环）-----------------------------------------------------
+
+    @Nested
+    @DisplayName("9. 过载基础：allowOvercap 走同一对数曲线，天花板只是千分比表示边界")
+    class OvercapFoundation {
+
+        /** 带宽足够大 + 窗口 1：让 effectiveQ 精确等于本 tick 投料量。 */
+        private VoidCoreConfig.Params wideOpen() {
+            return tuned(m -> {
+                m.bandwidthBase = 1.0E9D;
+                m.bandwidthPerLevel = 0.0D;
+                m.emaWindowTicks = 1;
+            });
+        }
+
+        @Test
+        @DisplayName("allowOvercap=false 仍是 [0,1]：天文级投料也只饱和到 C_max，不越过")
+        void disabledPathStaysClamped() {
+            VoidCoreConfig.Params p = wideOpen();
+            CoreMath.Result first = CoreMath.tick(ctx(p, 0.0D, 0), 1_000_000, 1L, false);
+            assertEquals(1.0D, first.targetContact(), D, "关闭过载时目标必须被 C_max 夹住");
+
+            CoreMath.State state = CoreMath.State.initial();
+            long t = 0L;
+            for (int i = 0; i < 2_000; i++) {
+                CoreMath.Result r = CoreMath.tick(ctxOf(p, state, 0), 1_000_000, ++t, false);
+                assertTrue(r.contact() <= 1.0D, "关闭过载时 contact 永不得越过 1，tick=" + i);
+                state = new CoreMath.State(r.contact(), r.emaRate(),
+                        r.decayStartTick(), r.decayFromContact());
+            }
+            assertEquals(1.0D, state.contact(), D, "持续天文级投料最终饱和到 1.0");
+        }
+
+        @Test
+        @DisplayName("真实持续投料 >1：目标与联系度都按 C_max·ratio 越过 1，发电仍按 100% 饱和")
+        void enabledPathSustainsAboveOne() {
+            VoidCoreConfig.Params p = wideOpen();
+            // qReference=64、logBend=10、喂 6400/tick：
+            //   ratio = ln(1+64000)/ln(1+640) ≈ 11.06664/6.46303 ≈ 1.71225
+            double expectedTarget = Math.log(1.0D + 10.0D * 6400.0D) / Math.log(1.0D + 10.0D * 64.0D);
+            assertTrue(expectedTarget > 1.0D, "前置事实：该投料量的对数比值确实越过 1");
+
+            CoreMath.State state = CoreMath.State.initial();
+            long t = 0L;
+            CoreMath.Result r = null;
+            for (int i = 0; i < 5_000; i++) {
+                r = CoreMath.tick(ctxOf(p, state, 0), 6400, ++t, true);
+                state = new CoreMath.State(r.contact(), r.emaRate(),
+                        r.decayStartTick(), r.decayFromContact());
+            }
+            assertEquals(expectedTarget, r.targetContact(), 1.0E-6D,
+                    "目标沿用原表达式 C_max·ratio，只在表示边界处才停");
+            assertEquals(expectedTarget, state.contact(), 1.0E-6D,
+                    "5000 tick 内应追到 ≈1.71225，远超 1.0");
+            // 输出侧不动：曲线仍按 clamp01 的 100% 饱和，等于 C=1 时的发电量
+            assertEquals(CoreMath.tick(ctx(p, 1.0D, 0), 0).aePerTick(), r.aePerTick(), D,
+                    "过载只改联系度数值，不提升发电曲线");
+        }
+
+        @Test
+        @DisplayName("子上限时开关完全等价：低投料下 true 与 false 逐位相同，且不越过 1")
+        void subCapIsUnchanged() {
+            VoidCoreConfig.Params p = wideOpen();
+            // Q=1 ⇒ ratio = ln(11)/ln(641) = 0.3710 < 1，属于「未到饱和点」
+            CalculationContext c = ctx(p, 0.0D, 0);
+            CoreMath.Result off = CoreMath.tick(c, 1, 1L, false);
+            CoreMath.Result on = CoreMath.tick(c, 1, 1L, true);
+            assertEquals(off, on, "未越过饱和点时，两个开关必须逐位等价");
+            assertTrue(Math.max(on.contact(), on.targetContact()) < 1.0D,
+                    "少量投料不得凭空得到过载，实际 target=" + on.targetContact());
+        }
+
+        @Test
+        @DisplayName("拆除支撑：旧的 >1 衰减起点被重置，contact 不会被钉在 1")
+        void disablingClampsStaleDecay() {
+            VoidCoreConfig.Params p = wideOpen();
+            // 上一台允许过载的核心留下 contact=2.5 / decayFrom=2.5，衰减已进行 5000/20000
+            CalculationContext stale = ctx(p, 2.5D, 0.0D, 0L, 2.5D, 0);
+            CoreMath.Result r = CoreMath.tick(stale, 0, 5_000L, false);
+            assertTrue(r.contact() <= 1.0D,
+                    "关闭过载后 contact 不得留在 1 以上，实际=" + r.contact());
+            assertEquals(1.0D, r.decayFromContact(), D,
+                    "旧的 >1 衰减起点必须被重置，否则整段旧插值把 contact 压在 1");
+
+            // 继续断料 2000 tick：必须真的下降，而不是被旧起点钉住
+            CoreMath.State state = new CoreMath.State(r.contact(), r.emaRate(),
+                    r.decayStartTick(), r.decayFromContact());
+            long t = 5_000L;
+            for (int i = 0; i < 2_000; i++) {
+                CoreMath.Result next = CoreMath.tick(ctxOf(p, state, 0), 0, ++t, false);
+                assertTrue(next.contact() <= 1.0D, "关闭过载后每 tick 都不得超过 1");
+                state = new CoreMath.State(next.contact(), next.emaRate(),
+                        next.decayStartTick(), next.decayFromContact());
+            }
+            assertTrue(state.contact() < 0.95D,
+                    "重置后的衰减必须真的往下走，实际=" + state.contact());
+        }
+
+        @Test
+        @DisplayName("持久化与千分比：损坏数据归 0，正常过载值保留，int 编码不溢出")
+        void persistedContactIsSafe() {
+            assertEquals(0.0D, CoreMath.sanitizeContact(Double.NaN), D, "NaN → 0");
+            assertEquals(0.0D, CoreMath.sanitizeContact(Double.POSITIVE_INFINITY), D, "+Inf → 0");
+            assertEquals(0.0D, CoreMath.sanitizeContact(-0.5D), D, "负数 → 0");
+            assertEquals(2.5D, CoreMath.sanitizeContact(2.5D), D, "正常过载值原样保留");
+
+            assertEquals(500, CoreMath.toContactPermille(0.5D), "0.5 → 500");
+            assertEquals(2063, CoreMath.toContactPermille(2.0625D),
+                    "2.0625 → 2062.5 → 四舍五入到 2063");
+            assertEquals(Integer.MAX_VALUE,
+                    CoreMath.toContactPermille(CoreMath.CONTACT_LIMIT),
+                    "表示上限 × 1000 恰好是 Integer.MAX_VALUE，不再加一溢出");
+            assertEquals(Integer.MAX_VALUE, CoreMath.toContactPermille(1.0E300D),
+                    "天文值被夹在表示上限，不会溢出成负数");
+            assertEquals(0, CoreMath.toContactPermille(Double.NaN), "损坏数据 → 0 千分比");
+        }
+    }
 }

@@ -1,0 +1,10 @@
+{
+  "type": "minecraft:stonecutting",
+  "ingredient": {
+    "item": "voidcore:matter_conversion_rail"
+  },
+  "result": {
+    "count": 1,
+    "id": "voidcore:matter_conversion_infill"
+  }
+}

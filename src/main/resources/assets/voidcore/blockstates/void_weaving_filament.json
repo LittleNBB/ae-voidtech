@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "axis=x": {
+      "model": "voidcore:block/void_weaving_filament",
+      "x": 90,
+      "y": 90
+    },
+    "axis=y": {
+      "model": "voidcore:block/void_weaving_filament"
+    },
+    "axis=z": {
+      "model": "voidcore:block/void_weaving_filament",
+      "x": 90
+    }
+  }
+}

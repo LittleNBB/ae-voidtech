@@ -1,6 +1,7 @@
 {
   "parent": "minecraft:item/generated",
   "textures": {
-    "layer0": "voidcore:item/void_compat_card"
+    "layer0": "ae2:item/advanced_card",
+    "layer1": "voidcore:item/void_compat_card"
   }
 }

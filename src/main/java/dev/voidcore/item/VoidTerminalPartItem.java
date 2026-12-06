@@ -4,6 +4,7 @@ import dev.voidcore.parts.VoidTerminalPart;
 import appeng.api.parts.IPartItem;
 import appeng.items.parts.PartItem;
 import java.util.List;
+import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -40,17 +41,12 @@ public class VoidTerminalPartItem extends PartItem<VoidTerminalPart> {
         super(properties, VoidTerminalPart.class, VoidTerminalPart::new);
     }
 
-    /**
-     * 悬浮提示。
-     *
-     * <p>TODO(C)：这里以后可以补一行“必须接入 ME 网络”的说明 ——
-     * 但 {@code gui.voidcore.terminal.no_network} 已经是<b>运行时</b>提示，
-     * 骨架阶段不重复写一份静态文案，避免两处措辞漂移。</p>
-     */
     @Override
     public void appendHoverText(ItemStack stack, TooltipContext context, List<Component> lines,
             TooltipFlag isAdvanced) {
         super.appendHoverText(stack, context, lines, isAdvanced);
+        lines.add(Component.translatable("item.voidcore.void_terminal.tooltip")
+                .withStyle(ChatFormatting.GRAY));
     }
 
     /** 便捷取回 Part 类型（避免调用方写 {@code IPartItem<?>} 强转）。 */

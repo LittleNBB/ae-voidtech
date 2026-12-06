@@ -18,13 +18,8 @@ import net.minecraft.resources.ResourceLocation;
  * <h2>为什么单独一个数据结构，而不是直接发 {@link UpgradeNode}</h2>
  * 用户裁决 §二.2：「本轮不要直接将 {@code UpgradeNode} 的内部实现当成网络协议。」
  *
- * <p>{@link UpgradeNode} 里有 {@code source}（运行时元数据，客户端不需要）、
- * {@code note}（调试用）、{@code enabled}（客户端只收有效节点，用不上）。
- * 把它们搬上网络只会让协议与内部模型绑死 —— 以后改内部字段就要同步改协议版本。</p>
- *
- * <p>本包只带客户端画升级树真正需要的东西：节点 id、拓扑与时代、前置、等级上限与显示文本。
- * 具体到 {@link UpgradeNode} 现在是全字段传（节点只有 9 个，几 KB），
- * 但<b>协议是一层独立的类型</b>，将来要瘦身不必动内部模型。</p>
+ * <p>本包传输客户端绘制升级树所需的节点拓扑、启用状态、时代、材料和效果等字段。
+ * 节点的 {@code source} 是服务端运行时元数据。</p>
  *
  * <h2>大小约束（用户裁决 §三.4）</h2>
  * 现在 9 个节点，整包几十 KB，远低于 Minecraft 的包上限（2 MiB）。
@@ -185,8 +180,21 @@ public record UpgradeTreeSyncPayload(
      * {@code ModdedNetworkSetupFailedPayload} 并断开连接。所以旧客户端<b>不会</b>
      * 读到错位的数据 —— 它在世界加载前就被挡在门外了。这也是本模组不需要
      * 「按版本分支解码」的原因：版本号本身就是拒绝条件。</p>
+     *
+     * <p>协议 9 在同一通道注册 {@link dev.voidcore.structure.MaterialPreviewPayload}，
+     * 并在节点的排除前置列表后同步一字节 {@code enabled}。</p>
+     *
+     * <h2>为什么升到 "10"（虚境编织环）</h2>
+     * <p>{@link dev.voidcore.menu.CoreStatus} 的数据槽<b>再</b>追加一份结构报告：
+     * 19 → 24 槽（虚境编织环 = 期望方块 + xyz + 状态 id 共 5 个槽，追加在量子链接槽之后、
+     * 连接状态槽之前 —— 既有下标一个都没动）。同一次改动里，建造目标编码从
+     * {@code 1/2} 扩到 {@code 1/2/3}，按钮 id 从 {@code 0..4} 扩到 {@code 0..6}。</p>
+     * <p>升号理由与 "8" 完全同构，但更硬：旧客户端只认 19 个槽，它会<b>忽略</b>多出来的
+     * 编织环报告 —— 界面不崩，但玩家新建成的第二个环永远显示「检测中」；
+     * 而目标编码 3 在旧客户端走的是「非 2 即球体」的兜底，于是编织环的材料清单会被
+     * 画在球体标题下。两条都是静默的语义分叉，只能靠握手期拒绝版本不一致的客户端来根治。</p>
      */
-    public static final String PROTOCOL_VERSION = "8";
+    public static final String PROTOCOL_VERSION = "10";
 
     // -----------------------------------------------------------------------
     // 单个节点的线格式
@@ -222,6 +230,7 @@ public record UpgradeTreeSyncPayload(
 
 
                     List<String> not = ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()).decode(buf);
+                    boolean enabled = buf.readBoolean();
                     // Phase 3：max_level 已删除，此处不再读（顺序见 encode 侧注释）。
                     boolean eraPresent = buf.readBoolean();
                     Integer era = eraPresent ? ByteBufCodecs.VAR_INT.decode(buf) : null;
@@ -244,7 +253,7 @@ public record UpgradeTreeSyncPayload(
                             ? asFriendly(buf).readUtf() : null;
                     return new UpgradeNode(id, layer, kind, role, pacing,
                             all, any, groups, not,
-                            costs, true, era, eraEntry, note, "builtin", effects, categoryRaw);
+                            costs, enabled, era, eraEntry, note, "builtin", effects, categoryRaw);
                 }
 
                 @Override
@@ -270,6 +279,7 @@ public record UpgradeTreeSyncPayload(
                     // layouts never agreed, and nothing showed it until real data was
                     // sent. Live client died with 'VarInt too big' on entering a world.
                     ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()).encode(buf, node.notNodes());
+                    buf.writeBoolean(node.enabled());
 
                     // Phase 3：max_level 已从线格式删除（节点一次可买）。
                     // ⚠ 必须与 UpgradeNodeCodec.STREAM_CODEC 的读写顺序**逐字节一致** ——

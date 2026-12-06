@@ -41,7 +41,7 @@ import net.minecraft.world.level.block.state.BlockState;
  * 因此离线测试能直接覆盖它的往返。</p>
  *
  * <p><b>没有有效读数时</b>（{@code core == null}，或核心的检查还没跑过）：
- * 两个报告都写 {@link CoreStatus.FormationReport#EMPTY}（状态 CHECKING、无细节），
+ * 三个报告都写 {@link CoreStatus.FormationReport#EMPTY}（状态 CHECKING、无细节），
  * 链接写 0（{@code EMPTY} = 空槽）。于是界面显示「检测中 / 等待装入」，
  * 而不是把"还没扫过"说成"未建成"、把"没同步"说成"已连接"。</p>
  */
@@ -112,11 +112,15 @@ final class CoreStatusData implements ContainerData {
         if (core == null) {
             return new CoreStatus(connection, CoreStatus.OutputMode.OFFLINE, 0, 0.0F, 0.0F, 0.0F, 0, 0);
         }
-        return new CoreStatus(connection, outputMode(core), Math.clamp(core.getContactPermille(), 0, 1000),
+        // 联系度**不再夹到 1000**：虚境编织环成型后服务端会算出 >100% 的真实值，
+        // 在这里夹取等于把已解锁的超限读数抹平（界面会永远显示 100.0%）。
+        // 越界保护交给展示层（条形填充夹 0..1，数字按像素宽裁剪）。
+        return new CoreStatus(connection, outputMode(core), core.getContactPermille(),
                 rate(core.getAePerTick()), rate(core.getEmaRate()), rate(core.getBandwidth()),
                 Math.max(0, core.getFeStored()),
                 Math.max(0, core.getFeHandler().getMaxEnergyStored()),
                 report(core.getSphereFormation()), report(core.getRingFormation()),
+                report(core.getWeavingRingFormation()),
                 quantumId(core.getQuantumLinkState()));
     }
 

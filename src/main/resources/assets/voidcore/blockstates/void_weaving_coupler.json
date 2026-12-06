@@ -1,0 +1,27 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "voidcore:block/void_weaving_coupler"
+    },
+    "facing=east": {
+      "model": "voidcore:block/void_weaving_coupler",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "voidcore:block/void_weaving_coupler",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "voidcore:block/void_weaving_coupler",
+      "y": 270
+    },
+    "facing=up": {
+      "model": "voidcore:block/void_weaving_coupler",
+      "x": 270
+    },
+    "facing=down": {
+      "model": "voidcore:block/void_weaving_coupler",
+      "x": 90
+    }
+  }
+}

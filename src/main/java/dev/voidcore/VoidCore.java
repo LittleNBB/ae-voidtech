@@ -145,6 +145,13 @@ public final class VoidCore {
             }
         });
 
+        // 发电核心的右键派发：普通右键开状态页，潜行 + 非方块物品才投料。
+        // 原版 ServerPlayerGameMode#useItemOn 在「潜行且手非空」时会整条旁路方块使用
+        // （随后走 Item#useOn = 放置），所以必须在这里把派发纠正回 useItemOn
+        // （只 setUseBlock(TRUE)，不动 useItem）。扣物品逻辑仍然只有 PowerCoreBlock#useItemOn 一份；
+        // 监听器自身限定 power_core + 主手 + 潜行 + 非方块物品，且不越过已取消或被显式 FALSE 的事件。
+        NeoForge.EVENT_BUS.addListener(dev.voidcore.block.PowerCoreBlock::onRightClickBlock);
+
         // 服务器停止时清空全部绑定：跨世界的会话绑定没有意义。
         NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) ->
                 dev.voidcore.upgrade.queue.craft.CoreAccessService.get().clearAll());

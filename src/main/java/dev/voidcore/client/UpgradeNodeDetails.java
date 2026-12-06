@@ -18,6 +18,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
 import dev.voidcore.logic.CostEntry;
+import dev.voidcore.modifier.FactorRegistry;
 import dev.voidcore.upgrade.UpgradeNode;
 import dev.voidcore.upgrade.client.TreeNodeState.NodeState;
 
@@ -29,10 +30,9 @@ import dev.voidcore.upgrade.client.TreeNodeState.NodeState;
  * 不做布局、不缓存、不写任何状态。绘制（配色、行高、图标槽、按钮、tooltip 排版）
  * 全部属于 {@code UpgradeTreeScreen} 与 {@code VoidPalette} 的职责。</p>
  *
- * <h2>三条硬约束</h2>
+ * <h2>数据来源</h2>
  * <ol>
- *   <li><b>不发明玩法文案</b>：所有可见文字都来自已有 lang key，或由节点 id / 物品名 /
- *       标签名拼出；本类不知道任何节点的机制含义，也<b>不</b>尝试描述它们。</li>
+ *   <li>显示文案来自本地化资源以及节点、物品和标签定义。</li>
  *   <li><b>不改动判定</b>：状态、前置进度、是否入队都是入参，本类只读不写；
  *       判定口径仍由 {@link TreeNodeState} 与服务端 {@code UpgradeUnlockEvaluator} 负责。</li>
  *   <li><b>不猜客户端存储</b>：材料只从节点的 {@code singleCost()} 派生，
@@ -156,6 +156,11 @@ final class UpgradeNodeDetails {
             rows.add(new Row(Component.translatable("gui.voidcore.tree.blocked.disabled"),
                     Tone.MUTED, null));
         }
+        // ModifierCollector 当前仍以固定值计算联系度上限。
+        if (node.effects().stream().anyMatch(effect -> FactorRegistry.CONTACT_CAP_BONUS.equals(effect.factorId()))) {
+            rows.add(new Row(Component.translatable("gui.voidcore.tree.effect.contact_cap_pending"),
+                    Tone.MUTED, null));
+        }
 
         // ③ 排除条件：只报**已成立**的那些 —— 未成立时它不影响任何事，列出来只会让人以为有门槛。
         //    行上带 nodeId，渲染层可以让玩家跳到那个「把门关上」的节点。
@@ -248,7 +253,8 @@ final class UpgradeNodeDetails {
                     "gui.voidcore.tree.ui.material_tag." + path, fallback.getString());
             Component caption = Component.translatable("gui.voidcore.tree.ui.material",
                     Component.translatable("gui.voidcore.tree.ui.tag", tagName), count);
-            return new Material(tagSampleIcon(cost), caption, Component.literal("#" + tagId));
+            Component tip = Component.translatable("gui.voidcore.tree.ui.material_tag_tip", "#" + tagId);
+            return new Material(tagSampleIcon(cost), caption, tip);
         }
 
         ResourceLocation itemId = cost.item();

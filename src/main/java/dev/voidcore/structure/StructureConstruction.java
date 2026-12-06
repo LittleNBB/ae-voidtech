@@ -1,7 +1,10 @@
 package dev.voidcore.structure;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.function.BooleanSupplier;
 
 import org.jetbrains.annotations.Nullable;
@@ -14,10 +17,14 @@ import appeng.api.storage.MEStorage;
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
@@ -48,7 +55,20 @@ public final class StructureConstruction {
     /** 建造目标。序数不进线格式（菜单用 1/2 显式编码）。 */
     public enum Target {
         SPHERE,
-        RING
+        RING,
+        /** 虚境编织环：第二个环，与 {@link #RING} 共用球心与配向。 */
+        WEAVING_RING;
+
+        /**
+         * 该目标是否是「环」——即以球体成型为前置、并使用球体配向的那一类。
+         *
+         * <p>抽成一个方法而不是在每个判定点写 {@code target == RING || target == WEAVING_RING}：
+         * 环的前提只有一处定义，将来再加环也不会漏掉某一条检查（漏掉的表现是
+         * 「球体被拆了编织环却继续搭」，很难看出来）。</p>
+         */
+        public boolean isRing() {
+            return this != SPHERE;
+        }
     }
 
     /** 建造状态。{@code IDLE} 之外的所有值都表示「此刻没有在放置」。 */
@@ -79,6 +99,34 @@ public final class StructureConstruction {
      */
     public record Progress(@Nullable Target target, Phase phase, int completed, int total,
                            @Nullable BlockPos position, @Nullable BlockState expected) {
+    }
+
+    /** 剩余格位对一种物品的需求量与缺口。创造模式的缺口为 0。 */
+    public record Material(Item item, int required, int missing) {
+        public Material {
+            Objects.requireNonNull(item, "item");
+            if (required <= 0 || missing < 0 || missing > required) {
+                throw new IllegalArgumentException("材料需求或缺口超出范围");
+            }
+        }
+    }
+
+    /**
+     * 绑定核心的材料预检快照。{@link Phase#IDLE} 带剩余材料，{@link Phase#COMPLETE}
+     * 表示已经齐全，其余相位带首个可定位的障碍。
+     */
+    public record MaterialPreview(Target target, Phase phase, BlockPos corePos,
+                                  ResourceLocation dimension, int completed, int total,
+                                  @Nullable BlockPos position, @Nullable BlockState expected,
+                                  List<Material> materials) {
+
+        public MaterialPreview {
+            Objects.requireNonNull(target, "target");
+            Objects.requireNonNull(phase, "phase");
+            Objects.requireNonNull(corePos, "corePos");
+            Objects.requireNonNull(dimension, "dimension");
+            materials = List.copyOf(materials);
+        }
     }
 
     /** 每 tick 最多放置的格位数。 */
@@ -131,24 +179,109 @@ public final class StructureConstruction {
             // 一核一作业：重复点击是空操作，绝不打断正在进行的那个作业。
             return;
         }
+        // 预检：时代 / 权限 / 环前提 / 玩家在内 / 区块 / 挡路，全部只读。
+        Preflight preflight = preflight(player, target);
+        if (preflight.blocked()) {
+            fail(target, preflight.blockPhase(), preflight.completed(), preflight.total(),
+                    preflight.blocker());
+            return;
+        }
+        if (preflight.missing().isEmpty()) {
+            // 一次都没放就已经齐全：直接 COMPLETE，不建作业。
+            this.progress = new Progress(target, Phase.COMPLETE,
+                    preflight.total(), preflight.total(), null, null);
+            return;
+        }
+        this.job = new Job(target, preflight.blueprint(), preflight.rotation(), player,
+                stillAuthorized, preflight.missing(), preflight.completed(), preflight.total());
+        this.progress = new Progress(target, Phase.RUNNING,
+                preflight.completed(), preflight.total(), null, null);
+    }
+
+    /**
+     * 只读预演：如果现在开工会花掉哪些材料、还差多少。
+     *
+     * <p><b>它不碰任何状态</b>：不创建 / 不取消作业、不改 {@link #progress}、
+     * 不动背包与世界、不加载区块。所有判定都走 {@link #preflight} —— 与
+     * {@link #start} 同一份逻辑，所以「预览说能建」与「开工真的能建」不会给出两个答案。</p>
+     *
+     * <p><b>不代替开工时的检查</b>：{@code start} 与 {@code tick} 仍然各自独立做完整校验
+     * 与退料 —— 预览只是让玩家提前看到代价，绝不是授权或缓存决策。</p>
+     *
+     * @param player 发起预演的玩家（创造模式免料）
+     * @param target 预演目标
+     * @return 永远非 {@code null}；失败时 {@code phase} 是既有失败原因之一，
+     *         {@code materials} 允许为空表
+     */
+    public MaterialPreview preview(ServerPlayer player, Target target) {
+        ServerLevel level = serverLevel();
+        BlockPos corePos = this.core.getBlockPos();
+        // 维度取核心所在维度；核心没有世界时退回 Overworld 只为让记录可构造 ——
+        // 那种情况下面 preflight 必然先返回 DENIED，不会有人拿它当真。
+        ResourceLocation dimension = level != null
+                ? level.dimension().location()
+                : Level.OVERWORLD.location();
+        if (player == null || target == null) {
+            return new MaterialPreview(Target.SPHERE, Phase.DENIED, corePos, dimension,
+                    0, 0, null, null, List.of());
+        }
+        Preflight preflight = preflight(player, target);
+        if (preflight.blocked()) {
+            return new MaterialPreview(target, preflight.blockPhase(), corePos, dimension,
+                    preflight.completed(), preflight.total(),
+                    preflight.blocker() == null ? null : preflight.blocker().position(),
+                    preflight.blocker() == null ? null : preflight.blocker().expected(),
+                    List.of());
+        }
+        if (preflight.missing().isEmpty()) {
+            // 一格都不缺：与 start 直接判 COMPLETE 是同一结论，没有材料要报。
+            return new MaterialPreview(target, Phase.COMPLETE, corePos, dimension,
+                    preflight.total(), preflight.total(), null, null, List.of());
+        }
+        MaterialPlan plan = planMaterials(player, preflight.missing());
+        if (plan.noItemAt() != null) {
+            // 有方块没有对应物品 —— 与 withdraw 的结论一致：那一格永远扣不到料。
+            // 保守地按挡路上报，绝不假装它「材料够」。
+            StructureBlueprint.Placement gap = plan.noItemAt();
+            return new MaterialPreview(target, Phase.NO_MATERIAL, corePos, dimension,
+                    preflight.completed(), preflight.total(), gap.position(), gap.expected(),
+                    List.of());
+        }
+        return new MaterialPreview(target, Phase.IDLE, corePos, dimension,
+                preflight.completed(), preflight.total(), null, null, plan.materials());
+    }
+
+    /**
+     * 开工与预演共用的<b>只读</b>预检。
+     *
+     * <h2>为什么不许两份逻辑</h2>
+     * <p>「能不能建」与「要花多少」必须基于同一份结论：若预览自己再走一遍判定，
+     * 迟早出现「预览说能建、开工却说被挡住」。所以判定收在这里，两个入口都调它。</p>
+     *
+     * <p><b>它仍然只是预检</b>：{@code start} 拿到结论后照旧建作业，{@code tick} 每 tick
+     * 仍独立复查绑定 / 区块 / 玩家占位 / 权限并按需退料 —— 预检通过不等于后续一定成功。</p>
+     *
+     * <p>顺序是刻意的：时代 → 权限 → 环前提 → 玩家在内 → 区块 → 逐格扫。
+     * 便宜的判定排在昂贵的扫描之前，且区块预检必须在读方块之前（读未加载区块会触发同步加载）。</p>
+     *
+     * @return 永远非 {@code null}；{@link Preflight#blocked()} 为 {@code true} 时
+     *         {@code blockPhase} 就是对外要报的失败原因
+     */
+    private Preflight preflight(ServerPlayer player, Target target) {
         ServerLevel level = serverLevel();
         if (level == null) {
-            fail(target, Phase.DENIED, 0, 0, null);
-            return;
+            return Preflight.blocked(Phase.DENIED, 0, 0, null);
         }
         // 时代门禁：时代Ⅱ 之前连蓝图都不查。
         if (this.core.currentEraRank() < MIN_ERA_RANK) {
-            fail(target, Phase.LOCKED, 0, 0, null);
-            return;
+            return Preflight.blocked(Phase.LOCKED, 0, 0, null);
         }
         if (!isUsableOwner(player)) {
-            fail(target, Phase.DENIED, 0, 0, null);
-            return;
+            return Preflight.blocked(Phase.DENIED, 0, 0, null);
         }
         // 环以球体为前提；配向沿用核心记录的那一个（还没建造记录时是 NONE）。
-        if (target == Target.RING && !sphereFormed()) {
-            fail(target, Phase.NEEDS_SPHERE, 0, 0, null);
-            return;
+        if (target.isRing() && !sphereFormed()) {
+            return Preflight.blocked(Phase.NEEDS_SPHERE, 0, 0, null);
         }
         Rotation rotation = this.core.getSphereRotation();
         if (rotation == null) {
@@ -159,18 +292,15 @@ public final class StructureConstruction {
 
         // 半径内有人时一律不建：球体会把人封在里面（发起者自己在里面也走这条）。
         if (anyPlayerInside(level, Vec3.atCenterOf(corePos))) {
-            fail(target, Phase.PLAYERS_INSIDE, 0, 0, null);
-            return;
+            return Preflight.blocked(Phase.PLAYERS_INSIDE, 0, 0, null);
         }
         // 区块预检在扫描之前：只读已加载区块，不加载、不申请票据。
         if (!blueprint.chunksLoaded(level, corePos, rotation)) {
-            fail(target, Phase.CHUNKS_UNLOADED, 0, 0, null);
-            return;
+            return Preflight.blocked(Phase.CHUNKS_UNLOADED, 0, 0, null);
         }
         List<StructureBlueprint.Placement> placements = blueprint.placements(level, corePos, rotation);
         if (placements.isEmpty()) {
-            fail(target, Phase.BLUEPRINT_UNAVAILABLE, 0, 0, null);
-            return;
+            return Preflight.blocked(Phase.BLUEPRINT_UNAVAILABLE, 0, 0, null);
         }
 
         // 完整预检：只读世界，世界一格都不改。作业表只装「缺的」格位，
@@ -185,30 +315,127 @@ public final class StructureConstruction {
                 completed++;
                 continue;
             }
+            if (placement.decorative() && !live.isAir()) {
+                // 可选装饰格位：玩家已经在那儿放了任何方块 → 一律算「完成」，绝不覆盖、绝不改。
+                // 这条必须在 OBSTRUCTED 判定**之前**：装饰格的语义是「补缺口」，不是「必须是我这个方块」，
+                // 玩家用别的方块填了那条缝，视觉目的已经达到。
+                completed++;
+                continue;
+            }
             if (!level.isInWorldBounds(placement.position())) {
-                fail(target, Phase.OBSTRUCTED, completed, total, placement);
-                return;
+                return Preflight.blocked(Phase.OBSTRUCTED, completed, total, placement);
             }
             if (!level.mayInteract(player, placement.position())) {
-                fail(target, Phase.DENIED, completed, total, placement);
-                return;
+                return Preflight.blocked(Phase.DENIED, completed, total, placement);
             }
             if (!live.isAir()) {
                 // 只接受空气格位：非空气又不匹配 = 挡路，绝不覆盖别人的方块。
-                fail(target, Phase.OBSTRUCTED, completed, total, placement);
-                return;
+                return Preflight.blocked(Phase.OBSTRUCTED, completed, total, placement);
             }
             missing.add(placement);
         }
-
-        if (missing.isEmpty()) {
-            // 一次都没放就已经齐全：直接 COMPLETE，不建作业。
-            this.progress = new Progress(target, Phase.COMPLETE, total, total, null, null);
-            return;
-        }
-        this.job = new Job(target, blueprint, rotation, player, stillAuthorized, missing, completed, total);
-        this.progress = new Progress(target, Phase.RUNNING, completed, total, null, null);
+        return new Preflight(null, completed, total, missing, null, blueprint, rotation);
     }
+
+    /**
+     * 预检结论。
+     *
+     * <p>{@code blockPhase != null} = 被挡住；否则 {@code missing} 是仍需放置的格位表
+     * （顺序与蓝图一致，<b>不排序</b>），{@code completed} 是开工前就符合的格位数。</p>
+     */
+    private record Preflight(@Nullable Phase blockPhase, int completed, int total,
+                             List<StructureBlueprint.Placement> missing,
+                             @Nullable StructureBlueprint.Placement blocker,
+                             @Nullable StructureBlueprint blueprint,
+                             @Nullable Rotation rotation) {
+
+        static Preflight blocked(Phase phase, int completed, int total,
+                                 @Nullable StructureBlueprint.Placement at) {
+            return new Preflight(phase, completed, total, List.of(), at, null, null);
+        }
+
+        boolean blocked() {
+            return blockPhase != null;
+        }
+    }
+
+    /**
+     * 材料计划：每个物品要几个、还差几个。
+     *
+     * <p>{@code noItemAt} 非 {@code null} 表示遇到了没有对应物品的方块 —— 那时整份数字都不可信，
+     * 调用方按「扣不到料」处理。</p>
+     */
+    private record MaterialPlan(List<Material> materials,
+                                @Nullable StructureBlueprint.Placement noItemAt) {
+    }
+
+    /**
+     * 按<b>格位遍历顺序</b>聚合材料需求，再逐项算缺口。
+     *
+     * <h2>顺序为什么不排序</h2>
+     * <p>清单用 {@link LinkedHashMap} 按「首次遇到的物品」排序 —— 也就是蓝图自己的
+     * y→x→z 顺序。对材料清单再排一次序会让界面里的行序与「第一处障碍」的坐标脱节，
+     * 玩家按清单找缺口时就对不上位置。稳定由插入顺序保证，不依赖任何排序规则。</p>
+     *
+     * <h2>可用量 = 背包 + ME</h2>
+     * <p>建造的扣料通道是<b>逐格混用</b>的（{@link #withdraw} 先试 ME、再试背包），
+     * 所以这里的可用量是两者<b>相加</b>；升级支付那边是「取较高的一条」，两者不同不是笔误。</p>
+     */
+    private MaterialPlan planMaterials(ServerPlayer player, List<StructureBlueprint.Placement> missing) {
+        boolean creative = player.getAbilities().instabuild;
+        Map<Item, Integer> required = new LinkedHashMap<>();
+        for (StructureBlueprint.Placement placement : missing) {
+            Item item = placement.expected().getBlock().asItem();
+            if (item == Items.AIR) {
+                // 方块没有对应物品：无法计价，按「扣不到料」上报（与 withdraw 同结论）。
+                return new MaterialPlan(List.of(), placement);
+            }
+            required.merge(item, 1, Integer::sum);
+        }
+        List<Material> materials = new ArrayList<>(required.size());
+        for (Map.Entry<Item, Integer> entry : required.entrySet()) {
+            Item item = entry.getKey();
+            int need = entry.getValue();
+            // 创造模式：材料不用凑，但「这一下要动多少方块」照实报。
+            int gap = creative ? 0 : missingAmount(player, item, need);
+            materials.add(new Material(item, need, gap));
+        }
+        return new MaterialPlan(List.copyOf(materials), null);
+    }
+
+    /**
+     * 还差多少个：背包主区（0..35，与 {@link #withdraw} 同一范围）加上 ME 里可提取的量。
+     *
+     * <p><b>只问「需求没被背包满足的那一段」</b>：先算背包里有多少，再把差额拿去问 ME，
+     * 所以既不会「接受超过需求」的返回，也不会让 ME 的数字把已经够了的项撑大。</p>
+     *
+     * <p>ME 侧与 {@link #withdraw} 用<b>同一个键</b>（{@code AEItemKey.of(单位栈)}）、
+     * <b>同一个来源</b>（{@code IActionSource.ofPlayer}）、并且只
+     * {@link Actionable#SIMULATE} —— 预览绝不真的扣走任何东西。</p>
+     */
+    private int missingAmount(ServerPlayer player, Item item, int need) {
+        long fromInventory = 0L;
+        Inventory inventory = player.getInventory();
+        for (int slot = 0; slot < Inventory.INVENTORY_SIZE; slot++) {
+            ItemStack stack = inventory.getItem(slot);
+            if (!stack.isEmpty() && stack.is(item)) {
+                fromInventory += stack.getCount();
+            }
+        }
+        if (fromInventory >= need) {
+            return 0;   // 背包就够：连 ME 都不用问
+        }
+        long remaining = need - fromInventory;
+        AEItemKey key = AEItemKey.of(new ItemStack(item, 1));
+        MEStorage storage = meStorage();
+        if (key != null && storage != null) {
+            long extractable = storage.extract(key, remaining, Actionable.SIMULATE,
+                    IActionSource.ofPlayer(player));
+            remaining -= Math.max(0L, extractable);
+        }
+        return (int) Math.max(0L, remaining);
+    }
+
 
     /** 每 tick 由核心驱动一次。 */
     public void tick() {
@@ -227,13 +454,13 @@ public final class StructureConstruction {
             return;
         }
         // 环的配向来自球体：球体一失去成型（拆了一块 / 失载），环必须立刻停。
-        if (job.target == Target.RING && !sphereFormed()) {
+        if (job.target.isRing() && !sphereFormed()) {
             pause(job, Phase.NEEDS_SPHERE, null);
             return;
         }
         // 配向也是环的前提：球体还在、但重新判定出了另一个规范配向（玩家重搭了球体）时，
         // 本作业用的是旧配向，继续放下去只会得到一个错位的环。
-        if (job.target == Target.RING && this.core.getSphereRotation() != job.rotation) {
+        if (job.target.isRing() && this.core.getSphereRotation() != job.rotation) {
             pause(job, Phase.NEEDS_SPHERE, null);
             return;
         }
@@ -264,6 +491,12 @@ public final class StructureConstruction {
             BlockState live = level.getBlockState(pos);
             if (matches(live, expected)) {
                 // 别人已经补好了：跳过、不扣料、只计一次进度。
+                job.completed++;
+                job.next++;
+                continue;
+            }
+            if (placement.decorative() && !live.isAir()) {
+                // 可选装饰格位已被玩家用任何方块填上：算完成、不扣料、绝不覆盖。
                 job.completed++;
                 job.next++;
                 continue;
@@ -529,9 +762,11 @@ public final class StructureConstruction {
     }
 
     private static StructureBlueprint blueprintOf(Target target) {
-        return target == Target.SPHERE
-                ? StructureBlueprint.CENTRAL_SPHERE
-                : StructureBlueprint.MATTER_CONVERSION_RING;
+        return switch (target) {
+            case SPHERE -> StructureBlueprint.CENTRAL_SPHERE;
+            case RING -> StructureBlueprint.MATTER_CONVERSION_RING;
+            case WEAVING_RING -> StructureBlueprint.VOID_WEAVING_RING;
+        };
     }
 
     /** 只比身份与朝向（{@code FACING} / {@code AXIS}）：球体方块没有这两类属性。 */

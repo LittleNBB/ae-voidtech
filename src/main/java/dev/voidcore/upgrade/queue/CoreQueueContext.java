@@ -6,10 +6,10 @@ import java.util.List;
 import org.jetbrains.annotations.Nullable;
 
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
 
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
 import dev.voidcore.logic.NodeIds;
+import dev.voidcore.logic.PaymentPlan;
 import dev.voidcore.logic.Payments;
 import dev.voidcore.logic.Upgrade;
 import dev.voidcore.logic.UpgradeCost;
@@ -311,6 +311,13 @@ public final class CoreQueueContext implements QueueContext {
      * 「没人付钱」绝不等于「免费」。这条同时兜住了 {@code guy} 全为空的异常数据 ——
      * 那种数据若被当成够付，执行时 {@code pay} 会失败，而队列会陷入
      * 「每轮都尝试执行、每轮都失败」的空转。</p>
+     *
+     * <p><b>创造模式的旁路必须在这里也成立</b>：{@link Payments#pay} 对
+     * {@code abilities.instabuild} 直接返回成功、不扣任何东西，所以「材料够不够」这个问题
+     * 对创造模式玩家没有意义。少了这条旁路，创造模式玩家在队列面板上会看到
+     * 「材料不足」并永远卡在那里 —— 而手动点击购买却能成功，两个入口给出相反答案。
+     * 判定与 {@link Payments#canPayFromMe} / {@link Payments#canPayFromInventory}
+     * 里的 {@code instabuild} 检查完全一致。</p>
      */
     @Override
     public boolean canAffordNow(String nodeId) {
@@ -321,14 +328,19 @@ public final class CoreQueueContext implements QueueContext {
         if (cost == null) {
             return false;   // 成本表缺失 / 已满级 / 节点不存在
         }
-        if (cost.unusable()) {
-            return false;   // 标签展不开 → 买不了（绝不是免费）
-        }
         if (cost.isEmpty()) {
             return true;    // 真正的免费节点（纯前置 / 解锁类）
         }
-        return Payments.canPayFromMe(this.payer, this.core, cost)
-                || Payments.canPayFromInventory(this.payer, cost);
+        // 创造模式：与 pay 一致，材料视为无限（绝不因为没有库存而报「材料不足」）。
+        if (this.payer.getAbilities().instabuild) {
+            return true;
+        }
+        PaymentPlan.Result fromMe = Payments.planForMe(this.payer, this.core, cost);
+        if (fromMe != null && fromMe.complete()) {
+            return true;    // ME 通道能独立付清
+        }
+        PaymentPlan.Result fromInv = Payments.planForInventory(this.payer, cost);
+        return fromInv != null && fromInv.complete();
     }
 
     /**
@@ -337,11 +349,13 @@ public final class CoreQueueContext implements QueueContext {
      * <p>只在 {@link #canAffordNow} 返回 {@code false} 之后才被问到，所以可以写得重一点。</p>
      *
      * <p><b>为什么按「最好的那条通道」算缺口而不是相加</b>：见类注释。
-     * 具体做法是：先看 ME 能出多少，再看背包能出多少，<b>取二者中较高的一项</b>
-     * 作为「这个物品能凑到多少」，差额就是缺口。</p>
+     * {@link Payments#pay} 的两条通道都是整单成功的，所以这里先各算一份
+     * {@link PaymentPlan.Result}，<b>只取总缺口更小的那一条</b>来报告 ——
+     * 绝不把两条通道的「各自最大值」拼在一起，那会报出一份两条通道都没法交付的清单。</p>
      *
-     * <p>返回的每一项都是<b>具体物品</b>（{@link UpgradeCost#items()} 已完成标签展开与按物品聚合），
-     * 队列不自己重新解释 tag。</p>
+     * <p><b>标签口径</b>：缺口由 {@link UpgradeCost#needs()} 决定 ——
+     * 一个标签的多个成员是<b>候选</b>，合计凑够总数即无缺口；
+     * 余额缺口的代表物品取该需求的第一个候选（{@code items()} 的展开顺序）。</p>
      */
     @Override
     public List<ItemRequirement> missingFor(String nodeId) {
@@ -349,28 +363,37 @@ public final class CoreQueueContext implements QueueContext {
             return List.of();   // 没人在线：没有可报告的「材料缺口」，由 globalPause 说明原因
         }
         UpgradeCost cost = costOf(nodeId);
-        if (cost == null || cost.unusable()) {
+        if (cost == null) {
             return List.of();
         }
-        List<ItemRequirement> gaps = new ArrayList<>();
-        for (ItemStack need : cost.items()) {
-            if (need == null || need.isEmpty()) {
-                continue;
-            }
-            long required = need.getCount();
-            long fromMe = Payments.meAmountOf(this.payer, this.core, need);
-            long fromInv = Payments.inventoryAmountOf(this.payer, need);
-            // 任一通道能独立付清 → 这一项没有缺口。
-            // 取 max 而不是相加：两条通道不能混合支付（见类注释）。
-            long best = Math.max(fromMe, fromInv);
-            long missing = required - best;
-            if (missing > 0L) {
-                String itemId = net.minecraft.core.registries.BuiltInRegistries.ITEM
-                        .getKey(need.getItem()).toString();
-                gaps.add(new ItemRequirement(itemId, missing));
-            }
+        PaymentPlan.Result fromMe = Payments.planForMe(this.payer, this.core, cost);
+        PaymentPlan.Result fromInv = Payments.planForInventory(this.payer, cost);
+        PaymentPlan.Result chosen = pickChannel(fromMe, fromInv);
+        if (chosen == null) {
+            return List.of();   // 两条通道都不可用（未接网且成本不可解析）
+        }
+        List<ItemRequirement> gaps = new ArrayList<>(chosen.shortfalls().size());
+        for (PaymentPlan.Shortfall gap : chosen.shortfalls()) {
+            gaps.add(new ItemRequirement(gap.itemId(), gap.amount()));
         }
         return List.copyOf(gaps);
+    }
+
+    /**
+     * 选报告缺口的通道：总缺口最小者，<b>平手时 ME 优先</b>（与 {@code pay} 的通道顺序一致）。
+     *
+     * <p>某个通道不可用（{@code null}）时用另一条；两条都不可用返回 {@code null}。</p>
+     */
+    @Nullable
+    private static PaymentPlan.Result pickChannel(@Nullable PaymentPlan.Result fromMe,
+                                                  @Nullable PaymentPlan.Result fromInv) {
+        if (fromMe == null) {
+            return fromInv;
+        }
+        if (fromInv == null) {
+            return fromMe;
+        }
+        return fromInv.deficitTotal() < fromMe.deficitTotal() ? fromInv : fromMe;
     }
 
     /**

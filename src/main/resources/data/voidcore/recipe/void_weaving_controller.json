@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "voidcore:matter_conversion_controller"
+    },
+    {
+      "item": "voidcore:void_weaving_filament"
+    }
+  ],
+  "result": {
+    "count": 1,
+    "id": "voidcore:void_weaving_controller"
+  }
+}

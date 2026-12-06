@@ -5,15 +5,21 @@ import java.util.function.IntUnaryOperator;
 /**
  * 两个界面共用的核心读数块 —— <b>纯 JDK，零 MC 依赖</b>（test 源集没有 MC 类，槽位往返必须能离线验证）。
  *
- * <h2>线格式（固定 19 槽）</h2>
+ * <h2>线格式（固定 24 槽）</h2>
  * <pre>
  *  0 输出模式   1 联系度‰   2 AE/t   3 EMA 实际/t   4 上限/t
  *  5 FE 存量    6 FE 容量
  *  7 .. 11      中央球体结构报告（期望方块 state id / 世界 x / y / z / FormationState id）
  * 12 .. 16      物质转换环结构报告（同构）
  * 17            量子链接状态（QuantumLinkState id）
- * 18            连接状态（永远最后）
+ * 18 .. 22      虚境编织环结构报告（同构）
+ * 23            连接状态（永远最后）
  * </pre>
+ *
+ * <p><b>为什么编织环的报告排在量子链接之后</b>：量子链接本来占 17，而 17 是「读数块里
+ * 最后一条与结构无关的指标」。把新报告插在 16 与 17 之间会平移量子链接槽，
+ * 而量子链接槽被核心面板的 QES 行与多份离线测试按绝对下标引用；
+ * 追加在末尾既不移动任何既有下标，也让「连接状态永远最后」这条不变量继续成立。</p>
  *
  * <p>连接状态<b>放在最后</b>：读数都是它的附加信息，客户端应当「先备好读数、最后确认是否可信」；
  * 若它在前，中间态会短暂显示「在线 + 全 0」。FE 用完整 32 位整型（NeoForge 的
@@ -43,10 +49,11 @@ import java.util.function.IntUnaryOperator;
  */
 public record CoreStatus(Connection connection, OutputMode mode, int contactPermille, float aePerTick,
                          float actualPerTick, float limitPerTick, int storedFe, int capacityFe,
-                         FormationReport sphere, FormationReport ring, int quantumLinkState) {
+                         FormationReport sphere, FormationReport ring, FormationReport weavingRing,
+                         int quantumLinkState) {
 
     /** 槽数（客户端与服务端必须同长）。 */
-    public static final int DATA_COUNT = 19;
+    public static final int DATA_COUNT = 24;
 
     /** 连接状态槽 = 最后一位。 */
     public static final int CONNECTION_SLOT = DATA_COUNT - 1;
@@ -62,6 +69,9 @@ public record CoreStatus(Connection connection, OutputMode mode, int contactPerm
 
     /** 量子链接状态槽（在连接状态之前一位）。 */
     public static final int QUANTUM_SLOT = RING_SLOT + REPORT_SLOTS;
+
+    /** 虚境编织环报告的起始槽（追加在量子链接槽之后，不动任何既有下标）。 */
+    public static final int WEAVING_RING_SLOT = QUANTUM_SLOT + 1;
 
     /**
      * 一次结构检查的线格式快照。
@@ -155,15 +165,15 @@ public record CoreStatus(Connection connection, OutputMode mode, int contactPerm
     /**
      * 旧的 8 参构造（读数只有 8 槽那一版）—— <b>保留成便捷重载</b>。
      *
-     * <p>它的语义是「这次读不到任何结构 / 量子信息」：两个报告都是
+     * <p>它的语义是「这次读不到任何结构 / 量子信息」：三个报告都是
      * {@link FormationReport#EMPTY}（CHECKING）、量子链接 0（空槽）。这让所有
-     * 「只关心产能与 FE」的既有代码与离线测试不必多传 11 个实参，
+     * 「只关心产能与 FE」的既有代码与离线测试不必多传 12 个实参，
      * 也让「结构信息暂缺」有一个不会说谎的默认值。</p>
      */
     public CoreStatus(Connection connection, OutputMode mode, int contactPermille, float aePerTick,
                       float actualPerTick, float limitPerTick, int storedFe, int capacityFe) {
         this(connection, mode, contactPermille, aePerTick, actualPerTick, limitPerTick, storedFe,
-                capacityFe, FormationReport.EMPTY, FormationReport.EMPTY, 0);
+                capacityFe, FormationReport.EMPTY, FormationReport.EMPTY, FormationReport.EMPTY, 0);
     }
 
     /** 全 0 + SYNCING：与客户端未同步的 {@code int[]} 完全等价。 */
@@ -178,6 +188,7 @@ public record CoreStatus(Connection connection, OutputMode mode, int contactPerm
                 Float.intBitsToFloat(data.applyAsInt(2)), Float.intBitsToFloat(data.applyAsInt(3)),
                 Float.intBitsToFloat(data.applyAsInt(4)), data.applyAsInt(5), data.applyAsInt(6),
                 readReport(data, SPHERE_SLOT), readReport(data, RING_SLOT),
+                readReport(data, WEAVING_RING_SLOT),
                 data.applyAsInt(QUANTUM_SLOT));
     }
 
@@ -203,13 +214,16 @@ public record CoreStatus(Connection connection, OutputMode mode, int contactPerm
         };
     }
 
-    /** 两个结构报告摊平的槽（{@link #SPHERE_SLOT} 起 10 个）。 */
+    /** 三个结构报告摊平的槽（{@link #SPHERE_SLOT} 起 15 个，中间夹着量子链接槽）。 */
     private int reportDataAt(int index) {
         if (index >= SPHERE_SLOT && index < SPHERE_SLOT + REPORT_SLOTS) {
             return this.sphere.at(index - SPHERE_SLOT);
         }
         if (index >= RING_SLOT && index < RING_SLOT + REPORT_SLOTS) {
             return this.ring.at(index - RING_SLOT);
+        }
+        if (index >= WEAVING_RING_SLOT && index < WEAVING_RING_SLOT + REPORT_SLOTS) {
+            return this.weavingRing.at(index - WEAVING_RING_SLOT);
         }
         throw new IndexOutOfBoundsException(index);
     }

@@ -192,10 +192,8 @@ public interface QueueContext {
      * <p>只在 {@link #canAffordNow} 返回 {@code false} 之后才被问到（见类注释「调用顺序与成本」），
      * 所以实现方可以把它写成相对重的实现（展开成本表、逐项模拟抽取），不必担心热路径。</p>
      *
-     * <p><b>返回的每一项都必须是「具体物品」而不是标签</b>：标签展开由
-     * {@code UpgradeCost#items()} 完成，每个 tag 成员各占一项。队列不自己重新解释 tag ——
-     * 理由见 {@link ItemRequirement} 类注释（tag 的绑定时机是个坑，且 AE2 的合成单
-     * 必须落到具体物品上）。</p>
+     * <p>返回具体物品的缺口。标签成本由支付计划汇总匹配物品的数量，
+     * 并用一个有效成员表示剩余缺口。</p>
      *
      * <p><b>不要返回 {@code null}</b>：没有缺口就返回空列表。返回 {@code null} 会让
      * {@link QueuePlanner} 的决策阶段在 {@code stream()} 上抛 NPE，而那个 NPE 的堆栈

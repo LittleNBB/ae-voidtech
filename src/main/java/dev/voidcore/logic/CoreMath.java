@@ -67,6 +67,15 @@ public final class CoreMath {
     /** 数值容差，避免除以 0（{@code speedRatio} 的分母）。 */
     public static final double EPS = 1.0E-9D;
 
+    /**
+     * 联系度的表示上限：菜单用 int 千分比编码联系度，{@code 2147483.647 × 1000}
+     * 恰好不超过 {@link Integer#MAX_VALUE}。
+     *
+     * <p><b>这是表示边界，不是玩法上限</b>：过载能到多少由输入量与对数曲线决定，
+     * 本常量只保证「存得下、转得出千分比」。</p>
+     */
+    public static final double CONTACT_LIMIT = Integer.MAX_VALUE / 1000.0D;
+
     private CoreMath() {
     }
 
@@ -139,6 +148,22 @@ public final class CoreMath {
      */
     public static Result tick(CalculationContext ctx, double consumedThisTick,
                               long currentTick) {
+        return tick(ctx, consumedThisTick, currentTick, false);
+    }
+
+    /**
+     * 每 server tick 推进一次（含过载开关）。
+     *
+     * <p>{@code allowOvercap=false} 与旧行为逐位一致：联系度恒在 [0,1]，且把上一台
+     * 允许过载的核心留下的 {@code >1} 衰减起点夹回 1，避免拆除后仍被旧插值压在 1。</p>
+     *
+     * <p>{@code allowOvercap=true} 时联系度可越过当前饱和点继续按 {@code C_max·ratio}
+     * 增长，上限只受 {@link #CONTACT_LIMIT}（千分比表示边界）约束；发电曲线仍按 100% 饱和。</p>
+     *
+     * @param allowOvercap 是否允许联系度超过当前饱和点
+     */
+    public static Result tick(CalculationContext ctx, double consumedThisTick,
+                              long currentTick, boolean allowOvercap) {
         // ---- 1. 吞吐上限与本 tick 有效输入 -------------------------------------------------
         double bandwidthPerTick = ctx.bandwidth();
         // 用 double 而不是 int：后期吞吐可到百万级，int 会溢出（用户已说明实际游玩量级）。
@@ -181,28 +206,41 @@ public final class CoreMath {
         // ---- 3. 有效输入 = min(平滑后的供料速度, 吞吐速率) -----------------------------------
         // 这里用「摊销速率」（batch/interval）而不是 batch 本身：
         // 带宽的语义是「长期处理能力」，不是「一次能吃多少」。
+        // 过载不改带宽语义：过载说的是「超过联系度饱和点」，不是「无限吃料」。
         double effectiveQ = Math.min(emaRate, bandwidthPerTick);
 
         // ---- 4. 阶段①：输入吞吐 → 目标联系度（对数映射）------------------------------------
-        double targetContact = contactTarget(effectiveQ, ctx);
+        double targetContact = contactTarget(effectiveQ, ctx, allowOvercap);
 
         // ---- 5. 阶段②：当前联系度追随目标 --------------------------------------------------
         double contact;
         long decayStart = ctx.decayStartTick();
         double decayFrom = ctx.decayFromContact();
+        double currentContact = ctx.currentContact();
+        if (!allowOvercap && (currentContact > 1.0D || decayFrom > 1.0D)) {
+            // 旧行为路径：过载遗留的 >1 状态必须夹回 1，并重置衰减原点，
+            // 否则拆除虚境编织环后整段旧插值会把 contact 钉在 1。
+            // 衰减起点**单独**也要判：实际 contact 已经掉回 1 以下、但起点仍是过载时的
+            // >1 值，插值会从那个虚高的起点往回算，于是「本该平滑下降」变成「先跳再降」。
+            // 因此只要任一侧 >1 就整个 rebase：contact 夹回 1、起点清成「不在下降」。
+            // 负数/NaN 的既有语义（落到 else 分支再 clamp01）原样保留。
+            currentContact = clamp01(currentContact);
+            decayStart = -1L;
+            decayFrom = 0.0D;
+        }
 
-        if (targetContact > ctx.currentContact()) {
+        if (targetContact > currentContact) {
             // 上升：至少 RISE_MIN，且保证 RISE_TICKS_MAX 内到位，速率上不封顶。
-            double gap = targetContact - ctx.currentContact();
+            double gap = targetContact - currentContact;
             double step = riseStep(gap, ctx);
-            contact = Math.min(targetContact, ctx.currentContact() + step);
+            contact = Math.min(targetContact, currentContact + step);
             decayStart = -1L;          // 上升会打断进行中的下降
             decayFrom = 0.0D;
-        } else if (targetContact < ctx.currentContact()) {
+        } else if (targetContact < currentContact) {
             // 下降：从当前值重启完整 DECAY_TICKS 的线性下降。
             if (decayStart < 0L) {
                 decayStart = currentTick;
-                decayFrom = ctx.currentContact();
+                decayFrom = currentContact;
             }
             long elapsed = currentTick - decayStart;
             int decayTicks = Math.max(1, ctx.contactDecayTicks());
@@ -217,12 +255,12 @@ public final class CoreMath {
             }
         } else {
             // 相等：保持（并清掉过期的下降进度）。
-            contact = ctx.currentContact();
+            contact = currentContact;
             decayStart = -1L;
             decayFrom = 0.0D;
         }
 
-        contact = clamp01(contact);
+        contact = allowOvercap ? clampContact(contact) : clamp01(contact);
 
         // ---- 6. 输出公式（M2-059 Step 3a：新公式）------------------------------------------
         // P_AE = P_base + V_max · F(C,k) · M_C · η · M_o
@@ -266,6 +304,18 @@ public final class CoreMath {
      * {@code Q_ref} 处真正达到上限，这是本次改用对数的原因之一（用户裁决）。</p>
      */
     public static double contactTarget(double qPerTick, CalculationContext ctx) {
+        return contactTarget(qPerTick, ctx, false);
+    }
+
+    /**
+     * 对数型映射（含过载开关）。
+     *
+     * <p>{@code allowOvercap=false} 时把比值夹回 {@code [0, C_max]}（旧行为）。
+     * {@code true} 时沿用同一表达式 {@code C_max × ratio} 越过饱和点继续增长，
+     * 只在 {@link #CONTACT_LIMIT} 处停下 —— 这不是玩法上限，而是千分比表示边界。</p>
+     */
+    public static double contactTarget(double qPerTick, CalculationContext ctx,
+                                       boolean allowOvercap) {
         if (!(qPerTick > 0.0D)) {
             return 0.0D;    // NaN 与 ≤0 都归 0
         }
@@ -276,14 +326,15 @@ public final class CoreMath {
         double cMax = ctx.contactMax();
         if (!(denominator > 0.0D)) {
             // qRef 或 k 被配成 0/负数：映射无意义，退回「有输入就满联系」。
-            return cMax;
+            return allowOvercap ? clampContact(cMax) : cMax;
         }
         double ratio = numerator / denominator;
         if (Double.isNaN(ratio)) {
             return 0.0D;
         }
+        double target = Math.max(0.0D, cMax * ratio);
         // 夹到 [0, C_max]：对数比值在 Q > Q_ref 时会 > 1。
-        return Math.min(cMax, Math.max(0.0D, cMax * ratio));
+        return allowOvercap ? clampContact(target) : Math.min(cMax, target);
     }
 
     // -------------------------------------------------------------------------------------
@@ -336,5 +387,41 @@ public final class CoreMath {
             return 0.0D;
         }
         return Math.min(value, 1.0D);
+    }
+
+    /**
+     * 把联系度夹到 {@code [0, CONTACT_LIMIT]}：过载路径的收敛上限。
+     *
+     * <p>与 {@link #clamp01(double)} 的区别只是天花板：{@code NaN} 仍视为 0。</p>
+     */
+    public static double clampContact(double value) {
+        if (Double.isNaN(value) || value <= 0.0D) {
+            return 0.0D;
+        }
+        return Math.min(value, CONTACT_LIMIT);
+    }
+
+    /**
+     * 存档/插值用的联系度清洗：非有限或负数归 0，有限值夹到 {@link #CONTACT_LIMIT}。
+     *
+     * <p>{@code decayFrom} 与持久化的 {@code contact} 都走这里——两者都可能被
+     * 允许过载的核心写到 1 以上，也都可能被旧存档写成 NaN/Infinity。</p>
+     */
+    public static double sanitizeContact(double value) {
+        if (!Double.isFinite(value) || value <= 0.0D) {
+            return 0.0D;
+        }
+        return Math.min(value, CONTACT_LIMIT);
+    }
+
+    /**
+     * 联系度 → 千分比整数（菜单/同步包用），四舍五入且不溢出。
+     *
+     * <p>先清洗再乘 1000：{@code CONTACT_LIMIT × 1000} 恰好等于 {@code Integer.MAX_VALUE}，
+     * 所以 {@code Math.round} 的返回值不会越过 int 上界。</p>
+     */
+    public static int toContactPermille(double value) {
+        double safe = sanitizeContact(value);
+        return (int) Math.min((long) Math.round(safe * 1000.0D), (long) Integer.MAX_VALUE);
     }
 }
