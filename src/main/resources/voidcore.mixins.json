@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.voidcore.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "PlayerPhaseMixin"
+  ],
+  "client": [
+    "LevelRendererInvoker"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

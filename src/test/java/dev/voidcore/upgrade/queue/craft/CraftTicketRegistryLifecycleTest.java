@@ -18,12 +18,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 守护 {@link CraftTicketRegistry} 的<b>生命周期</b>契约：幂等、终局不可回头、
  * 两段式取消、只在终局允许移除。
  *
- * <h2>为什么这些用例全部用 {@code restore()} 造数据</h2>
- * <p>{@code register()} 在阶段 2A 被门禁拦死（见 {@code CraftTicketRegistryGateTest}），
- * 而生命周期逻辑本身仍需被验证。{@code restore()} 不受门禁限制，是唯一合法入口；
- * 它把状态重置成 {@link CraftTicketState#UNKNOWN}，正好也是真实重载后的起点。
- * 需要一张「在跑且未请求取消」的单时，再走一次
- * {@code onStateChanged(id, SUBMITTED)} 把它从 UNKNOWN 推进上去。</p>
+ * <h2>为什么造数据从 {@code restore()} 起步</h2>
+ * <p>{@code restore()} 把状态重置成 {@link CraftTicketState#UNKNOWN}，
+ * 正好是真实重载后的起点；需要一张「在跑且未请求取消」的单时，再走一次
+ * {@code onStateChanged(id, SUBMITTED)} 把它从 UNKNOWN 推进上去。
+ * 这样每条用例走的都是生产路径，而不是手工构造一个生产里不会出现的状态。</p>
+ *
+ * <p>（阶段 2A 时这里还要解释「{@code register()} 被门禁拦死」；阶段 3 删掉那道
+ * 常量之后限制已解除，但用 restore 起步仍是更贴近真实生命周期的造数据方式。）</p>
  *
  * <h2>本类钉住的三条铁律</h2>
  * <ol>

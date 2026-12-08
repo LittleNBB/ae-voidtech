@@ -7,7 +7,18 @@
       "entries": [
         {
           "type": "minecraft:item",
-          "name": "voidcore:power_core"
+          "name": "voidcore:power_core",
+          "functions": [
+            {
+              "function": "minecraft:copy_custom_data",
+              "source": "block_entity",
+              "ops": [
+                { "source": "progression", "target": "progression", "op": "merge" },
+                { "source": "upg2", "target": "upg2", "op": "replace" },
+                { "source": "upg", "target": "upg", "op": "replace" }
+              ]
+            }
+          ]
         }
       ],
       "conditions": [

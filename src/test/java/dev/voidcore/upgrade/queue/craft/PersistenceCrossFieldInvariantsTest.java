@@ -15,6 +15,7 @@ import dev.voidcore.upgrade.queue.UpgradeQueueCodec;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -314,11 +315,11 @@ class PersistenceCrossFieldInvariantsTest {
     }
 
     // =====================================================================================
-    // I3. 提交门禁的第三条闸门严格更强
+    // I3. 提交门禁：三条真实条件（阶段 3）
     // =====================================================================================
 
     @Nested
-    @DisplayName("I3. 提交门禁：缓冲区非空必然拒绝提交（与门禁常量/活动单无关）")
+    @DisplayName("I3. 提交门禁：三条真实条件（阶段 3：常量已删除）")
     class SubmissionGateOrdering {
 
         @Test
@@ -334,13 +335,13 @@ class PersistenceCrossFieldInvariantsTest {
             CraftTicketRegistry occupied = new CraftTicketRegistry(1);
             occupied.restore(soundTicket(UUID.randomUUID(), NODE));
             assertFalse(occupied.canAcceptSubmission(false),
-                    "有活动单 + 缓冲区非空同样是 false（两条闸门同时关）");
+                    "有活动单 + 缓冲区非空同样是 false（两条条件同时不成立）");
         }
 
         @Test
-        @DisplayName("★ 第三条闸门严格更强：canAcceptSubmission(false) ⊑ canAcceptSubmission()")
+        @DisplayName("★ 第三条条件严格更强：canAcceptSubmission(false) ⊑ canAcceptSubmission()")
         void thirdGateIsStrictlyStronger() {
-            // 这是「为什么不能把三条判断复制到调用点」的可执行表述：
+            // 这是「为什么不能把两条判断复制到调用点」的可执行表述：
             // 带缓冲区的那个方法在所有输入下都 ≤ 不带的那个。
             CraftTicketRegistry empty = new CraftTicketRegistry(1);
             assertTrue(!empty.canAcceptSubmission(false) || empty.canAcceptSubmission(),
@@ -352,13 +353,11 @@ class PersistenceCrossFieldInvariantsTest {
         }
 
         @Test
-        @DisplayName("★ 两条闸门判据不同：缓冲区为空时两者才可能相等")
+        @DisplayName("★ 两条判据不同：缓冲区为空时两者才可能相等")
         void gatesDifferOnlyOnBufferState() {
             CraftTicketRegistry registry = new CraftTicketRegistry(1);
 
             // 缓冲区为空时，两条判断只差「缓冲区」这一维，所以必须相等。
-            // 注意：门禁常量是 private static final false，所以两者此刻都是 false ——
-            // 本用例证明的是**关系**（缓冲区为空时无差别），而不是它们的绝对值。
             assertEquals(registry.canAcceptSubmission(),
                     registry.canAcceptSubmission(true),
                     "缓冲区为空时，带/不带缓冲区检查的结果必须一致 —— "
@@ -370,24 +369,35 @@ class PersistenceCrossFieldInvariantsTest {
         }
 
         @Test
-        @DisplayName("★ BE 的诊断入口传 true 是有意的：isSubmitGateOpen 不该被缓冲区状态干扰")
-        void diagnosticsPassTrueOnPurpose() {
-            // PowerCoreBlockEntity.isSubmitGateOpen() 恒传 ingestBufferEmpty=true
-            // （源注释解释了理由：让 inspect 区分「门禁关了」与「缓冲区满了」）。
-            // 那条调用之所以安全，正因为门禁常量是 false —— 传什么都是 false。
-            // 若将来 SUBMIT_GATE_OPEN 被改成 true，这里会变红，提醒复核那处诊断的语义。
+        @DisplayName("★ 阶段 3：空表 + 缓冲区空 → 允许提交（不再是恒 false 的常量）")
+        void idleRegistryAllowsSubmission() {
+            // 阶段 2A 时门禁是写死的 false，所以「恒 false」是白送的断言。
+            // 阶段 3 删掉那个常量之后，这条用例才有信息量：
+            // 它证明「该允许的时候真的允许」，否则真实合成永远不会发生。
             CraftTicketRegistry registry = new CraftTicketRegistry(1);
-            boolean withTrue = registry.canAcceptSubmission(true);
-            if (withTrue) {
-                // 理论上不可达（SUBMIT_GATE_OPEN 当前是 false）。
-                // 走到这里意味着门禁被打开了 —— 那么 isSubmitGateOpen 的 true 参数
-                // 就不再是「无关紧要」，必须改。
-                throw new AssertionError(
-                        "SUBMIT_GATE_OPEN 已被打开。请复核 PowerCoreBlockEntity.isSubmitGateOpen()"
-                                + " 传 ingestBufferEmpty=true 的语义 —— 它原本依赖「门禁恒关所以传什么都是 false」");
-            }
-            assertFalse(withTrue,
-                    "当前门禁是关闭的，所以诊断入口传 true 不会掩盖任何东西");
+            assertTrue(registry.canAcceptSubmission(true),
+                    "没有任何阻塞条件时必须允许提交 —— 这是 QueueExecutor 真正下单的前提");
+        }
+
+        @Test
+        @DisplayName("★ BE 的 gate 诊断与 canAcceptSubmission 同源（阶段 3：不再依赖常量）")
+        void diagnosticsTrackRealGate() {
+            // 阶段 2A 时这条用例的任务是「提醒复核 isSubmitGateOpen 传 true 的语义」——
+            // 那时门禁是 false，传什么都是 false，所以那个参数无害。
+            //
+            // 阶段 3 删掉了常量：isSubmitGateOpen() 现在真的会返回 true，
+            // 且它<b>不能</b>再传 ingestBufferEmpty=true（那会让诊断在缓冲区满时
+            // 谎报「门禁开着」）。所以这里钉住的是新语义：
+            // 「带真实缓冲区状态的判断才是权威，诊断必须与它同源」。
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
+
+            assertTrue(registry.canAcceptSubmission(true),
+                    "空表 + 缓冲区空 → 允许提交");
+            assertFalse(registry.canAcceptSubmission(false),
+                    "缓冲区非空 → 拒绝提交（诊断必须反映这一点）");
+            assertNotEquals(registry.canAcceptSubmission(true),
+                    registry.canAcceptSubmission(false),
+                    "阶段 3 起这两个参数会真的给出不同答案 —— 传 true 会掩盖缓冲区非空的状态");
         }
     }
 

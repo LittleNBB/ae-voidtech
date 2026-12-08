@@ -84,13 +84,28 @@ import org.jetbrains.annotations.Nullable;
  *    toRemove 非空        → Remove(toRemove)      ← 只改本地队列，可先做
  *    有活动任务            → Wait                  ← 占着槽，Execute / Craft 全都不做
  *                                                    （Execute 也会扣 ME 材料，见 ③-2 的修正说明）
- *    否则第一个 READY     → Execute(nodeId)
- *    否则 CPU 冷却中       → Wait
+ *    否则第一个 READY     → Execute(nodeId)       ← 不占 AE2 的 CPU，所以排在 CPU 闸门之前
  *    否则逐个 BLOCKED_MATERIALS 项尝试下合成单：
- *         有可合成缺口 → Craft(该项, 第一个可合成缺口)，该项状态保持 BLOCKED_MATERIALS
+ *         缺口取「下单口径」（{@code craftGapsFor}：只算 ME 侧），不是展示口径
+ *         退避中的缺口（{@code craftRetryReady == false}）直接跳过，继续扫后续缺口/项
+ *         有可合成缺口 + 有空闲 CPU → Craft(该项, 第一个可合成缺口)，状态保持 BLOCKED_MATERIALS
+ *         有可合成缺口 + 无空闲 CPU → 该项状态改写为 WAITING_CPU，展示缺口原样保留
  *         全部缺口都不可合成 → 该项状态改写为 BLOCKED_RECIPE + MissingRecipe(第一个不可合成缺口)
- *         该缺口清单为空（理论不可达）→ 跳过
+ *         该缺口清单为空 / 全在退避（理论不可达或暂时性失败）→ 跳过
  *    以上都没产出非 Wait 的结论 → Wait
+ * </pre>
+ *
+ * <h2>为什么「该造多少」用另一份缺口清单（{@code craftGapsFor}）</h2>
+ * <p>{@link QueueContext#missingFor(String)} 回答的是「这一项买得起吗」，
+ * 它的口径是「背包通道与 ME 通道各算一份，取总缺口更小的那条」—— 那是<b>展示</b>口径，
+ * 玩家看到的「还差 4 个」确实是对的。但合成单只能消耗 ME 网络里的材料，
+ * <b>背包里的东西不会被合成单用掉</b>。拿展示口径去下单会双向出错：</p>
+ * <ul>
+ *   <li>某件材料背包里已有 → 展示口径说「不缺」→ <b>永远不下合成单</b>，而 ME 侧其实缺；</li>
+ *   <li>某件材料 ME 侧缺口比展示口径更大 → 下的单<b>造不够</b>，下一轮再来一次。</li>
+ * </ul>
+ * <p>所以决策阶段向上下文要第二份清单（{@link QueueContext#craftGapsFor}），
+ * 而<b>状态与 UI 仍然用展示口径</b>：玩家看到的是他真实的处境，不是 AE2 的内部口径。</p>
  * </pre>
  *
  * <h2>为什么 BLOCKED_RECIPE 不能因单个缺口「判死」整项</h2>
@@ -350,12 +365,18 @@ public final class QueuePlanner {
             }
         }
 
-        // ③-4 CPU 冷却：全局闸门，等。
-        if (ctx.cpuCoolingDown()) {
-            return new Plan(outcomes, toRemove, new QueueAction.Wait());
-        }
+        // ③-4 CPU 闸门：全局的「有没有一台能被自动选中的空闲 CPU」。
+        //
+        // 【它仍然排在 ③-3 之后】READY 项的 Execute 会扣 ME 材料，但它<b>不占 AE2 的 CPU</b>，
+        // 所以「没有空闲 CPU」不该拖住一次本来就能完成的购买。这条与 ③-2 的串行规则不冲突：
+        // 那里等的是「已经有一单在跑」，这里等的是「没有 CPU 可接新单」。
+        //
+        // 【它不再是「直接 return Wait」】闸门关着时仍要扫一遍缺口，因为
+        // 「这一项在等 CPU」与「这一项缺配方」是两种完全不同的处境（前者等一等就好，
+        // 后者必须去装样板）。一律返回 Wait 会让面板把它们显示成同一种。
+        boolean cpuCooling = ctx.cpuCoolingDown();
 
-        // ③-5 为缺口下合成单。
+        // ③-5 为缺口下合成单（CPU 空闲时才真的下）。
         //
         // 遍历所有 BLOCKED_MATERIALS 项（不是只看第一个）：第一个的缺口可能全都造不出来，
         // 而后面某一项的缺口是能造的。若只看第一个就 Wait，等于让「缺配方」的项
@@ -368,11 +389,27 @@ public final class QueuePlanner {
             if (outcome.status() != QueueStatus.BLOCKED_MATERIALS) {
                 continue;
             }
-            List<ItemRequirement> gaps = gapsOf(outcome);
+            String nodeId = outcome.nodeId();
+            // 展示口径：求值阶段已经算好，UI 显示的就是它。
+            List<ItemRequirement> displayGaps = gapsOf(outcome);
+            // 下单口径：合成单只能吃掉 ME 网络里的材料，所以「该造多少」要由上下文
+            // 单独回答（默认实现原样返回 displayGaps，见 QueueContext#craftGapsFor）。
+            List<ItemRequirement> craftGaps = ctx.craftGapsFor(nodeId, displayGaps);
+            if (craftGaps == null) {
+                // 实现方用 null 表示「此刻判不出 ME 侧缺口」（离线 / 无权访问 / 网格销毁）。
+                // 按「没有可行动的缺口」处理：这一项保持 BLOCKED_MATERIALS，继续看后面的项。
+                craftGaps = List.of();
+            }
 
             List<ItemRequirement> craftable = new ArrayList<>();
             List<ItemRequirement> notCraftable = new ArrayList<>();
-            for (ItemRequirement gap : gaps) {
+            for (ItemRequirement gap : craftGaps) {
+                // 退避中的缺口<b>不算任何一种结论</b>：它既不是「现在能造」（那会为它
+                // 反复发起注定被拒的计算），也不是「造不出来」（那会误报缺配方）。
+                // 跳过它继续扫后面的缺口 / 后面的项 —— 这正是「别误报无配方」的实现点。
+                if (!ctx.craftRetryReady(nodeId, gap)) {
+                    continue;
+                }
                 if (ctx.canCraft(gap)) {
                     craftable.add(gap);
                 } else {
@@ -381,22 +418,35 @@ public final class QueuePlanner {
             }
 
             if (!craftable.isEmpty()) {
-                // 有出路：先为第一个可合成缺口下单。该项状态保持 BLOCKED_MATERIALS ——
-                // 材料还没到手，只是「正在造」。标成 CRAFTING 是错的（那属于 ActiveCraft）。
-                return new Plan(outcomes, toRemove,
-                        new QueueAction.Craft(outcome.nodeId(), craftable.get(0)));
+                if (!cpuCooling) {
+                    // 有出路：先为第一个可合成缺口下单。该项状态保持 BLOCKED_MATERIALS ——
+                    // 材料还没到手，只是「正在造」。标成 CRAFTING 是错的（那属于 ActiveCraft）。
+                    return new Plan(outcomes, toRemove,
+                            new QueueAction.Craft(nodeId, craftable.get(0)));
+                }
+                // 有可合成的缺口，但没有空闲 CPU 能接它。用 WAITING_CPU 如实标出来，
+                // 并把<b>展示口径</b>的缺口原样保留在 reason 里 —— 面板因此既能显示
+                // 「在等 CPU」，又能继续显示玩家真正缺什么。
+                // 不改成 BLOCKED_MATERIALS 以外的原因：缺口是真实存在的事实，没有消失。
+                outcomes.set(i, new EntryOutcome(nodeId, QueueStatus.WAITING_CPU,
+                        new QueueBlockReason.MissingMaterials(displayGaps)));
+                continue;
             }
 
             if (!notCraftable.isEmpty()) {
                 // 全部缺口都造不出来 → 改写该项为 BLOCKED_RECIPE。
                 // 只改这一个 outcome，不动别的项、不动队列顺序。
-                outcomes.set(i, new EntryOutcome(outcome.nodeId(), QueueStatus.BLOCKED_RECIPE,
+                outcomes.set(i, new EntryOutcome(nodeId, QueueStatus.BLOCKED_RECIPE,
                         new QueueBlockReason.MissingRecipe(notCraftable.get(0).itemId())));
                 // 继续找下一项：这一项已经没救了，但别的项可能还能下合成单。
+                continue;
             }
-            // 否则（gaps 为空）：状态说「材料不足」却拿不到任何缺口 —— 这是上下文实现
-            // 与 canAffordNow 自相矛盾（见 QueueContext#missingFor 的注释）。
-            // 不抛异常：一个实现方的 bug 不该让整轮崩掉。跳过这一项，让后面的项有机会，
+            // 走到这里有两种情况，两者都只能等：
+            //   · gaps 为空：状态说「材料不足」却拿不到任何缺口 —— 这是上下文实现
+            //     与 canAffordNow 自相矛盾（见 QueueContext#missingFor 的注释）；
+            //   · 缺口全在退避中：为它们再发一次计算只会重复同一次失败，且<b>绝不能</b>
+            //     因此把它们读成「造不出来」（那是缺配方，玩家会去查一个不存在的样板问题）。
+            // 不抛异常、也不改写状态。跳过这一项，让后面的项有机会；
             // 最终若什么都没产出就落到 Wait（安全，什么都不做）。
         }
 

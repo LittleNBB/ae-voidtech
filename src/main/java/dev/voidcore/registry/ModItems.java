@@ -3,10 +3,15 @@ package dev.voidcore.registry;
 import appeng.api.parts.PartModels;
 import appeng.items.parts.PartModelsHelper;
 import dev.voidcore.VoidCore;
+import dev.voidcore.armor.VoidArmorItem;
+import dev.voidcore.armor.VoidArmorModule;
+import dev.voidcore.armor.VoidArmorModuleItem;
 import dev.voidcore.item.VoidCompatCardItem;
 import dev.voidcore.item.VoidTerminalPartItem;
+import dev.voidcore.item.VoidWandItem;
 import dev.voidcore.parts.VoidTerminalPart;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.neoforged.neoforge.registries.DeferredHolder;
@@ -64,6 +69,12 @@ public final class ModItems {
 
     public static final DeferredRegister<Item> REGISTER =
             DeferredRegister.create(Registries.ITEM, VoidCore.MODID);
+
+    public static final DeferredHolder<Item, BlockItem> VOID_TNT = REGISTER.register("void_tnt",
+            () -> new BlockItem(ModBlocks.VOID_TNT.get(), new Item.Properties()));
+
+    public static final DeferredHolder<Item, VoidWandItem> VOID_WAND = REGISTER.register("void_wand",
+            () -> new VoidWandItem(new Item.Properties().stacksTo(1)));
 
     /**
      * 虚空结晶（<b>材料物品，不是方块</b>）。
@@ -203,4 +214,42 @@ public final class ModItems {
     public static final DeferredHolder<Item, BlockItem> VOID_WEAVING_CONTROLLER =
             REGISTER.register("void_weaving_controller",
                     () -> new BlockItem(ModBlocks.VOID_WEAVING_CONTROLLER.get(), new Item.Properties()));
+
+    // =========================================================================
+    // 虚空装甲（四件 + 两种胸甲模块）
+    // =========================================================================
+    //
+    // 材质在 ModArmorMaterials.VOID_ARMOR（独立 Layer voidcore:void_armor，
+    // 贴图 textures/models/armor/void_armor_layer_1.png / _layer_2.png，模型用原版）。
+    // 防护数值一律 0：免伤来自 VoidArmorEvents 的齐套判定，不来自这些数字。
+    //
+    // 显示名走 `item.voidcore.<id>`；四件与模块共 6 条，外加套装 tooltip 与模块说明。
+    // 模块物品 id 与 VoidArmorModule 枚举的 serializedName **必须一致**
+    // （VoidArmorModule#moduleItem 靠 ModItems 反查）。
+
+    public static final DeferredHolder<Item, VoidArmorItem> VOID_ARMOR_HELMET =
+            REGISTER.register("void_armor_helmet",
+                    () -> new VoidArmorItem(ArmorItem.Type.HELMET, new Item.Properties()));
+
+    public static final DeferredHolder<Item, VoidArmorItem> VOID_ARMOR_CHESTPLATE =
+            REGISTER.register("void_armor_chestplate",
+                    () -> new VoidArmorItem(ArmorItem.Type.CHESTPLATE, new Item.Properties()));
+
+    public static final DeferredHolder<Item, VoidArmorItem> VOID_ARMOR_LEGGINGS =
+            REGISTER.register("void_armor_leggings",
+                    () -> new VoidArmorItem(ArmorItem.Type.LEGGINGS, new Item.Properties()));
+
+    public static final DeferredHolder<Item, VoidArmorItem> VOID_ARMOR_BOOTS =
+            REGISTER.register("void_armor_boots",
+                    () -> new VoidArmorItem(ArmorItem.Type.BOOTS, new Item.Properties()));
+
+    /** 虚空传送模块（只能装进虚空胸甲，每种最多 1 个）。 */
+    public static final DeferredHolder<Item, VoidArmorModuleItem> VOID_PORTAL_MODULE =
+            REGISTER.register("void_portal_module",
+                    () -> new VoidArmorModuleItem(VoidArmorModule.PORTAL, new Item.Properties()));
+
+    /** 虚空相位模块（只能装进虚空胸甲，每种最多 1 个）。 */
+    public static final DeferredHolder<Item, VoidArmorModuleItem> VOID_PHASE_MODULE =
+            REGISTER.register("void_phase_module",
+                    () -> new VoidArmorModuleItem(VoidArmorModule.PHASE, new Item.Properties()));
 }

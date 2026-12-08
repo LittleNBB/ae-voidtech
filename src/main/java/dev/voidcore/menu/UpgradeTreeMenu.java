@@ -42,8 +42,8 @@ import net.minecraft.world.phys.Vec3;
  * 0            : 终端是否接网
  * 1            : 核心是否就绪（旧口径，供老屏幕）
  * 2 .. 65      : 节点购买位打包（每槽 32 个节点，共 2048）
- * 66 .. 89     : CoreStatus 读数块（24 槽）
- * 90 .. 97     : 多方块建造读数块（8 槽）
+ * 66 .. 94     : CoreStatus 读数块（29 槽）
+ * 95 .. 102    : 多方块建造读数块（8 槽）
  * </pre>
  * <p>三个下标都是<b>推导值</b>：{@link #DATA_LEVEL_0} + {@link #LEVEL_CAPACITY} 得状态块起点，
  * 再加 {@link CoreStatus#DATA_COUNT} 得建造块起点。所以状态块长度变化时建造块自动平移，
@@ -87,7 +87,7 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
     /** 建造读数块的槽数（固定 8：目标/状态/已完成/总数/期望状态 id/x/y/z）。 */
     public static final int CONSTRUCTION_DATA_COUNT = 8;
 
-    /** 数据槽总数 = 2 + 64 + 24 + 8 = 98。 */
+    /** 数据槽总数 = 2 + 64 + 29 + 8 = 103。 */
     public static final int DATA_COUNT = DATA_CONSTRUCTION + CONSTRUCTION_DATA_COUNT;
 
     // ---- 建造按钮 id（`clickMenuButton` 的 id 就是这三个）-----------------------------------

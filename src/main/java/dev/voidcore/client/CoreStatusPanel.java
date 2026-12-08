@@ -74,7 +74,7 @@ public final class CoreStatusPanel {
     // ---- 几何（相对面板左上角）-----------------------------------------------------------
 
     /** 左右内缩：与面板 8px 边距同源，再收一点让描边有呼吸。 */
-    private static final int PAD = 6;
+    static final int PAD = 6;
 
     private static final int HERO_H_COMPACT = 28;
     private static final int HERO_H_WIDE = 40;
@@ -105,6 +105,9 @@ public final class CoreStatusPanel {
 
     private static final int FE_H_COMPACT = 10;
     private static final int FE_H_WIDE = 13;
+
+    private static final int WEAVING_ROW_H = 13;
+    static final int CRYSTAL_ROW_H = 10;
 
     /** 不可信读数时的短内嵌提示高度。 */
     private static final int NOTICE_H_COMPACT = 22;
@@ -193,7 +196,8 @@ public final class CoreStatusPanel {
      */
     public int height(CoreStatus status, Density density, boolean hasNote, boolean withStructure) {
         boolean readable = status.hasReadings();
-        int bottom = contentBottom(readable, readable && feVisible(status), density);
+        int bottom = readable ? crystalRowTop(status, density) + CRYSTAL_ROW_H
+                : contentBottom(false, false, density);
         // 结构行的位置与说明行无关：它紧跟在指标之后。两者同时存在时
         // 结构行在前（它是读数的一部分），说明行在所有内容之后（它是对整块的注解）。
         if (withStructure && readable) {
@@ -228,6 +232,11 @@ public final class CoreStatusPanel {
      */
     public int draw(GuiGraphics g, Font font, CoreStatus status, int x, int y, int width,
                     Density density, @Nullable Component note, boolean withStructure) {
+        return draw(g, font, status, x, y, width, density, note, withStructure, 0);
+    }
+
+    int draw(GuiGraphics g, Font font, CoreStatus status, int x, int y, int width,
+             Density density, @Nullable Component note, boolean withStructure, int claimWidth) {
         this.hovers.clear();
         final int w = Math.max(0, width);
         if (w < 16) {
@@ -245,10 +254,16 @@ public final class CoreStatusPanel {
         drawContactRow(g, font, status, x, y, w, wide);
         drawThroughput(g, font, status, x, y, w, wide);
 
-        int bottom = contentBottom(true, feVisible(status), density);
-        if (feVisible(status)) {
+        boolean showFe = feVisible(status);
+        if (showFe) {
             drawFeRow(g, font, status, x, y, w, wide);
         }
+        if (status.weavingTarget() > 0) {
+            drawWeavingRow(g, font, status, x + PAD, y + contentBottom(true, showFe, density), w - 2 * PAD);
+        }
+        int bottom = crystalRowTop(status, density);
+        drawCrystalRow(g, font, status, x + PAD, y + bottom, w - 2 * PAD, claimWidth);
+        bottom += CRYSTAL_ROW_H;
         if (withStructure) {
             bottom += drawStructureRows(g, font, status, x, y + bottom, w);
         }
@@ -266,11 +281,105 @@ public final class CoreStatusPanel {
         return bottom;
     }
 
-    // ---- 结构状态两行（终端状态页专属）----------------------------------------------------
+    static int crystalRowTop(CoreStatus status, Density density) {
+        int weavingHeight = status.weavingTarget() > 0 ? WEAVING_ROW_H : 0;
+        return contentBottom(true, feVisible(status), density) + weavingHeight;
+    }
+
+    private void drawWeavingRow(GuiGraphics g, Font font, CoreStatus status, int x, int y, int w) {
+        if (w < 8) {
+            return;
+        }
+        boolean active = weavingRingActive(status);
+        Component label = Component.translatable("gui.voidcore.weaving.progress");
+        drawReading(g, font, x, y, w, label.getString(), weavingPercent(status),
+                active ? VoidPalette.WEAVING_TEXT : VoidPalette.OUTLINE);
+
+        int top = y + 9;
+        g.fill(x, top, x + w, y + WEAVING_ROW_H, VoidPalette.OUTLINE);
+        g.fill(x + 1, top + 1, x + w - 1, y + WEAVING_ROW_H - 1, VoidPalette.DISABLED);
+        int fill = (w - 2) * weavingPermille(status) / 1000;
+        if (fill > 0) {
+            g.fill(x + 1, top + 1, x + 1 + fill, y + WEAVING_ROW_H - 1,
+                    active ? VoidPalette.WEAVING_THREAD : VoidPalette.SHADOW);
+            if (active) {
+                for (int stitch = 0; stitch + 1 < fill; stitch += 4) {
+                    int thread = top + 1 + (stitch / 4) % 2;
+                    g.fill(x + 1 + stitch, thread, x + 3 + stitch, thread + 1, VoidPalette.WEAVING_STITCH);
+                }
+            }
+        }
+
+        List<Component> lines = new ArrayList<>(3);
+        lines.add(weavingMaterials(status));
+        if (weavingLimitLifted(status)) {
+            lines.add(Component.translatable("gui.voidcore.structure.weaving_ring.contact_hint"));
+        } else {
+            lines.add(Component.translatable(active ? "gui.voidcore.weaving.tip.invest"
+                    : "gui.voidcore.weaving.tip.form_ring"));
+        }
+        lines.add(Component.translatable("gui.voidcore.weaving.tip.effect"));
+        addHover(x, y, w, WEAVING_ROW_H, lines);
+    }
+
+    private void drawCrystalRow(GuiGraphics g, Font font, CoreStatus status, int x, int y, int w, int claimWidth) {
+        if (w < 8) {
+            return;
+        }
+        int rate = status.crystalReturnPercent();
+        Component recovery = rate == 0 ? Component.translatable("gui.voidcore.crystal_recovery.locked")
+                : Component.translatable("gui.voidcore.crystal_recovery.rate", rate + "%");
+        Component pending = Component.translatable("gui.voidcore.crystal_recovery.pending",
+                String.format(Locale.ROOT, "%,d", status.pendingCrystals()));
+        String right = claimWidth == 0 && status.pendingCrystals() > 0 ? pending.getString() : "";
+        drawReading(g, font, x, y + 1, Math.max(0, w - claimWidth), recovery.getString(), right,
+                VoidPalette.OUTLINE);
+
+        List<Component> lines = new ArrayList<>(3);
+        lines.add(recovery);
+        lines.add(Component.translatable(rate == 0 ? "gui.voidcore.crystal_recovery.tip.unlock"
+                : "gui.voidcore.crystal_recovery.tip.material"));
+        if (status.pendingCrystals() > 0) {
+            lines.add(pending);
+        }
+        addHover(x, y, w, CRYSTAL_ROW_H, lines);
+    }
+
+    private static void drawReading(GuiGraphics g, Font font, int x, int y, int w, String label,
+                                    String value, int valueColor) {
+        String reading = clip(font, value, w);
+        int right = x + w - font.width(reading);
+        int labelWidth = Math.max(0, right - x - (reading.isEmpty() ? 0 : 4));
+        g.drawString(font, clip(font, label, labelWidth), x, y, VoidPalette.OUTLINE, false);
+        g.drawString(font, reading, right, y, valueColor, false);
+    }
+
+    private static int weavingPermille(CoreStatus status) {
+        if (status.weavingTarget() <= 0) {
+            return 0;
+        }
+        return (int) Math.clamp(1_000L * status.weavingInvested() / status.weavingTarget(), 0, 1000);
+    }
+
+    static String weavingPercent(CoreStatus status) {
+        return String.format(Locale.ROOT, "%.1f%%", weavingPermille(status) / 10.0D);
+    }
+
+    static Component weavingMaterials(CoreStatus status) {
+        return Component.translatable("gui.voidcore.weaving.progress.amount",
+                String.format(Locale.ROOT, "%,d", status.weavingInvested()),
+                String.format(Locale.ROOT, "%,d", status.weavingTarget()));
+    }
+
+    private static boolean weavingLimitLifted(CoreStatus status) {
+        return weavingRingActive(status) && status.weavingComplete();
+    }
+
+    // ---- 结构状态（终端状态页专属）----------------------------------------------------
 
     /**
      * 三行多方块结构状态：左「中央虚空核心」/「物质转换环」/「虚境编织环」，右本地化状态；
-     * 活动中的环显示「加成生效」，成型的编织环显示「超限已解锁」。
+     * 物质转换环成型时显示「加成生效」，编织百分比在上方读数区单列。
      *
      * <p><b>只画状态，不画进度</b>：这几行回答的是「建成了吗 / 差哪一块」，
      * 而不是「建了百分之几」—— 报数（{@code matched}）没有同步下来（每个报告只有 5 个槽：
@@ -326,7 +435,7 @@ public final class CoreStatusPanel {
                 && FormationState.fromId(status.ring().stateId()) == FormationState.FORMED;
     }
 
-    /** 编织环是否成型（决定「超限已解锁」文案与联系度说明行）。 */
+    /** 编织环成型时，已投入的结晶才能提供加成。 */
     static boolean weavingRingActive(CoreStatus status) {
         return FormationState.fromId(status.weavingRing().stateId()) == FormationState.FORMED;
     }
@@ -426,14 +535,7 @@ public final class CoreStatusPanel {
         return new StructureCheck(state, pos, expected, 0);
     }
 
-    /**
-     * 结构种类 —— 只影响「已成型」这一态的文案。
-     *
-     * <p>为什么不用 {@code boolean isRing}：加上虚境编织环后就有三种结构、
-     * 三种「成型意味着什么」的说法（球体是结构本体、物质转换环是批次与效率加成、
-     * 编织环是联系度上限解除）。布尔参数会立刻退化成「非球体即环」的兜底，
-     * 于是编织环建成时显示「加成生效」—— 一句说给另一种结构的话。</p>
-     */
+    /** 结构种类用于选择成型状态的文案。 */
     public enum StructureKind {
         SPHERE,
         RING,
@@ -443,17 +545,13 @@ public final class CoreStatusPanel {
     /**
      * 结构状态 → 本地化文案。
      *
-     * @param kind {@code FORMED} 时改用该结构专属的说法：物质转换环「加成生效」、
-     *             虚境编织环「超限已解锁」—— 对玩家来说建成的意义是那个结果，
-     *             说「已成型」只是描述模型。
+     * @param kind 物质转换环成型时显示「加成生效」。
      */
     public static Component statusComponent(FormationState state, StructureKind kind) {
         if (state == FormationState.FORMED) {
             return switch (kind) {
                 case RING -> Component.translatable("gui.voidcore.structure.ring.active");
-                case WEAVING_RING ->
-                        Component.translatable("gui.voidcore.structure.weaving_ring.active");
-                case SPHERE -> Component.translatable(stateKey(state));
+                case SPHERE, WEAVING_RING -> Component.translatable(stateKey(state));
             };
         }
         return Component.translatable(stateKey(state));
@@ -677,13 +775,12 @@ public final class CoreStatusPanel {
             }
         }
 
-        // 完整读数（含 &gt;100% 的真实值）永远在 tooltip 里，不受像素裁剪影响。
-        // 编织环成型时再补一句「联系度可超 100%」的说明：数字一旦超过 100.0%，
-        // 玩家需要一个「这是设计而不是显示 bug」的解释，而这一行正是它的落点。
         List<Component> tip = new ArrayList<>(2);
         tip.add(Component.translatable("gui.voidcore.core_status.tip.contact", number));
-        if (weavingRingActive(status)) {
-            tip.add(Component.translatable("gui.voidcore.structure.weaving_ring.contact_hint"));
+        if (status.weavingTarget() > 0) {
+            tip.add(Component.translatable(weavingLimitLifted(status)
+                    ? "gui.voidcore.structure.weaving_ring.contact_hint"
+                    : "gui.voidcore.weaving.tip.limit"));
         }
         addHover(innerLeft, rowY - 1, rowW, 10, tip);
     }

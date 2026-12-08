@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "armed=false": {
+      "model": "voidcore:block/void_tnt"
+    },
+    "armed=true": {
+      "model": "voidcore:block/void_tnt_armed"
+    }
+  }
+}

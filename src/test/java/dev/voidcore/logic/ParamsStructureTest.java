@@ -133,4 +133,45 @@ class ParamsStructureTest {
                 "Params 有 " + params + " 个 public 字段，Mutable 有 " + mutable
                         + " 个。加参数时两边都要加。");
     }
+
+    /**
+     * 新参数的默认值必须与文档/配置项一致。
+     *
+     * <p>这里只钉「默认值」而不是「配置项存在」：{@code defineInRange} 的默认值在
+     * {@code ModConfigSpec} 里，纯 JUnit 读不到（碰它就会 {@code NoClassDefFoundError}）。
+     * 所以守护方式是<b>双向的</b>：字段初值在这里钉死，配置项的字面量靠
+     * {@link ProductionConfigSurfaceTest} 的字段清单 + 人工核对 —— 两者任一漂移，
+     * 都会有一处变红或需要显式改测试。</p>
+     */
+    @Test
+    @DisplayName("★ weaving 节的两个默认值 = 1000 / 0.25（与配置项字面量一致）")
+    void weavingDefaultsMatchDocumentation() {
+        VoidCoreConfig.Params d = new VoidCoreConfig.Params();
+        assertEquals(1000, d.weavingFullProgressCost,
+                "weaving.fullProgressCost 默认必须是 1000（正整数：它是进度条的分母）");
+        assertEquals(0.25D, d.weavingContactBonus, 0.0D,
+                "weaving.contactBonus 默认必须是 0.25（+25%）");
+        // 0 会让进度永远不满且界面除零；这里连「初值被漏填成 0」也一并守住。
+        assertTrue(d.weavingFullProgressCost > 0,
+                "编织进度目标必须 > 0，实际 " + d.weavingFullProgressCost);
+        assertTrue(d.weavingContactBonus >= 0.0D,
+                "加成量必须非负，实际 " + d.weavingContactBonus);
+    }
+
+    @Test
+    @DisplayName("derive 会带上 weaving 两字段（漏一个就是「买了升级后加成退回默认」）")
+    void deriveCarriesWeavingFields() {
+        VoidCoreConfig.Params base = VoidCoreConfig.Params.derive(new VoidCoreConfig.Params(),
+                p -> {
+                    p.weavingFullProgressCost = 4321;
+                    p.weavingContactBonus = 0.75D;
+                });
+        VoidCoreConfig.Params out = VoidCoreConfig.Params.derive(base,
+                p -> p.contactGainPerUnit = 0.5D);
+
+        assertEquals(4321, out.weavingFullProgressCost,
+                "未被改动的 weaving 字段必须原样带过去");
+        assertEquals(0.75D, out.weavingContactBonus, 0.0D);
+        assertEquals(0.5D, out.contactGainPerUnit, 0.0D, "被指定的字段应改掉");
+    }
 }

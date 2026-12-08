@@ -2,10 +2,12 @@ package dev.voidcore.menu;
 
 import java.util.function.IntUnaryOperator;
 
+import dev.voidcore.logic.CrystalReturn;
+
 /**
  * 两个界面共用的核心读数块 —— <b>纯 JDK，零 MC 依赖</b>（test 源集没有 MC 类，槽位往返必须能离线验证）。
  *
- * <h2>线格式（固定 24 槽）</h2>
+ * <h2>线格式（固定 29 槽）</h2>
  * <pre>
  *  0 输出模式   1 联系度‰   2 AE/t   3 EMA 实际/t   4 上限/t
  *  5 FE 存量    6 FE 容量
@@ -13,13 +15,25 @@ import java.util.function.IntUnaryOperator;
  * 12 .. 16      物质转换环结构报告（同构）
  * 17            量子链接状态（QuantumLinkState id）
  * 18 .. 22      虚境编织环结构报告（同构）
- * 23            连接状态（永远最后）
+ * 23            编织环已投入量（int）
+ * 24            编织环满进度目标（int，0 = 未同步/离线）
+ * 25            结晶返还百分比（int：0 = 未解锁，1 或 10 = 已解锁）
+ * 26            待入库结晶数量 —— 高 32 位
+ * 27            待入库结晶数量 —— 低 32 位
+ * 28            连接状态（永远最后）
  * </pre>
  *
  * <p><b>为什么编织环的报告排在量子链接之后</b>：量子链接本来占 17，而 17 是「读数块里
  * 最后一条与结构无关的指标」。把新报告插在 16 与 17 之间会平移量子链接槽，
  * 而量子链接槽被核心面板的 QES 行与多份离线测试按绝对下标引用；
- * 追加在末尾既不移动任何既有下标，也让「连接状态永远最后」这条不变量继续成立。</p>
+ * 追加在末尾既不移动任何既有下标，也让「连接状态永远最后」这条不变量继续成立。
+ * 本轮新增的四个编织/结晶读数（23..27）沿用同一条规则：<b>追加在编织环报告之后、
+ * 连接状态之前</b>，所以 0..22 一个下标都没动。</p>
+ *
+ * <p><b>待入库结晶为什么拆成两个 int 槽</b>：它是 {@code long}（一台核心可以攒下远超
+ * 21 亿的结晶），而数据槽协议只认 int —— 拆两槽是为了<b>保持 int 数据槽协议不变</b>，
+ * 不必为这一个字段去改 NeoForge 的 {@code AdvancedContainerSetDataPayload} 通道。
+ * 高/低位顺序由 {@code CrystalReturn.join/lowOf/highOf} 统一，本类不自己写移位。</p>
  *
  * <p>连接状态<b>放在最后</b>：读数都是它的附加信息，客户端应当「先备好读数、最后确认是否可信」；
  * 若它在前，中间态会短暂显示「在线 + 全 0」。FE 用完整 32 位整型（NeoForge 的
@@ -50,10 +64,11 @@ import java.util.function.IntUnaryOperator;
 public record CoreStatus(Connection connection, OutputMode mode, int contactPermille, float aePerTick,
                          float actualPerTick, float limitPerTick, int storedFe, int capacityFe,
                          FormationReport sphere, FormationReport ring, FormationReport weavingRing,
-                         int quantumLinkState) {
+                         int quantumLinkState, int weavingInvested, int weavingTarget,
+                         int crystalReturnPercent, long pendingCrystals) {
 
     /** 槽数（客户端与服务端必须同长）。 */
-    public static final int DATA_COUNT = 24;
+    public static final int DATA_COUNT = 29;
 
     /** 连接状态槽 = 最后一位。 */
     public static final int CONNECTION_SLOT = DATA_COUNT - 1;
@@ -72,6 +87,26 @@ public record CoreStatus(Connection connection, OutputMode mode, int contactPerm
 
     /** 虚境编织环报告的起始槽（追加在量子链接槽之后，不动任何既有下标）。 */
     public static final int WEAVING_RING_SLOT = QUANTUM_SLOT + 1;
+
+    /**
+     * 编织环已投入量槽（紧跟编织环报告）。
+     *
+     * <p>写成 {@code 报告终点} 而不是 {@code 22}：这样「报告之后没有洞」是一条
+     * <b>结构事实</b>，报告一旦增删槽数，后续四个读数槽自动跟着平移。
+     */
+    public static final int WEAVING_INVESTED_SLOT = WEAVING_RING_SLOT + REPORT_SLOTS;
+
+    /** 编织环满进度目标槽（{@code 0} = 未同步/离线，绝不算满，见 {@link #weavingComplete()}）。 */
+    public static final int WEAVING_TARGET_SLOT = WEAVING_INVESTED_SLOT + 1;
+
+    /** 结晶返还百分比槽（{@code 0} = 未解锁，1 或 10 = 已解锁）。 */
+    public static final int CRYSTAL_RETURN_SLOT = WEAVING_TARGET_SLOT + 1;
+
+    /** 待入库结晶数量的高 32 位。 */
+    public static final int PENDING_HIGH_SLOT = CRYSTAL_RETURN_SLOT + 1;
+
+    /** 待入库结晶数量的低 32 位。 */
+    public static final int PENDING_LOW_SLOT = PENDING_HIGH_SLOT + 1;
 
     /**
      * 一次结构检查的线格式快照。
@@ -163,11 +198,28 @@ public record CoreStatus(Connection connection, OutputMode mode, int contactPerm
     }
 
     /**
+     * 旧的 12 参构造（读数只有 8 槽 + 三报告 + 量子链接那一版）—— <b>保留成便捷重载</b>。
+     *
+     * <p>本轮 record 在末尾追加了四个编织/结晶读数，但没有把这个构造删掉：它是
+     * 「这台核心没有编织/结晶信息」的准确表达（例如结构检查还没跑、老存档刚读档）。
+     * 四个新值一律填 0 —— 其中 {@code weavingTarget = 0} 恰好是「未同步」的哨兵，
+     * 所以 {@link #weavingComplete()} 不会把「还不知道目标」误判成「已满」。
+     * 委托给规范构造（不是自己再写一遍赋值），保证只有一份真相。</p>
+     */
+    public CoreStatus(Connection connection, OutputMode mode, int contactPermille, float aePerTick,
+                      float actualPerTick, float limitPerTick, int storedFe, int capacityFe,
+                      FormationReport sphere, FormationReport ring, FormationReport weavingRing,
+                      int quantumLinkState) {
+        this(connection, mode, contactPermille, aePerTick, actualPerTick, limitPerTick, storedFe,
+                capacityFe, sphere, ring, weavingRing, quantumLinkState, 0, 0, 0, 0L);
+    }
+
+    /**
      * 旧的 8 参构造（读数只有 8 槽那一版）—— <b>保留成便捷重载</b>。
      *
-     * <p>它的语义是「这次读不到任何结构 / 量子信息」：三个报告都是
-     * {@link FormationReport#EMPTY}（CHECKING）、量子链接 0（空槽）。这让所有
-     * 「只关心产能与 FE」的既有代码与离线测试不必多传 12 个实参，
+     * <p>它的语义是「这次读不到任何结构 / 量子 / 编织信息」：三个报告都是
+     * {@link FormationReport#EMPTY}（CHECKING）、量子链接 0（空槽）、四个编织/结晶读数 0。
+     * 这让所有「只关心产能与 FE」的既有代码与离线测试不必多传 12 个实参，
      * 也让「结构信息暂缺」有一个不会说谎的默认值。</p>
      */
     public CoreStatus(Connection connection, OutputMode mode, int contactPermille, float aePerTick,
@@ -189,7 +241,12 @@ public record CoreStatus(Connection connection, OutputMode mode, int contactPerm
                 Float.intBitsToFloat(data.applyAsInt(4)), data.applyAsInt(5), data.applyAsInt(6),
                 readReport(data, SPHERE_SLOT), readReport(data, RING_SLOT),
                 readReport(data, WEAVING_RING_SLOT),
-                data.applyAsInt(QUANTUM_SLOT));
+                data.applyAsInt(QUANTUM_SLOT), data.applyAsInt(WEAVING_INVESTED_SLOT),
+                data.applyAsInt(WEAVING_TARGET_SLOT), data.applyAsInt(CRYSTAL_RETURN_SLOT),
+                // long 拆两槽是为了保持 int 数据槽协议不变：拼回交给 CrystalReturn.join，
+                // 高低位顺序只在那一个地方定义（本类不自己写移位）。
+                CrystalReturn.join(data.applyAsInt(PENDING_HIGH_SLOT),
+                        data.applyAsInt(PENDING_LOW_SLOT)));
     }
 
     /** 从 {@code base} 起的 5 个槽拼回一份报告（顺序见 {@link FormationReport}）。 */
@@ -209,6 +266,11 @@ public record CoreStatus(Connection connection, OutputMode mode, int contactPerm
             case 5 -> this.storedFe;
             case 6 -> this.capacityFe;
             case QUANTUM_SLOT -> this.quantumLinkState;
+            case WEAVING_INVESTED_SLOT -> this.weavingInvested;
+            case WEAVING_TARGET_SLOT -> this.weavingTarget;
+            case CRYSTAL_RETURN_SLOT -> this.crystalReturnPercent;
+            case PENDING_HIGH_SLOT -> CrystalReturn.highOf(this.pendingCrystals);
+            case PENDING_LOW_SLOT -> CrystalReturn.lowOf(this.pendingCrystals);
             case CONNECTION_SLOT -> this.connection.ordinal();
             default -> reportDataAt(index);
         };
@@ -259,5 +321,30 @@ public record CoreStatus(Connection connection, OutputMode mode, int contactPerm
         }
         double ratio = (double) this.storedFe / (double) this.capacityFe;
         return Double.isNaN(ratio) ? 0.0D : Math.clamp(ratio, 0.0D, 1.0D);
+    }
+
+    /**
+     * 编织环是否已经满进度。
+     *
+     * <p><b>由读数推导</b>，不在客户端根据服务器配置自己算 —— 目标值随配置与升级变化，
+     * 客户端手里没有那份配置；若它自己乘一遍，界面就会和核心里真实的「还差多少」分叉，
+     * 而这种分叉只在玩家改过配置或换过档之后才显形。所以目标值走槽位下发，判定只在这里做。</p>
+     *
+     * <p>{@code weavingTarget == 0} 是「未同步 / 离线」的哨兵，<b>绝不能算满</b>：
+     * 否则刚开界面那一帧（全 0）就会显示「已建成」，而玩家看到的进度条却是空的。</p>
+     */
+    public boolean weavingComplete() {
+        return this.weavingTarget > 0 && this.weavingInvested >= this.weavingTarget;
+    }
+
+    /**
+     * 结晶返还是否已解锁（{@code 0} = 未解锁，{@code 1} / {@code 10} = 已解锁）。
+     *
+     * <p>只判 {@code > 0} 而不是枚举两个值：返还百分比是服务端算出来的比值，
+     * 将来可能再多一档（例如又买一级翻倍）。界面要回答的只是「这一行该不该显示」，
+     * 具体数值直接读 {@link #crystalReturnPercent()}。</p>
+     */
+    public boolean crystalReturnUnlocked() {
+        return this.crystalReturnPercent > 0;
     }
 }

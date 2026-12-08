@@ -12,6 +12,7 @@ import dev.voidcore.upgrade.queue.QueueAction;
 import dev.voidcore.upgrade.queue.QueueBlockReason;
 import dev.voidcore.upgrade.queue.QueueEntry;
 import dev.voidcore.upgrade.queue.QueuePlanner;
+import dev.voidcore.upgrade.queue.craft.CraftCalculationSlot;
 import dev.voidcore.upgrade.queue.craft.CraftTicket;
 
 /**
@@ -181,17 +182,68 @@ public final class QueueWireMapper {
 
     /** 本轮动作的一行描述。 */
     public static String describeAction(@Nullable QueuePlanner.Plan plan) {
+        return describeAction(plan, null);
+    }
+
+    /**
+     * 本轮动作的一行描述（带「实际算单状态」）。
+     *
+     * <h2>为什么必须把 {@code pendingCalculation} 带进来</h2>
+     * <p>{@link QueuePlanner} 看不到「后台正在算一棵配方树」这件事：它只问
+     * {@code activeCraft()}，而那个活动槽只在 {@code submitJob} 成功之后才有内容。
+     * 于是<b>计算期间</b>每一轮 planner 都会照常产出 {@code Craft(同一个缺口)}，
+     * 而实际上这一轮什么都没发起（{@code requestCraft} 因为 {@code calculationSlot}
+     * 已占用而返回 {@code Deferred}）。</p>
+     * <p>若面板照那个 plan 显示「本轮：发起合成 16x 铁锭」，玩家看到的就是一句
+     * <b>反复出现的、指向一个并没有发生的动作</b>的话 —— 而它最坏的理解是
+     * 「已经下单了」。这正是必须避免的：计划的动作 ≠ 已发出的 AE2 单。</p>
+     *
+     * <h2>为什么优先于 plan.action()</h2>
+     * <p>有计算在进行时，「系统此刻在做什么」的正确答案就是那一句计算状态；
+     * plan 的 Craft 只是「如果算完了还要再发起」的意图，此刻说出来只会误导。
+     * 而没有计算时保持原样（含 {@code Wait} 的「等待」）。</p>
+     *
+     * @param plan               本轮结论（可为 {@code null}）
+     * @param pendingCalculation 进行中的后台计算（可为 {@code null} = 没有）
+     * @return 一句可直接显示的文案
+     */
+    public static String describeAction(@Nullable QueuePlanner.Plan plan,
+                                        @Nullable CraftCalculationSlot.Attempt pendingCalculation) {
+        if (pendingCalculation != null) {
+            // 用「后台计算中」而不是「合成中」：后者是 CRAFTING（AE2 已收下这一单）的文案，
+            // 两者之间隔着一次异步计算与十几条复核（见 QueueExecutor#craft 的解释）。
+            return "后台计算中：" + pendingCalculation.amount() + "x "
+                    + shortItem(pendingCalculation.itemId())
+                    + "（队列项 " + pendingCalculation.nodeId() + "）";
+        }
         if (plan == null) {
             return "";
         }
         return switch (plan.action()) {
             case QueueAction.Execute e -> "购买 " + e.nodeId();
-            case QueueAction.Craft c -> "合成 " + c.gap().describe()
-                    + "（提交门禁关闭，只记日志）";
+            // 阶段 3：Craft 是真的发起。文案必须说「发起合成」而不是「已提交」——
+            // 两者之间隔着一次异步计算与十几条复核，说成已提交会让玩家
+            // 在计算被作废时以为系统吞了他的材料。
+            case QueueAction.Craft c -> "发起合成 " + c.gap().describe();
             case QueueAction.Remove r -> "出队 " + r.nodeIds().size() + " 项";
             case QueueAction.Wait w -> "等待";
             case QueueAction.Paused p -> "暂停：" + describePause(p.cause());
         };
+    }
+
+    /**
+     * 去掉命名空间前缀（面板空间紧张）。
+     *
+     * <p>与 {@code QueuePanel#shortName} 同口径：两处若不一致，同一件材料会在
+     * 「本轮动作」那行与行内缺口那行显示成两个名字。这里刻意不引 {@code ResourceLocation} ——
+     * 本类是零 MC 的，字符串切分就够了。</p>
+     */
+    private static String shortItem(@Nullable String itemId) {
+        if (itemId == null || itemId.isBlank()) {
+            return "";
+        }
+        int colon = itemId.indexOf(':');
+        return colon >= 0 ? itemId.substring(colon + 1) : itemId;
     }
 
     /**

@@ -105,6 +105,12 @@ final class CoreStatusData implements ContainerData {
      * 那会让玩家以为新核心的球体已经建好）。FE 容量取 {@code getMaxEnergyStored()}
      * （实现就是读配置 {@code feBufferCapacity}，可为 0）。</p>
      *
+     * <p><b>本轮追加的四个读数（编织已投入 / 满进度目标 / 结晶返还百分比 / 待入库结晶）
+     * 与上面那些在同一帧采样，不做任何本地推算</b>：目标值与返还百分比都是服务端按配置与
+     * 升级算出来的，客户端自己乘一遍就会与核心里的真值分叉。离线分支走 8 参构造
+     * （四个值全 0），所以 {@code weavingTarget()} 在离线时天然是 0 —— 界面据此把
+     * 「目标未知」与「目标为零」区分开。</p>
+     *
      * @param core       服务端核心；{@code null} = 这一帧没有可信的核心
      * @param connection 连接状态（由调用方按自己的判定优先级给出）
      */
@@ -121,7 +127,9 @@ final class CoreStatusData implements ContainerData {
                 Math.max(0, core.getFeHandler().getMaxEnergyStored()),
                 report(core.getSphereFormation()), report(core.getRingFormation()),
                 report(core.getWeavingRingFormation()),
-                quantumId(core.getQuantumLinkState()));
+                quantumId(core.getQuantumLinkState()),
+                core.weavingInvested(), core.weavingTarget(), core.crystalReturnPercent(),
+                core.pendingCrystals());
     }
 
     /**

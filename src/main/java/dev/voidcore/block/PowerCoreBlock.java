@@ -6,21 +6,27 @@ import dev.voidcore.blockentity.PowerCoreBlockEntity;
 import dev.voidcore.logic.PowerCoreInteraction;
 import dev.voidcore.menu.PowerCoreMenu;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.neoforged.neoforge.common.util.TriState;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * 发电核心方块：承载 {@link PowerCoreBlockEntity}，接入 ME 网格。
@@ -153,6 +159,57 @@ public class PowerCoreBlock extends AEBaseEntityBlock<PowerCoreBlockEntity> {
             return InteractionResult.PASS;
         }
         return openStatus(level, pos, player) ? InteractionResult.SUCCESS : InteractionResult.PASS;
+    }
+
+    /**
+     * 放置时把「跟着物品走的那部分进度」还给新核心。
+     *
+     * <h2>为什么走 {@code CUSTOM_DATA} 而不是 {@code BLOCK_ENTITY_DATA}</h2>
+     * <p>两者在 1.21 都能把数据带进方块实体，但语义完全不同：</p>
+     * <ul>
+     *   <li>{@code BLOCK_ENTITY_DATA}（{@code BlockItem#updateCustomBlockEntityTag}
+     *       在读档后自动灌）是<b>整块</b>灌进 BE 的存档 tag —— 卡槽、输入槽、奇点、
+     *       产物缓冲区、队列全都会跟着进来。那些东西的性质是「玩家资产，暂存在这里」，
+     *       它们该由 {@code addAdditionalDrops} 掉成物品、由玩家手动搬；自动整块灌
+     *       等于开了一条「复制核心内容」的路。</li>
+     *   <li>{@code CUSTOM_DATA} 是我们自己挑着搬的通道：这里只认三样
+     *       （{@code progression} / {@code upg2} / {@code upg}），
+     *       其余一概不碰。</li>
+     * </ul>
+     * <p>所以本条边界是硬要求，不是风格问题。</p>
+     *
+     * <h2>为什么客户端直接返回</h2>
+     * <p>{@code setPlacedBy} 在两端都会执行，而 BE 的权威只在服务端。
+     * 客户端那边写进去的东西会被服务端的同步覆盖，纯浪费，还可能短暂显示错数据。</p>
+     */
+    @Override
+    public void setPlacedBy(Level level, BlockPos pos, BlockState state,
+                            @Nullable LivingEntity placer, ItemStack stack) {
+        super.setPlacedBy(level, pos, state, placer, stack);
+        if (level.isClientSide()) {
+            return;
+        }
+        CustomData data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY);
+        if (data.isEmpty()) {
+            // 绝大多数情况：创造模式拿出来的、或从来没拆过的核心，没有任何自定义数据。
+            return;
+        }
+        CompoundTag tag = data.copyTag();
+
+        // 三样都按「可缺」读：老物品可能只有 upg，新物品可能只有 upg2 + progression。
+        CompoundTag progression = tag.contains("progression", Tag.TAG_COMPOUND)
+                ? tag.getCompound("progression") : null;
+        CompoundTag levelsNew = tag.contains("upg2", Tag.TAG_COMPOUND)
+                ? tag.getCompound("upg2") : null;
+        int[] legacyLevels = tag.contains("upg", Tag.TAG_INT_ARRAY)
+                ? tag.getIntArray("upg") : null;
+
+        if (progression == null && levelsNew == null && legacyLevels == null) {
+            return;   // 有 CUSTOM_DATA 但与核心无关（别的模组/命令写的），不碰
+        }
+        if (level.getBlockEntity(pos) instanceof PowerCoreBlockEntity core) {
+            core.restoreFromItem(progression, levelsNew, legacyLevels);
+        }
     }
 
     /**

@@ -1136,12 +1136,9 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
             return Math.clamp(wanted, min, this.imageHeight);
         }
         CoreStatus status = this.menu.getCoreStatus();
-        CoreStatusPanel.Density density = statusDensity();
         boolean notReady = status.connection() == CoreStatus.Connection.CORE_NOT_READY;
-        // 结构状态两行的空间必须**算在同一个高度里**：外框若不同步长高，
-        // 第二行会被外框底边切掉半截（`renderStatusBody` 的 scissor 到 availH 为止）。
-        // 所以这里与 renderStatusBody 共用 statusShowsStructure() 这一个判据，不各自判断。
-        int content = this.statusPanel.height(status, density, notReady, statusShowsStructure());
+        CoreStatusPanel.Density density = statusDensity(status, notReady);
+        int content = this.statusPanel.height(status, density, notReady, status.hasReadings());
         int wanted = STATUS_BODY_TOP + content + STATUS_BOTTOM_MARGIN;
         // 下限保证「标题 + 页签 + 至少一行读数」都能装下（且不超出面板本身），
         // 上限是树页的完整高度。
@@ -1149,23 +1146,13 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
         return Math.clamp(wanted, min, this.imageHeight);
     }
 
-    /**
-     * 状态页是否追加结构状态两行。
-     *
-     * <p><b>只在有可信读数时</b>（用户裁决：连接状态没有读数时跳过这两行）：
-     * 核心不在 / 终端断开时画「中央虚空核心：检测中」是在描述一个不存在的对象，
-     * 而且外框会为两行空状态白白长高 34px。</p>
-     *
-     * <p><b>只在状态页</b>：树页不画读数面板，这两行在那边没有落点。</p>
-     */
-    private boolean statusShowsStructure() {
-        return this.activeTab == Tab.CORE_STATUS && this.menu.getCoreStatus().hasReadings();
-    }
-
-    /** 状态页的读数密度：宽体（≥224）给大字号，窄体给紧凑字号。 */
-    private CoreStatusPanel.Density statusDensity() {
+    /** 优先使用宽版读数，在核心状态页高度不足时收紧排版。 */
+    private CoreStatusPanel.Density statusDensity(CoreStatus status, boolean notReady) {
         int w = Math.max(0, this.imageWidth - STATUS_BODY_PAD * 2);
+        int available = this.imageHeight - STATUS_BODY_TOP - STATUS_BOTTOM_MARGIN;
         return w >= CoreStatusPanel.WIDE_MIN_WIDTH
+                && this.statusPanel.height(status, CoreStatusPanel.Density.WIDE, notReady, status.hasReadings())
+                        <= available
                 ? CoreStatusPanel.Density.WIDE
                 : CoreStatusPanel.Density.COMPACT;
     }
@@ -1516,7 +1503,7 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
         guiGraphics.enableScissor(x, y, x + w, y + availH);
         try {
             this.statusPanel.draw(guiGraphics, this.font, status, x, y, w,
-                    statusDensity(), note, statusShowsStructure());
+                    statusDensity(status, notReady), note, status.hasReadings());
         } finally {
             guiGraphics.disableScissor();
         }
@@ -1608,7 +1595,12 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
 
         switch (this.activeTab) {
             case TREE -> renderTreeTooltip(g, mouseX, mouseY);
-            case CORE_STATUS -> this.statusPanel.renderTooltips(g, this.font, mouseX, mouseY);
+            case CORE_STATUS -> {
+                if (mouseY >= this.topPos + STATUS_BODY_TOP
+                        && mouseY < this.topPos + activeFrameHeight() - STATUS_BOTTOM_MARGIN) {
+                    this.statusPanel.renderTooltips(g, this.font, mouseX, mouseY);
+                }
+            }
             case CONSTRUCTION -> {
                 if (this.constructionPanel != null) {
                     this.constructionPanel.renderTooltips(g, mouseX, mouseY);

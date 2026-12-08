@@ -209,6 +209,63 @@ public interface QueueContext {
     List<ItemRequirement> missingFor(String nodeId);
 
     /**
+     * <b>下单口径</b>的缺口清单：决定「为哪一件材料向 AE2 下单、下多少」时用的那份数据。
+     *
+     * <h2>为什么它与 {@link #missingFor(String)} 是两份数据</h2>
+     * <p>两者的口径本来就不同，混用会出现两种相反的错误（都已实测）：</p>
+     * <ul>
+     *   <li>{@code missingFor} 回答的是「这一项<b>买得起吗</b>」，它是
+     *       「背包通道 / ME 通道各算一份，取总缺口更小的那条」——
+     *       也就是<b>展示</b>用的数字（玩家看到「还差 4 个」时确实是差 4 个）；</li>
+     *   <li>而合成单只能消耗 ME 网络里的材料，<b>背包里的东西不会被合成单用掉</b>。
+     *       所以「需要 AE2 帮我造多少」必须<b>只算 ME 那一侧</b>。</li>
+     * </ul>
+     * <p>若拿展示口径去下单：按背包口径算出的数量会<b>多造</b>（背包里已有的那份也造一遍），
+     * 而按展示口径算出的「缺口较小」又可能<b>漏掉 ME 侧真正缺的那件</b> ——
+     * 表现就是「队列说缺材料，但永远不下合成单」。</p>
+     *
+     * <h2>默认实现：返回入参（兼容旧实现与测试）</h2>
+     * <p>接口默认实现必须能让「只实现了老方法的上下文」继续编译并保持旧行为，
+     * 所以它原样返回 {@code displayGaps}。生产实现（{@code CoreQueueContext}）
+     * 覆写成「只算 ME 侧」的那份清单，见 {@code meShortfallsFor}。</p>
+     *
+     * <h2>为什么把「已有的显示缺口」传进来</h2>
+     * <p>决策阶段的注释（{@link QueuePlanner} ③-5）坚持「决策必须基于求值时的同一份数据」。
+     * 把求值阶段已经拿到的清单传进来，实现方就能在<b>不重新查询库存</b>的前提下
+     * 决定要不要换口径 —— 需要重算的那一侧（ME）才去重算。这既保住了
+     * 「同一次调用里只有一份输入」这条性质，也让默认实现可以零成本返回入参。</p>
+     *
+     * @param nodeId      节点 id
+     * @param displayGaps 求值阶段得到的缺口（展示口径，非 {@code null}）
+     * @return 下单口径的缺口；<b>不得</b>返回 {@code null}（没有缺口返回空列表）
+     */
+    default List<ItemRequirement> craftGapsFor(String nodeId, List<ItemRequirement> displayGaps) {
+        return displayGaps;
+    }
+
+    /**
+     * 这个缺口<b>此刻</b>是否值得再为它发一次合成计算（即不在失败退避中）。
+     *
+     * <h2>为什么它是「逐缺口」的</h2>
+     * <p>退避是按「队列项 + 物品」记账的（{@code CraftRetryThrottle}）：某项缺铁锭失败
+     * 进入退避，不该连带让同一项的另一件材料也等着。若把它做成整项一个布尔，
+     * 「退避中的缺口」就会和「造不出来的缺口」混在一起，于是这一项被误判成
+     * {@link QueueStatus#BLOCKED_RECIPE}（「缺配方」）—— 而玩家去样板终端里会找到样板，
+     * 那句提示就成了纯粹的误导。</p>
+     *
+     * <h2>默认实现：恒 {@code true}</h2>
+     * <p>没有退避概念的实现（测试里的假上下文、纯逻辑场景）不需要知道返回失败历史，
+     * 默认「可以再试」正是它们想要的行为；生产实现覆写成查真实的退避表。</p>
+     *
+     * @param nodeId 节点 id
+     * @param gap    待判断的缺口
+     * @return {@code true} = 可以现在为它下单；{@code false} = 退避中，跳过它去看后面的缺口
+     */
+    default boolean craftRetryReady(String nodeId, ItemRequirement gap) {
+        return true;
+    }
+
+    /**
      * 单个缺口物品能否通过 AE2 合成得到（即 ME 网络里存在可用的样板/配方）。
      *
      * <p>它把「缺材料」进一步分成两条出路（{@code docs/design/AUTO_UPGRADE_QUEUE_DESIGN.md} §4.1）：</p>
@@ -253,15 +310,21 @@ public interface QueueContext {
      * 合成 CPU 是否处于冷却/不可用状态（全局闸门）。
      *
      * <p>它是<b>全局</b>的，不是针对某个节点的：返回 {@code true} 时，
-     * {@link QueuePlanner} 在「没有任何 READY」的分支里直接产出 {@link QueueAction.Wait}，
-     * 连合成单都不下。</p>
+     * {@link QueuePlanner} 在「没有任何 READY」的分支里不再产出 {@link QueueAction.Craft}。
+     * 注意它<b>不会</b>让 planner 直接返回 {@link QueueAction.Wait} ——
+     * 那会让「在等 CPU」与「缺口造不出来」在 UI 上变成同一件事。planner 仍会扫一遍缺口，
+     * 把<b>确有可合成缺口</b>的那些项标成 {@link QueueStatus#WAITING_CPU}
+     * （并把展示缺口原样保留），其余项保持各自的 BLOCKED_RECIPE / WAITING_PREREQUISITE。</p>
      *
-     * <p><b>为什么它不产生 {@link QueueStatus#WAITING_CPU}</b>：那个状态按
-     * {@code docs/design/AUTO_UPGRADE_QUEUE_DESIGN.md} §4 是「某项在等 CPU」，而第一版并发策略是
-     * 「一台核心最多一单」，CPU 忙不忙对调度器是一个全局闸门。把它写成每项的状态，
-     * 会让 UI 出现「所有项都在等 CPU」这种明显错误（它们的等待原因各不相同）。</p>
+     * <p><b>它排在 Execute 之后</b>：{@link QueueAction.Execute} 会扣 ME 材料，
+     * 但它<b>不占</b> AE2 的合成 CPU，所以「没有空闲 CPU」不该拖住一次本来就能完成的购买。</p>
      *
-     * @return 冷却中为 {@code true}
+     * <p><b>为什么它本身不是「每项的阻塞原因」</b>：它是全局闸门，对每一项都同样成立。
+     * 把全局闸门无条件写成每项的状态，会让「所有项都 WAITING_CPU」这种明显错误的结论
+     * 出现在 UI 上（例如一个前置都没满足的项，它等的是前置，不是 CPU）。
+     * 所以只有「缺口可造、且只差一台 CPU」的项才带着这个状态。</p>
+     *
+     * @return 没有可用空闲 CPU 为 {@code true}
      */
     boolean cpuCoolingDown();
 }

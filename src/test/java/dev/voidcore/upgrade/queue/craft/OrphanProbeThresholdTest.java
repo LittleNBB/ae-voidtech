@@ -303,16 +303,27 @@ class OrphanProbeThresholdTest {
         void submittedNotAffected() {
             UUID craftId = UUID.randomUUID();
             CraftTicketRegistry registry = new CraftTicketRegistry(1);
-            // 注意不能用 restore()：它按设计会把非 ORPHANED 状态一律强制成 UNKNOWN
-            // （盘上的终局/过程态都不可信）。要造 SUBMITTED 必须走 register()。
-            // register 受 SUBMIT_GATE_OPEN 限制，所以这里直接说明它必然失败 ——
-            // 换句话说：**当前门禁关闭时，内存里不可能存在非 UNKNOWN 的单**。
-            assertThrows(IllegalStateException.class,
-                    () -> registry.register(
+            // 阶段 3：register() 不再有编译期门禁，所以可以直接造一张 SUBMITTED 的单。
+            // （阶段 2A 时这里必须靠 restore 造数据，且只能得到 UNKNOWN —— 那条限制已解除。）
+            assertTrue(registry.register(
                             CraftTicket.submitted(craftId, "A", "minecraft:iron_ingot", 16L)),
-                    "门禁关闭时 register 必须拒绝。这条测试顺带钉住「门禁仍然是关的」");
+                    "阶段 3 起 register 对空表且无活动单时必须成功");
+            assertEquals(CraftTicketState.SUBMITTED, registry.activeTicket().state(),
+                    "前提：确实是一张 SUBMITTED 的单");
 
-            // 走 restore 造一张单，它会被强制成 UNKNOWN —— 这本身就是设计意图
+            // SUBMITTED 还在等 AE2 回调，诊断绝不该把它升级成孤儿。
+            var newly = registry.diagnoseOrphans(true);
+            assertTrue(newly.isEmpty(), "SUBMITTED 不该被判孤儿 —— 它还在等 AE2 的权威回调");
+            assertEquals(CraftTicketState.SUBMITTED, registry.activeTicket().state(),
+                    "状态原样保留");
+            assertEquals(0, registry.probesOf(craftId), "非 UNKNOWN 的单不该被计数");
+        }
+
+        @Test
+        @DisplayName("restore 仍会把 SUBMITTED 强制成 UNKNOWN（盘上的过程态不可信）")
+        void restoreStillForcesUnknown() {
+            UUID craftId = UUID.randomUUID();
+            CraftTicketRegistry registry = new CraftTicketRegistry(1);
             assertTrue(registry.restore(new CraftTicket(craftId, "A", "minecraft:iron_ingot", 16L,
                     CraftTicketState.SUBMITTED, false)));
             assertEquals(CraftTicketState.UNKNOWN, registry.allTickets().get(0).state(),

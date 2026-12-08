@@ -497,6 +497,167 @@ class ModifierCollectorTest {
         }
     }
 
+    // =====================================================================================
+    // 7. 虚境编织环模块贡献（2026-12-07）
+    // =====================================================================================
+
+    /**
+     * 虚境编织环的 {@code output.contact_bonus} 贡献。
+     *
+     * <h2>这组测试防的是哪一类缺陷</h2>
+     * <p>编织环是<b>追加</b>在物质转换环之上的第二个模块来源，而两者共用同一个
+     * {@link FactorMerger}。最容易错的不是数值，而是<b>条件</b>：</p>
+     * <ol>
+     *   <li>把编织环的开关混进物质转换环的判定 —— 于是「只建了编织环」也拿到
+     *       吞吐 +25% 与 η +10%，而那两个加成属于另一个环；</li>
+     *   <li>反过来，编织环成型了但没追加条目 —— 玩家投入了 1000 个结晶，什么都不发生；</li>
+     *   <li>零加成（{@code ratio = 0}）时仍追加一条 0 值贡献 —— 数值上无害，
+     *       但诊断轨迹里会多一条「编织环给了 0」，让人以为环没生效是数据问题。</li>
+     * </ol>
+     */
+    @Nested
+    @DisplayName("7. 虚境编织环：output.contact_bonus 按进度追加")
+    class VoidWeavingRingModule {
+
+        @Test
+        @DisplayName("★ 只建编织环：恰好 1 条 contact_bonus ADD，不携带物质转换环的两条")
+        void weavingRingAloneAddsOneContribution() {
+            List<FactorContribution> cs =
+                    ModifierCollector.moduleContributions(false, false, true, 0.25D);
+
+            assertEquals(1, cs.size(),
+                    "编织环只贡献 contact_bonus 一条；物质转换环的吞吐/效率不属于它。实际 "
+                            + describe(cs));
+            FactorContribution c = cs.get(0);
+            assertEquals(FactorRegistry.OUTPUT_CONTACT_BONUS, c.factor());
+            assertEquals(MergeRule.ADD, c.rule(),
+                    "contact_bonus 只允许 ADD（乘数是 1 + B_C），这里是唯一的合法规则");
+            assertEquals(0.25D, c.value(), 1.0E-12D);
+            assertEquals(ModifierCollector.MODULE_VOID_WEAVING_RING, c.sourceId(),
+                    "来源必须是 module:void_weaving_ring，诊断里要能与另一个环区分");
+        }
+
+        @Test
+        @DisplayName("★ 两环都建：共 3 条，各自因子与来源都不串")
+        void bothRingsGiveThreeContributions() {
+            List<FactorContribution> cs =
+                    ModifierCollector.moduleContributions(true, true, true, 0.25D);
+
+            assertEquals(3, cs.size(), "物质转换环 2 条 + 编织环 1 条，实际 " + describe(cs));
+
+            FactorContribution ratio = contributionOf(cs, FactorRegistry.THROUGHPUT_BATCH_RATIO);
+            assertEquals(ModifierCollector.MODULE_MATTER_CONVERSION_RING, ratio.sourceId());
+            assertEquals(0.25D, ratio.value(), 1.0E-12D, "物质转换环的数值一个字都不许变");
+
+            FactorContribution eff = contributionOf(cs, FactorRegistry.OUTPUT_EFFICIENCY);
+            assertEquals(ModifierCollector.MODULE_MATTER_CONVERSION_RING, eff.sourceId());
+            assertEquals(0.10D, eff.value(), 1.0E-12D, "物质转换环的数值一个字都不许变");
+
+            FactorContribution contact = contributionOf(cs, FactorRegistry.OUTPUT_CONTACT_BONUS);
+            assertEquals(ModifierCollector.MODULE_VOID_WEAVING_RING, contact.sourceId());
+            assertEquals(0.25D, contact.value(), 1.0E-12D);
+        }
+
+        @Test
+        @DisplayName("★ 环成型但加成为 0（未投入）：不追加 0 值条目")
+        void zeroRatioAddsNothing() {
+            List<FactorContribution> cs =
+                    ModifierCollector.moduleContributions(false, false, true, 0.0D);
+            assertTrue(cs.isEmpty(),
+                    "投入 0 个结晶时不该留下一条「编织环给了 0」的诊断，实际 " + describe(cs));
+
+            // 球体+环仍照旧生效（它们的条件不受编织环影响）。
+            assertEquals(2, ModifierCollector.moduleContributions(true, true, true, 0.0D).size(),
+                    "编织环零加成不能连带把物质转换环的两条也吃掉");
+        }
+
+        @Test
+        @DisplayName("★ 非有限加成按「没生效」处理（NaN 会让整个因子变 NaN）")
+        void nonFiniteRatioIsTreatedAsAbsent() {
+            assertTrue(ModifierCollector
+                    .moduleContributions(false, false, true, Double.NaN).isEmpty(),
+                    "NaN 一旦进 FactorMerger，整个 contact_bonus 会变成 NaN");
+            assertTrue(ModifierCollector
+                    .moduleContributions(false, false, true, Double.POSITIVE_INFINITY).isEmpty());
+            assertTrue(ModifierCollector
+                    .moduleContributions(false, false, true, -0.5D).isEmpty(),
+                    "负加成不该生效（它在因子层会被夹到 0，但这里就不该产出）");
+        }
+
+        @Test
+        @DisplayName("★ 编织环拆掉后加成消失：已投入量不参与判定（存在 BE 里）")
+        void demolishedRingStopsContributing() {
+            // 同一份「已投入满进度」的加成比例，环拆掉之后一次都不该给。
+            assertTrue(ModifierCollector.moduleContributions(false, false, false, 0.25D).isEmpty(),
+                    "环不在了就不加：已投入量仍留在 BE 里，但它不该绕过成型判定");
+            assertEquals(1, ModifierCollector
+                            .moduleContributions(false, false, true, 0.25D).size(),
+                    "建回来立刻恢复（进度没丢），且不重复叠加");
+        }
+
+        @Test
+        @DisplayName("★ 两参桥接行为不变：编织参数恒为「未成型 / 零加成」")
+        void bridgeOverloadIsUnchanged() {
+            assertEquals(0, ModifierCollector.moduleContributions(false, false).size());
+            assertEquals(0, ModifierCollector.moduleContributions(true, false).size());
+            assertEquals(0, ModifierCollector.moduleContributions(false, true).size());
+            assertEquals(2, ModifierCollector.moduleContributions(true, true).size(),
+                    "两参重载必须仍然只给物质转换环那 2 条");
+
+            // 与四参显式传「编织环未成型」逐项等价。
+            assertSameContributions(ModifierCollector.moduleContributions(true, true),
+                    ModifierCollector.moduleContributions(true, true, false, 0.0D));
+        }
+
+        @Test
+        @DisplayName("合并结果：contact_bonus = 0.25，与节点贡献叠加而不是覆盖")
+        void weavingBonusAddsUpWithNodes() {
+            List<FactorContribution> nodes = ModifierCollector.collectContributionsWith(
+                    id -> 1, List.of(contactNode()), Set.of());
+            List<FactorContribution> all = new java.util.ArrayList<>(nodes);
+            all.addAll(ModifierCollector.moduleContributions(false, false, true, 0.25D));
+
+            FactorMerger.Result merged = ModifierCollector.merge(all, false);
+            assertEquals(0.75D, merged.get(FactorRegistry.OUTPUT_CONTACT_BONUS), 1.0E-12D,
+                    "节点 0.5 + 编织环 0.25 = 0.75（ADD 相加，不是覆盖成 0.25）");
+            assertTrue(merged.errors().isEmpty(),
+                    "编织环贡献必须是合法贡献，实际 " + merged.errors());
+        }
+
+        @Test
+        @DisplayName("返回的列表不可变（与物质转换环同一约束）")
+        void weavingListsAreImmutable() {
+            List<FactorContribution> only = ModifierCollector
+                    .moduleContributions(false, false, true, 0.25D);
+            org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException.class,
+                    () -> only.add(new FactorContribution(
+                            FactorRegistry.OUTPUT_BASE_AE, MergeRule.ADD, 999.0D, "evil")),
+                    "编织环的贡献列表也必须不可变");
+        }
+    }
+
+    /** 按因子 id 取贡献（找不到就 fail，避免 NPE 掩盖真实原因）。 */
+    private static FactorContribution contributionOf(List<FactorContribution> cs, String factor) {
+        for (FactorContribution c : cs) {
+            if (factor.equals(c.factor())) {
+                return c;
+            }
+        }
+        throw new AssertionError("缺少因子 " + factor + "，实际 " + describe(cs));
+    }
+
+    /** 逐项比较两份贡献（因子 / 规则 / 值 / 来源）。 */
+    private static void assertSameContributions(List<FactorContribution> a,
+                                                List<FactorContribution> b) {
+        assertEquals(a.size(), b.size(), "条数应当一致：" + describe(a) + " vs " + describe(b));
+        for (int i = 0; i < a.size(); i++) {
+            assertEquals(a.get(i).factor(), b.get(i).factor());
+            assertEquals(a.get(i).rule(), b.get(i).rule());
+            assertEquals(a.get(i).value(), b.get(i).value(), 0.0D);
+            assertEquals(a.get(i).sourceId(), b.get(i).sourceId());
+        }
+    }
+
     /** 便于失败时定位：把贡献列表拼成可读字符串。 */
     private static String describe(List<FactorContribution> cs) {
         if (cs.isEmpty()) {

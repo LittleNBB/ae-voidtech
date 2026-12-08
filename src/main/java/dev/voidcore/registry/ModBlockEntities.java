@@ -2,6 +2,7 @@ package dev.voidcore.registry;
 
 import dev.voidcore.VoidCore;
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
+import dev.voidcore.blockentity.VoidTntBlockEntity;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.neoforged.neoforge.registries.DeferredHolder;
@@ -19,5 +20,10 @@ public final class ModBlockEntities {
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<PowerCoreBlockEntity>> POWER_CORE =
             REGISTER.register("power_core", () -> BlockEntityType.Builder
                     .of(PowerCoreBlockEntity::new, ModBlocks.POWER_CORE.get())
+                    .build(null));
+
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<VoidTntBlockEntity>> VOID_TNT =
+            REGISTER.register("void_tnt", () -> BlockEntityType.Builder
+                    .of(VoidTntBlockEntity::new, ModBlocks.VOID_TNT.get())
                     .build(null));
 }

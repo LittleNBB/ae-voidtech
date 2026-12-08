@@ -34,6 +34,10 @@ public final class VoidPalette {
     /** 07:46 第 8 色（{@code #696D88}）——仅禁用态/深度凹陷。 */
     public static final int DISABLED = 0xFF696D88;
 
+    static final int WEAVING_TEXT = 0xFF68465F;
+    static final int WEAVING_THREAD = 0xFF9A6984;
+    static final int WEAVING_STITCH = 0xFFDAB2C5;
+
     /** 槽位步进（07:210 / UpgradesPanel.java:49）：物品格 16 + 间隙 2。 */
     public static final int SLOT_SIZE = 18;
 

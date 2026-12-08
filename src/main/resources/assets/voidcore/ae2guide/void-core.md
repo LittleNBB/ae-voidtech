@@ -24,7 +24,15 @@ Place the core next to a connected ME cable. A normal right-click opens its stat
 
 To feed by hand, sneak and right-click while holding a non-block item. Each click feeds one item from the stack. Sneak to place a hopper on top of the core and use it to feed blocks or larger batches.
 
-Insert a Void Compatibility Card into the core to switch the output to FE for an adjacent receiver. Remove the card to resume AE output.
+Insert a Void Compatibility Card into the core to switch the output to FE. The card stops AE output and gives the core a second way out for its energy, and the two never run at the same time.
+
+With the card in, the core writes FE **straight into the ME network it is attached to**, through the cable or the quantum link:
+
+- **Requires Applied Flux.** Install it and put an **Applied Flux FE storage cell** in a drive on the same **powered** ME network. This is not an AE2 energy cell and not a Redstone cell — FE only moves through the Applied Flux FE cell.
+- **Local fallback.** Whatever the cell will not take stays in the core's **local FE buffer**, which the five non-top faces still expose to cables and machines.
+- **Small allowance.** Direct storage needs no local capacity: a buffer configured to 0 still feeds the network, and stale FE keeps being pushed out on ticks that generate nothing.
+
+Remove the card to resume AE output. The local buffer is kept as it is.
 
 ## Install the upgrade terminal
 
@@ -42,7 +50,11 @@ To keep the core on the network without extending a cable through the sphere, pu
 
 Build the central sphere before adding either ring. The Matter Conversion Ring and the Void Weaving Ring meet at shared rails and anchors. **Void Core Status** shows the Matter Conversion Ring’s batch size and efficiency bonuses after it forms. Use **Finish** on an assembled Matter Conversion Ring to add the inner panels. If construction stops, clear the indicated obstruction or replenish materials, then resume from the terminal.
 
-Once the Void Weaving Ring forms, contact can exceed 100% with sufficient material input. Check the actual contact in **Void Core Status**. Use a stonecutter to turn conversion rails into weaving frames or inner panels, and conversion coils into weaving filaments.
+Crystal recovery unlocks the first time actual contact reaches 10%. The core recovers one Void Crystal per 100 units of material consumed, or ten per 100 once the Matter Conversion Ring forms. Fractions carry over between batches. Crystals go into the connected ME network, and any held by the core can be claimed from its status screen.
+
+The Void Weaving Ring threads reality and the Void together into a simulated world that cannot be allowed to exist. Use Void Crystals on the assembled ring's controller to advance weaving. As weaving progresses, contact contributes more energy. At 100% weaving, sufficient material input can push contact past 100%. Repairing a broken ring restores its saved weaving progress.
+
+Use a stonecutter to turn conversion rails into weaving frames or inner panels, and conversion coils into weaving filaments.
 
 The weaving frame and filament form the ring. Couplers sit by the two crossings with the Matter Conversion Ring. Four phase alignment stations flank the filament runs, and the controller sits on a low section. Right-click that controller with an empty hand to check the ring or find the first missing block. If you built the earlier ring, select **Materials** and **Build** to add these modules to the existing ring.
 

@@ -106,19 +106,29 @@ public enum QueueStatus {
     WAITING_PREREQUISITE,
 
     /**
-     * 没有空闲的合成 CPU。
+     * 没有空闲的合成 CPU —— 这一项<b>有可合成的缺口</b>，但此刻没有 CPU 能接单。
      *
-     * <p><b>当前实现不产生这个值</b>，enum 里保留它是为了两件事：</p>
-     * <ul>
-     *   <li>与 {@code docs/design/AUTO_UPGRADE_QUEUE_DESIGN.md} §4 的状态表一字不差地对齐 ——
-     *       UI 与日志的映射表按那张表写，若这里少一个值，映射表就得有一处「缺省分支」，
-     *       而那正是将来漏掉一种情况的入口；</li>
-     *   <li>第一版并发策略是「一台核心最多一单」，CPU 是否空闲对调度器而言是一个<b>全局</b>闸门
-     *       （{@link QueueContext#cpuCoolingDown()} → {@link QueueAction.Wait}），
-     *       它不构成任何<b>单个队列项</b>的阻塞原因。把全局闸门写成每项的状态，
-     *       会让「所有项都 WAITING_CPU」这种明显错误的结论出现在 UI 上。</li>
-     * </ul>
-     * <p>等调度器将来支持「多个 CPU / 按项选 CPU」时，这个值才会自然地成为某项的求值结论。</p>
+     * <h2>它为什么在阶段 3 才真正被产生</h2>
+     * <p>阶段 1/2A 时 {@link QueueAction.Craft} 不会真的发起合成，所以「CPU 忙不忙」
+     * 对调度器没有决策价值，{@link QueueContext#cpuCoolingDown()} 的判定在
+     * {@link QueuePlanner} 里直接产出 {@link QueueAction.Wait}，本状态从不出现。
+     * 阶段 3 开放真实提交之后，「有没有一台能被自动选中的空闲 CPU」变成一个
+     * 必须回答的问题（{@code CoreQueueContext#cpuCoolingDown} 已实现真实的 CPU 扫描），
+     * 于是它可以如实标在<b>具体那一项</b>上。</p>
+     *
+     * <h2>为什么标在项上不再是「明显错误」</h2>
+     * <p>{@link QueueContext#cpuCoolingDown()} 本身是全局的，把它直接写成「每一项都 WAITING_CPU」
+     * 才是错的。这里只在<b>确有可合成缺口</b>的那些项上写：它们正在等的<b>确实就是 CPU</b> ——
+     * 缺口找得到、样板也在，唯一缺的是一台空闲 CPU。而「缺口造不出来」的项仍然会被
+     * 改写成 {@link #BLOCKED_RECIPE}、「前置没满足」的项仍然是
+     * {@link #WAITING_PREREQUISITE}，各自保留自己的真实处境。</p>
+     *
+     * <h2>它不携带新的原因类型</h2>
+     * <p>reason 仍然是 {@link QueueBlockReason.MissingMaterials}（<b>展示口径</b>的缺口），
+     * 因为「缺哪些材料」这件事没有因为等 CPU 而改变。UI 因此能同时显示
+     * 「在等 CPU」和玩家真正缺什么。刻意不新增 {@code QueueBlockReason} 子类型：
+     * 那会让 {@code sealed} 接口的每个穷尽 {@code switch}（命令、线格式映射）都要改一遍，
+     * 而它承载的信息与 MissingMaterials 完全相同。</p>
      */
     WAITING_CPU,
 

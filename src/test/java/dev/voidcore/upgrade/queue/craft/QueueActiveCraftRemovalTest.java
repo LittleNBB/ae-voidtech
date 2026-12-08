@@ -314,15 +314,13 @@ class QueueActiveCraftRemovalTest {
     // 辅助
     // =====================================================================================
 
-    /** 建一个含单张 SUBMITTED 活动单的登记表（门禁关闭，所以只能用 restore 之外的方式）。 */
+    /** 建一个含单张活动单的登记表（走生产路径：restore → UNKNOWN 占槽）。 */
     private static CraftTicketRegistry registryWithActive(String craftId, String nodeId) {
         CraftTicketRegistry registry = new CraftTicketRegistry(1);
-        // register() 被 SUBMIT_GATE_OPEN=false 拦住，所以这里走「restore 得到 UNKNOWN」
-        // 再造一张 SUBMITTED 形状的单 —— 但 restore 会强制成 UNKNOWN。
-        //
-        // 结论：本文件里需要"真 SUBMITTED"的用例只能通过 restore + 断言 UNKNOWN 来表达。
-        // 为了覆盖 SUBMITTED 这一态，这里退一步用 restore，并在断言里接受 UNKNOWN
-        //（两者都 occupiesSlot()，保护行为完全相同）。
+        // 阶段 3：register() 的门禁常量已删除，所以这里也可以直接 register 造 SUBMITTED。
+        // 但仍优先走 restore：它产生的 UNKNOWN 也是真正会占槽的形态，而
+        // 「删除保护」的判定依据是 occupiesSlot() —— 两者在这一层完全等价，
+        // 用 restore 的好处是不依赖「刚登记的单状态是什么」这个细节。
         registry.restore(CraftTicket.submitted(
                 UUID.nameUUIDFromBytes(craftId.getBytes(java.nio.charset.StandardCharsets.UTF_8)),
                 nodeId, "minecraft:iron_ingot", 16L));

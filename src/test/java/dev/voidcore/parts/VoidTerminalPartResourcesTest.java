@@ -141,6 +141,13 @@ class VoidTerminalPartResourcesTest {
                 // 处理它属于「清理既有资源」，不在本任务（Part 骨架）范围内，
                 // 且删别人的文件容易与并行代理冲突。这里显式记账，等专门清理时再删。
                 .filter(k -> !PREEXISTING_ORPHANS.contains(k))
+                // 豁免：护甲层贴图（models/armor/*）**不经 JSON 模型的 textures 字段引用**。
+                // ModArmorMaterials 里 new ArmorMaterial.Layer(id("void_armor")) 由代码解析，
+                // ArmorMaterial.Layer#resolveTexture 直接拼出
+                // textures/models/armor/<assetName>_layer_1.png 与 _layer_2.png，
+                // 所以「没有模型引用」对它们恒成立，不能算作改名后的残留。
+                // 注意：这只豁免护甲层这一个类别，新增真正的孤儿贴图仍然会让本测试失败。
+                .filter(k -> !k.startsWith(ARMOR_LAYER_TEXTURE_PREFIX))
                 .toList();
 
         assertTrue(orphans.isEmpty(), "以下贴图没有被任何模型引用（多半是改名后的残留）：" + orphans);
@@ -148,6 +155,21 @@ class VoidTerminalPartResourcesTest {
 
     /** 已知的、早于本任务的孤儿贴图；有出处、有理由，不是放行任意缺失。 */
     private static final java.util.Set<String> PREEXISTING_ORPHANS = java.util.Set.of("item/power_core");
+
+    /**
+     * 护甲层贴图的前缀豁免。
+     *
+     * <p>这类贴图<b>不由任何 JSON 模型的 {@code textures} 字段引用</b>，而是由
+     * {@code ModArmorMaterials} 里的
+     * {@code new ArmorMaterial.Layer(ResourceLocation.fromNamespaceAndPath(MODID, "void_armor"))}
+     * 在代码里按 {@code textures/models/armor/<assetName>_layer_1.png} 与
+     * {@code _layer_2.png} 解析（{@code ArmorMaterial.Layer#resolveTexture}）。
+     * 「没有模型引用」对它们恒成立，因此不能算作改名后的无引用残留。</p>
+     *
+     * <p><b>边界</b>：只豁免这一类别（{@code models/armor/} 前缀），
+     * 新增真正无人引用的孤儿贴图<b>仍然会</b>让本测试失败。</p>
+     */
+    private static final String ARMOR_LAYER_TEXTURE_PREFIX = "models/armor/";
 
     // ---------------------------------------------------------------- 3
 

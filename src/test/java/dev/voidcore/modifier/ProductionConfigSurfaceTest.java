@@ -29,6 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code baseAePerTick} / {@code maxAePerTick} / {@code contactCurveExp} /
  * {@code outputBonusPerLevel} / {@code bandwidthBase} / {@code bandwidthPerLevel} /
  * {@code contactGainPerUnit} / {@code contactDecayPerTick}）。
+ * <b>2026-12-07</b> 又加了虚境编织环的 2 个旁路字段（{@code weavingFullProgressCost} /
+ * {@code weavingContactBonus}），所以现在是 20 个。
  * 这个事实此前<b>只写在文档里</b>——代码里没有任何断言，于是：</p>
  * <ul>
  *   <li>再往 {@code Params} 加一个没人读的字段，不会有任何东西变红；</li>
@@ -40,7 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <h2>本类能证明什么、不能证明什么（重要，别把它当验收）</h2>
  * <p><b>能</b>：</p>
  * <ol>
- *   <li>{@code Params} 的字段集合恰好是这 18 个，且分类不漂移（§1）；</li>
+ *   <li>{@code Params} 的字段集合恰好是这 20 个，且分类不漂移（§1）；</li>
  *   <li>联系度侧 8 个因子的<b>注册默认值与范围</b>与生产读的配置/硬编码值<b>逐位相同</b>（§2）——
  *       这正是「将来把 {@code ModifierCollector.collect} 从 {@code params.*} 改成
  *       {@code merged.get(...)} 时行为完全不变」的可执行证据；</li>
@@ -63,7 +65,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ProductionConfigSurfaceTest {
 
     // =====================================================================================
-    // 冻结清单：18 个字段 = 7 活 + 8 死 + 3 旁路
+    // 冻结清单：20 个字段 = 7 活 + 8 死 + 5 旁路
     // =====================================================================================
 
     /**
@@ -100,17 +102,26 @@ class ProductionConfigSurfaceTest {
             "contactDecayPerTick"); // 旧衰减模型，零调用点
 
     /**
-     * <b>活着但不在输出公式里</b>的 3 个字段（审计 §1.2C）。
+     * <b>活着但不在输出公式里</b>的 5 个字段（审计 §1.2C）。
      *
-     * <p>它们服务于 FE 出口（{@code fePerAe} / {@code feBufferCapacity}）与面板绑定
-     * （{@code linkMaxDistance}），不参与发电公式。把它们单独列出来是为了让
+     * <p>它们服务于 FE 出口（{@code fePerAe} / {@code feBufferCapacity}）、面板绑定
+     * （{@code linkMaxDistance}）与虚境编织环（{@code weavingFullProgressCost} /
+     * {@code weavingContactBonus}），不参与发电公式。把它们单独列出来是为了让
      * 「不在 §2 的联系度清单里，也不在 §1 的僵尸清单里」这件事有明确归属，
      * 而不是变成一个只能靠排除法推断的第三类。</p>
+     *
+     * <p><b>编织两字段为什么在这里而不是「活」</b>：它们经
+     * {@code ModifierCollector.moduleContributions(...)} 折算成一条
+     * {@code output.contact_bonus} 贡献，但<b>不是</b>由 {@code collect} 从
+     * {@code params} 搬进 {@code CalculationContext} 的 —— 与 FE 两字段同形：
+     * 值是活的，但不走那条通道。</p>
      */
     private static final Set<String> SIDECAR_FIELDS = Set.of(
             "fePerAe",
             "feBufferCapacity",
-            "linkMaxDistance");
+            "linkMaxDistance",
+            "weavingFullProgressCost",
+            "weavingContactBonus");
 
     /** 取某类的 public 非静态字段名（保持声明顺序，便于失败时读）。 */
     private static Set<String> publicFields(Class<?> type) {
@@ -136,11 +147,11 @@ class ProductionConfigSurfaceTest {
     // =====================================================================================
 
     @Nested
-    @DisplayName("1. 配置表面：18 个字段的分类不许静默漂移")
+    @DisplayName("1. 配置表面：20 个字段的分类不许静默漂移")
     class SurfaceInventory {
 
         @Test
-        @DisplayName("★ Params 字段全集恰好 = 7 活 + 8 死 + 3 旁路（加字段会红）")
+        @DisplayName("★ Params 字段全集恰好 = 7 活 + 8 死 + 5 旁路（加字段会红）")
         void paramsFieldsMatchFrozenInventory() {
             Set<String> actual = publicFields(VoidCoreConfig.Params.class);
 
@@ -192,7 +203,7 @@ class ProductionConfigSurfaceTest {
         @DisplayName("活字段数 = 7（若变成 6 或 8，说明生产路径的依赖面变了）")
         void liveFieldCount() {
             assertEquals(7, LIVE_FIELDS.size(),
-                    "活字段数是审计的核心结论之一（7/18）。变化意味着有字段被接入或摘出生产路径 ——"
+                    "活字段数是审计的核心结论之一（7/20）。变化意味着有字段被接入或摘出生产路径 ——"
                             + "那必须是一次显式裁决，不是一次测试调整");
         }
 

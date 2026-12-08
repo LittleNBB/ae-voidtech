@@ -458,23 +458,265 @@ public final class CoreQueueContext implements QueueContext {
     }
 
     /**
-     * 合成 CPU 是否处于冷却 / 不可用状态。
+     * 合成 CPU 是否处于不可用状态（全局闸门）。
      *
-     * <p><b>当前恒返回 {@code false}（刻意）</b>：本阶段真实提交是锁死的
-     * （{@code CraftTicketRegistry.SUBMIT_GATE_OPEN == false}），所以「CPU 忙不忙」
-     * 对调度器没有任何决策价值 —— 它从来没有机会下单。</p>
+     * <h2>阶段 3：真实提交已开放，这里必须真的回答</h2>
+     * <p>阶段 2A 时本方法恒返回 {@code false}，理由是「门禁关着，CPU 忙不忙没有决策价值」。
+     * 那道门禁已经删除，{@link QueueAction.Craft} 现在会<b>真的</b>发起一次合成 ——
+     * 于是「有没有空闲 CPU」变成一个必须回答的问题：不回答就会在 CPU 全忙时
+     * 反复发起计算，每次都跑完一棵配方树，然后在 {@code submitJob} 被
+     * {@code NO_CPU_FOUND / NO_SUITABLE_CPU_FOUND} 拒绝。</p>
      *
-     * <p>之所以不索性返回 {@code true}：那会让 {@link QueuePlanner} 在
-     * 「没有 READY」的分支里一律 Wait，<b>连那份「有哪些缺口可以合成」的诊断都不再产出</b>。
-     * 返回 {@code false} 让 planner 正常走到 ③-5，把每个缺口可否合成的结论算出来 ——
-     * 那些结论现在只用于显示与日志，但它们是打开门禁之后立刻就起作用的同一份代码路径。</p>
+     * <h2>判据：没有任何一个「本机来源能被自动选中」的空闲 CPU</h2>
+     * <p>与 AE2 的 {@code CraftingService#findSuitableCraftingCPU} 保持<b>同一口径</b>
+     * （已源码核验 {@code CraftingCPUCluster#canBeAutoSelectedFor}）：</p>
+     * <pre>
+     * case ANY          -> true
+     * case PLAYER_ONLY  -> source.player().isPresent()
+     * case MACHINE_ONLY -> source.player().isEmpty()
+     * </pre>
+     * <p>我们的提交来源是 {@code IActionSource.ofMachine(core)} —— <b>没有 player</b>。
+     * 所以本机视角下 {@code PLAYER_ONLY} 的 CPU 是<b>不可</b>自动选中的，
+     * 而 {@code MACHINE_ONLY} 的<b>可以</b>。这一条容易写反（直觉会说「只给玩家的
+     * CPU 我们别动」，但那只对 ANY 成立）；写反的后果是「明明有可用 CPU 却永远在等」
+     * 或者「以为能提交，结果被 NO_SUITABLE_CPU_FOUND 拒」。</p>
      *
-     * <p>⚠ 打开 {@code SUBMIT_GATE_OPEN} 时必须回来实现它（问 AE2 的 CPU 列表），
-     * 否则会在 CPU 全忙时反复尝试提交。</p>
+     * <p><b>为什么不判容量（{@code getAvailableStorage() >= plan.bytes()}）</b>：
+     * 那个数字要等计划算完才知道，而本方法在<b>算之前</b>被问到。按容量预筛会
+     * 把「CPU 空闲但偏小」误判成「没有 CPU」，而 AE2 在 {@code submitJob} 里
+     * 本来就会用 {@code NO_SUITABLE_CPU_FOUND} 精确拒绝这种情况 ——
+     * 让权威判定留在权威那一侧，比在这里猜更安全。</p>
+     *
+     * <p><b>网格不可用时返回 {@code false}（不是 true）</b>：让 planner 继续走到
+     * ③-5，把「哪些缺口可合成」算出来并尝试发起 —— 而发起那一步自己会
+     * 以 {@code GRID_UNAVAILABLE} 干净地拒绝。返回 {@code true} 会让整条诊断
+     * 链路（{@code inspect} 里的缺口清单）在断网时全部退化成「等待」，
+     * 玩家就看不到任何「为什么不动」的信息了。</p>
      */
     @Override
     public boolean cpuCoolingDown() {
-        return false;
+        var grid = this.core.getMainNode().getGrid();
+        if (grid == null) {
+            return false;   // 离线由 globalPause / 提交复核各自负责，不在这里假装「CPU 忙」
+        }
+        var service = grid.getCraftingService();
+        if (service == null) {
+            return false;
+        }
+        try {
+            for (var cpu : service.getCpus()) {
+                if (cpu == null || cpu.isBusy()) {
+                    continue;
+                }
+                // 本机来源没有 player，所以：ANY 与 MACHINE_ONLY 可自动选中，
+                // PLAYER_ONLY 不可（与 CraftingCPUCluster#canBeAutoSelectedFor 逐字一致）。
+                var mode = cpu.getSelectionMode();
+                if (mode == appeng.api.config.CpuSelectionMode.PLAYER_ONLY) {
+                    continue;
+                }
+                return false;   // 找到一台可用的
+            }
+            return true;   // 一台都没有
+        } catch (RuntimeException e) {
+            // 网格正在销毁等竞态：不谎称「CPU 忙」（那会让整轮退化成等待），
+            // 让发起那一步去失败并记日志。
+            return false;
+        }
+    }
+
+    /**
+     * <b>只 ME 通道</b>的缺口清单（阶段 3：合成下单与提交复核的唯一口径）。
+     *
+     * <h2>为什么不能用 {@link #missingFor(String)} 代替</h2>
+     * <p>{@code missingFor} 的口径是「<b>最好的那条通道</b>还差多少」（ME 与背包各算一份，
+     * 取总缺口小的那条）。那个口径对「这一项能不能买」是正确的，但对
+     * 「<b>AE2 必须帮我造多少</b>」是错的：</p>
+     * <ul>
+     *   <li>背包里的材料<b>不会</b>被合成单用掉 —— 它属于支付通道，而两条通道都是整单成功的；</li>
+     *   <li>若按背包口径算出缺口，AE2 会为一件其实已经在背包里的东西造一份，
+     *       造完之后玩家发现「材料多了一堆、钱也花了」；</li>
+     *   <li>反过来若按背包口径算出「没缺口」而不下单，材料又永远凑不齐
+     *       —— 因为那条通道要求整单，缺一件就整单失败。</li>
+     * </ul>
+     *
+     * <h2>它复用真正的支付计划，不自己拼一条</h2>
+     * <p>实现直接调 {@link Payments#planForMe} —— 与 {@code Payments#pay} 扣款时
+     * 用的是<b>同一份</b> {@link PaymentPlan}。这一点是本方法存在的核心理由：</p>
+     * <ul>
+     *   <li><b>口径必然一致</b>：不会出现「下单说缺 16、扣款说缺 12」；</li>
+     *   <li><b>权限与在线状态一并生效</b>：{@code planForMe} 内部走
+     *       {@code meStorageOf} → {@code core.isOnline()} + 网格存在 +
+     *       {@code canAccessGrid(player)}（非旁观、存活）。于是「所有者离线」
+     *       「无权访问网络」都自然退化成 {@code null}，不需要在这里再写一遍；</li>
+     *   <li><b>标签语义正确</b>：{@link PaymentPlan} 处理「候选合计凑够总数」，
+     *       而不是「每个成员各要一份」—— 那正是手工累加 {@code candidates.contains}
+     *       最容易写错的地方。</li>
+     * </ul>
+     *
+     * @param nodeId 节点 id
+     * @return 缺口清单；<b>{@code null} 表示「无法判定」</b>
+     *         （所有者不在线 / 无网格 / 无权访问 / 成本不可解析）——
+     *         调用方必须按「此刻不能下单」处理，绝不可当成「没有缺口」
+     */
+    @Nullable
+    public List<ItemRequirement> meShortfallsFor(String nodeId) {
+        if (nodeId == null) {
+            return null;
+        }
+        if (this.payer == null) {
+            // 所有者不在线：没有支付主体，也就没有「ME 侧可用量」可言。
+            // 注意这与「缺口为 0」完全不同 —— 后者意味着「不用造」。
+            return null;
+        }
+        UpgradeCost cost = costOf(nodeId);
+        if (cost == null) {
+            return null;
+        }
+        if (cost.isEmpty()) {
+            return List.of();   // 免费节点：确实没有缺口
+        }
+        PaymentPlan.Result fromMe = Payments.planForMe(this.payer, this.core, cost);
+        if (fromMe == null) {
+            // 未接网 / 无网格 / 无权访问：无法判定 ME 侧缺口。
+            return null;
+        }
+        List<ItemRequirement> gaps = new ArrayList<>(fromMe.shortfalls().size());
+        for (PaymentPlan.Shortfall gap : fromMe.shortfalls()) {
+            gaps.add(new ItemRequirement(gap.itemId(), gap.amount()));
+        }
+        return List.copyOf(gaps);
+    }
+
+    /**
+     * <b>下单口径</b>的缺口：只算 ME 网络那一侧。
+     *
+     * <h2>为什么覆写默认实现</h2>
+     * <p>默认实现原样返回展示口径（{@link #missingFor}），而那对「该向 AE2 下单造多少」
+     * 是错的：展示口径取的是「背包通道 / ME 通道里总缺口更小的那条」，
+     * 而合成单只能消耗 ME 网络里的材料 —— 背包里的东西不会被合成单用掉。</p>
+     * <ul>
+     *   <li>若背包恰好能补齐某件材料，展示口径会算出「这一项不缺」→
+     *       <b>永远不会下发合成单</b>，而 ME 侧其实缺；</li>
+     *   <li>若展示口径的缺口比 ME 侧小，下的单就<b>造不够</b>，下一轮再来一次。</li>
+     * </ul>
+     *
+     * <h2>实现就是 {@link #meShortfallsFor}，不另写一份</h2>
+     * <p>而 {@code meShortfallsFor} 内部走 {@link Payments#planForMe} ——
+     * 与 {@code Payments#pay} 扣款时用的是<b>同一份</b> {@link PaymentPlan}，
+     * 因此「下单量 = 提交复核算的量 = 实际扣的量」三者同源。
+     * 提交复核用的 {@link #meGapFor(String, String)} 也是同一个来源，
+     * 于是「下单说缺 16、复核说缺 12」在结构上不可能发生。</p>
+     *
+     * <p><b>{@code null} 转空列表</b>：{@link #meShortfallsFor} 用 {@code null} 表示
+     * 「此刻判不出 ME 侧缺口」（所有者不在线 / 无网格 / 无权访问 / 成本不可解析）。
+     * 对决策阶段而言，这与「没有可行动的缺口」是同一个结论（不该下单），
+     * 而接口约定禁止返回 {@code null}。</p>
+     *
+     * @param nodeId      节点 id（{@code null} 返回空）
+     * @param displayGaps 展示口径的缺口（本实现<b>不使用</b>它：口径必须换成 ME 侧，
+     *                    不是「在展示口径上做修正」）
+     * @return ME 侧缺口（不可变，可为空，但非 {@code null}）
+     */
+    @Override
+    public List<ItemRequirement> craftGapsFor(String nodeId, List<ItemRequirement> displayGaps) {
+        if (nodeId == null) {
+            return List.of();
+        }
+        List<ItemRequirement> me = meShortfallsFor(nodeId);
+        // null = 判不出（离线 / 无权访问 / 网格销毁）：按「没有可行动的缺口」处理。
+        // 这与「缺口为 0」在决策上等价 —— 两者都不该下单 —— 但语义不同，
+        // 所以只在这一点上合并，不把 null 写回任何状态（状态仍用展示口径）。
+        return me == null ? List.of() : me;
+    }
+
+    /**
+     * 这个缺口是否<b>不在失败退避中</b>（阶段 3：逐缺口的重试闸门）。
+     *
+     * <h2>为什么必须逐缺口问</h2>
+     * <p>退避表按「队列项 + 物品」记账（{@link dev.voidcore.upgrade.queue.craft.CraftRetryThrottle}）：
+     * 某项缺铁锭失败进入退避，不该连带让同一项的另一件材料也等着。
+     * 若把它做成整项一个布尔，调度器就会在「第一个缺口退避中」时整项跳过 ——
+     * 包括那些本来能造、且从没失败过的缺口。</p>
+     *
+     * <h2>为什么这个判断必须在 planner 里而不是在提交侧</h2>
+     * <p>提交侧（{@code CoreCraftingRequester#requestCraft}）已经会拒绝退避中的请求，
+     * 但那时调度器已经<b>选定</b>了这个缺口：它会产出 {@code Craft(退避中的缺口)}，
+     * 执行器把它递给 requester、被 {@code Deferred} 静默拒绝，这一轮就什么都不做 ——
+     * 而同一项里别的可造缺口（甚至后面队列项里的缺口）根本没被看到。
+     * 所以「退避中」必须成为<b>决策输入</b>，而不是事后被拒绝的请求。</p>
+     *
+     * <p>复用 {@code core.craftingRequesterForQueue().retryThrottle()} —— 与提交侧
+     * 判定用的是<b>同一张表</b>，因此不会出现「planner 认为可以、提交侧说退避中」。
+     * 读不到 tick（核心不在世界里）时返回 {@code true}（可重试，方向安全：
+     * 那最多多算一次，而误判「退避中」会让队列停摆）。</p>
+     */
+    @Override
+    public boolean craftRetryReady(String nodeId, ItemRequirement gap) {
+        if (nodeId == null || gap == null || gap.itemId() == null) {
+            return true;
+        }
+        try {
+            long nowTick = this.core.getLevel() == null ? 0L : this.core.getLevel().getGameTime();
+            var throttle = this.core.craftingRequesterForQueue().retryThrottle();
+            return !throttle.isCoolingDown(nodeId, gap.itemId(), nowTick);
+        } catch (RuntimeException e) {
+            // BE 已 removed / 世界已卸载等竞态：如实退回「可以重试」，
+            // 让后续提交路径自己去失败并记退避。
+            return true;
+        }
+    }
+
+    /**
+     * 某个<b>具体物品</b>在 ME 侧还缺多少（阶段 3：合成下单量与提交复核共用这一个数字）。
+     *
+     * <p><b>为什么提供「按物品」的视图</b>：{@link QueuePlanner} 一轮只为<b>一个</b>
+     * 缺口下单（{@code QueueAction.Craft#gap()}），而 AE2 的
+     * {@code beginCraftingCalculation} 与 {@code submitJob} 都只接受<b>一个</b>
+     * 目标物品。若这里返回「整项的总缺口」，就会为第一件材料算出一棵包含其它材料的树，
+     * 而调度器下一轮还会为那些材料各自再下一次单 —— 重复造料。</p>
+     *
+     * <p><b>标签成员的语义</b>：{@link PaymentPlan.Shortfall} 的代表取该需求的第一个候选。
+     * 所以「按物品查」时，若 {@code itemId} 不是那个代表，就可能查不到 ——
+     * 那种情况返回 {@code 0}（= 不为它下单），因为整条需求的缺口已经由代表承载，
+     * 为别的成员另开一单只会重复造同一份材料。</p>
+     *
+     * @return {@code > 0} 表示 ME 侧还缺这么多；{@code 0} 表示不需要为它下单
+     *         （已够 / 不是这条需求的代表 / 无法判定）
+     */
+    public long meGapFor(String nodeId, String itemId) {
+        List<ItemRequirement> gaps = meShortfallsFor(nodeId);
+        if (gaps == null || gaps.isEmpty()) {
+            return 0L;
+        }
+        for (ItemRequirement gap : gaps) {
+            if (gap.itemId().equals(itemId)) {
+                return gap.amount();
+            }
+        }
+        return 0L;
+    }
+
+    /**
+     * 此刻这一项的「前置组是否仍然全满足」且「没有被永久排除」。
+     *
+     * <p>阶段 3 的提交复核要用它：异步计算可能跨几十 tick，而在这段时间里
+     * 数据包重载（{@code /reload}）可能让某个前置消失、或让 {@code not} 条件成立。
+     * 那时这一单即使算完了也不该提交 —— 它的存在前提已经不成立。</p>
+     *
+     * <p>实现直接复用 {@link #firstUnmetPrerequisite} 与 {@link #permanentlyBlocked}，
+     * 也就是 {@link QueuePlanner} 求值时用的<b>同一对</b>判定，因此不会出现
+     * 「planner 认为可以、复核认为不行」这种两份真相。</p>
+     *
+     * @return 前置仍全满足且未被永久排除为 {@code true}
+     */
+    public boolean prerequisitesStillSatisfied(String nodeId) {
+        if (nodeId == null) {
+            return false;
+        }
+        if (permanentlyBlocked(nodeId)) {
+            return false;
+        }
+        return firstUnmetPrerequisite(nodeId) == null;
     }
 
     // =====================================================================================

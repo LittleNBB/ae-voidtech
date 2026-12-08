@@ -1,0 +1,160 @@
+package dev.voidcore.client;
+
+import dev.voidcore.VoidCore;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.block.model.BakedQuad;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.resources.model.BakedModel;
+import net.minecraft.client.resources.model.ModelResourceLocation;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.BlockAndTintGetter;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.neoforge.client.ChunkRenderTypeSet;
+import net.neoforged.neoforge.client.model.BakedModelWrapper;
+import net.neoforged.neoforge.client.model.IQuadTransformer;
+import net.neoforged.neoforge.client.model.data.ModelData;
+import net.neoforged.neoforge.client.model.data.ModelProperty;
+import org.jetbrains.annotations.Nullable;
+
+/** Projects the mist over four blocks at a time and draws cracks only along exposed edges. */
+final class VoidSpaceModel extends BakedModelWrapper<BakedModel> {
+    static final ModelResourceLocation RIM_MODEL = ModelResourceLocation.standalone(
+            ResourceLocation.fromNamespaceAndPath(VoidCore.MODID, "block/void_space_rims"));
+    private static final ModelResourceLocation SPACE_MODEL = new ModelResourceLocation(
+            ResourceLocation.fromNamespaceAndPath(VoidCore.MODID, "void_space"), "");
+    private static final ModelProperty<Surface> SURFACE = new ModelProperty<>();
+    private static final ChunkRenderTypeSet WITH_RIM = ChunkRenderTypeSet.of(
+            RenderType.solid(), RenderType.translucent());
+    private static final int TILES = 4;
+    private static final int RIMS_PER_FACE = 4;
+    private static final Direction[] FACES = Direction.values();
+
+    // The per-face order matches the four elements baked by void_space_rims.json.
+    private static final Direction[] X_EDGES = {Direction.DOWN, Direction.UP, Direction.NORTH, Direction.SOUTH};
+    private static final Direction[] Y_EDGES = {Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST};
+    private static final Direction[] Z_EDGES = {Direction.DOWN, Direction.UP, Direction.WEST, Direction.EAST};
+
+    private final Map<Direction, List<List<BakedQuad>>> mist = new EnumMap<>(Direction.class);
+    private final Map<Direction, List<BakedQuad>> rims = new EnumMap<>(Direction.class);
+
+    static void wrap(Map<ModelResourceLocation, BakedModel> models) {
+        BakedModel space = models.get(SPACE_MODEL);
+        BakedModel rim = models.get(RIM_MODEL);
+        if (space != null && rim != null) {
+            models.put(SPACE_MODEL, new VoidSpaceModel(space, rim));
+        }
+    }
+
+    private VoidSpaceModel(BakedModel space, BakedModel rim) {
+        super(space);
+        for (Direction face : FACES) {
+            List<BakedQuad> original = space.getQuads(null, face, RandomSource.create(0), ModelData.EMPTY, null);
+            List<List<BakedQuad>> tiles = new ArrayList<>(TILES * TILES);
+            for (int v = 0; v < TILES; v++) {
+                for (int u = 0; u < TILES; u++) {
+                    int column = u;
+                    int row = v;
+                    tiles.add(original.stream().map(quad -> mistTile(quad, column, row)).toList());
+                }
+            }
+            mist.put(face, List.copyOf(tiles));
+            rims.put(face, List.copyOf(rim.getQuads(null, face, RandomSource.create(0), ModelData.EMPTY, null)));
+        }
+    }
+
+    @Override
+    public ModelData getModelData(BlockAndTintGetter level, BlockPos pos, BlockState state, ModelData modelData) {
+        Block voidBlock = state.getBlock();
+        int mask = 0;
+        for (Direction face : FACES) {
+            BlockPos beyondFace = pos.relative(face);
+            if (level.getBlockState(beyondFace).is(voidBlock)) {
+                continue;
+            }
+            Direction[] planeEdges = switch (face.getAxis()) {
+                case X -> X_EDGES;
+                case Y -> Y_EDGES;
+                case Z -> Z_EDGES;
+            };
+            for (int edge = 0; edge < planeEdges.length; edge++) {
+                Direction alongFace = planeEdges[edge];
+                if (!level.getBlockState(pos.relative(alongFace)).is(voidBlock)
+                        || level.getBlockState(beyondFace.relative(alongFace)).is(voidBlock)) {
+                    mask |= 1 << (face.ordinal() * RIMS_PER_FACE + edge);
+                }
+            }
+        }
+        return modelData.derive().with(SURFACE, new Surface(pos.getX(), pos.getY(), pos.getZ(), mask)).build();
+    }
+
+    @Override
+    public ChunkRenderTypeSet getRenderTypes(BlockState state, RandomSource random, ModelData data) {
+        Surface surface = data.get(SURFACE);
+        return surface != null && surface.rimMask() != 0 ? WITH_RIM : super.getRenderTypes(state, random, data);
+    }
+
+    @Override
+    public List<BakedQuad> getQuads(@Nullable BlockState state, @Nullable Direction side, RandomSource random,
+                                    ModelData data, @Nullable RenderType layer) {
+        Surface surface = data.get(SURFACE);
+        if (surface == null || side == null) {
+            return super.getQuads(state, side, random, data, layer);
+        }
+        if (layer != RenderType.translucent()) {
+            return mist.get(side).get(surface.tile(side));
+        }
+        int mask = surface.rimMask() >>> (side.ordinal() * RIMS_PER_FACE) & 15;
+        List<BakedQuad> quads = rims.get(side);
+        if (mask == 0 || quads.size() != RIMS_PER_FACE) {
+            return List.of();
+        }
+        List<BakedQuad> visible = new ArrayList<>(Integer.bitCount(mask));
+        for (int edge = 0; edge < RIMS_PER_FACE; edge++) {
+            if ((mask & (1 << edge)) != 0) {
+                visible.add(quads.get(edge));
+            }
+        }
+        return visible;
+    }
+
+    private static BakedQuad mistTile(BakedQuad quad, int column, int row) {
+        TextureAtlasSprite sprite = quad.getSprite();
+        int[] vertices = quad.getVertices().clone();
+        for (int vertex = 0; vertex < 4; vertex++) {
+            int uv = vertex * IQuadTransformer.STRIDE + IQuadTransformer.UV0;
+            float u = Float.intBitsToFloat(vertices[uv]);
+            float v = Float.intBitsToFloat(vertices[uv + 1]);
+            vertices[uv] = Float.floatToRawIntBits(
+                    sprite.getU0() + (u - sprite.getU0() + column * (sprite.getU1() - sprite.getU0())) / TILES);
+            vertices[uv + 1] = Float.floatToRawIntBits(
+                    sprite.getV0() + (v - sprite.getV0() + row * (sprite.getV1() - sprite.getV0())) / TILES);
+        }
+        return new BakedQuad(vertices, quad.getTintIndex(), quad.getDirection(), sprite, quad.isShade(),
+                quad.hasAmbientOcclusion());
+    }
+
+    private record Surface(int x, int y, int z, int rimMask) {
+        int tile(Direction face) {
+            int column = switch (face) {
+                case DOWN, UP, SOUTH -> x;
+                case NORTH -> -x - 1;
+                case WEST -> z;
+                case EAST -> -z - 1;
+            };
+            int row = switch (face) {
+                case DOWN -> -z - 1;
+                case UP -> z;
+                default -> -y - 1;
+            };
+            return Math.floorMod(row, TILES) * TILES + Math.floorMod(column, TILES);
+        }
+    }
+}

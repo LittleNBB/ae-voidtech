@@ -28,10 +28,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li><b>② 求值顺序不可调换</b>：节点形态 → 所有者 → {@code not} → 前置 → 支付 → 缺口，命中即停；
  *       活动任务（{@link ActiveCraft}）排在<b>所有</b>普通推导之前，且命中后不再问任何条件；</li>
  *   <li><b>不传播阻塞</b>：A 缺料/等待前置完全不影响 B；OR 组只要有一条分支满足就是 READY；</li>
- *   <li><b>③ 决策优先级</b>：清理 &gt; 执行第一个 READY &gt; 有活动任务（等）&gt; CPU 冷却（等）
- *       &gt; 为缺口下一张合成单；</li>
+ *   <li><b>③ 决策优先级</b>：清理 &gt; 有活动任务（等）&gt; 第一个 READY（Execute）
+ *       &gt; 为缺口下一张合成单（CPU 空闲时）/ 标 WAITING_CPU（CPU 全忙时）；</li>
  *   <li><b>缺口逐项可行动、状态整项</b>：只要还有一个可合成缺口就 {@link QueueAction.Craft}，
- *       全部不可合成才把该 outcome 就地改写成 {@link QueueStatus#BLOCKED_RECIPE}。</li>
+ *       全部不可合成才把该 outcome 就地改写成 {@link QueueStatus#BLOCKED_RECIPE}；</li>
+ *   <li><b>下单口径 ≠ 显示口径</b>：下单选 ME 侧缺口（{@code craftGapsFor}），
+ *       显示与状态仍用展示缺口（{@code missingFor}）；退避中的缺口先跳过，
+ *       绝不被读成「缺配方」。</li>
  * </ol>
  *
  * <p>所有用例都用 {@link FakeQueueContext} 摆世界状态，<b>不碰任何 MC/AE2 类型</b>。</p>
@@ -572,19 +575,26 @@ class QueuePlannerTest {
         }
 
         @Test
-        @DisplayName("CPU 冷却中 → Wait；冷却关掉后同一状态 → Craft")
+        @DisplayName("CPU 冷却中 → Wait 且标 WAITING_CPU；冷却关掉后同一状态 → Craft")
         void cpuCoolingDownGatesCrafting() {
+            // 【2026-12 修正后的规格】
+            //
+            // 旧实现：冷却时直接 return Wait，连缺口都不扫，于是这一项被显示成
+            // 「缺材料」而实际它在等 CPU —— 面板无法区分「等一等就好」与「必须去装样板」。
+            // 现在：冷却时仍扫缺口，把<b>确有可合成缺口</b>的项标成 WAITING_CPU，
+            // 展示缺口原样保留（见 noFreeCpuMarksWaitingCpuAndKeepsDisplayGaps）。
             ctx.gap("A", req("minecraft:iron_ingot", 16L))
                     .craftable("minecraft:iron_ingot")
                     .cooling();
             List<QueueEntry> entries = queue(entry("A", 0));
 
             QueuePlanner.Plan cooling = plan(entries, ctx);
-            assertEquals(QueueStatus.BLOCKED_MATERIALS, cooling.outcomes().get(0).status(),
-                    "冷却不改变该项的状态 —— 它是全局闸门，不是每项的阻塞原因");
+            assertEquals(QueueStatus.WAITING_CPU, cooling.outcomes().get(0).status(),
+                    "有可合成缺口但没有空闲 CPU → 该项标 WAITING_CPU");
             assertInstanceOf(QueueAction.Wait.class, cooling.action(),
                     "CPU 冷却期间连合成单都不下");
-            assertFalse(ctx.has("canCraft"), "闸门挡住时不该去逐项试算能不能造");
+            assertTrue(ctx.has("canCraft"),
+                    "闸门挡住时仍要扫一遍缺口 —— 否则无法区分「等 CPU」与「缺配方」");
 
             ctx.cpuCoolingDown = false;
             QueuePlanner.Plan warm = plan(entries, ctx);
@@ -593,6 +603,8 @@ class QueuePlannerTest {
             assertEquals("A", craft.nodeId(), "合成单要挂回那一行（UI 靠它显示正在造什么）");
             assertEquals(req("minecraft:iron_ingot", 16L), craft.gap(),
                     "合成单必须带数量：缺多少就造多少");
+            assertEquals(QueueStatus.BLOCKED_MATERIALS, warm.outcomes().get(0).status(),
+                    "真正下单后状态回到缺材料（材料还没到手，只是正在造）");
         }
 
         @Test
@@ -653,6 +665,163 @@ class QueuePlannerTest {
             QueueAction.Craft craft = assertInstanceOf(QueueAction.Craft.class, p.action());
             assertEquals("B", craft.nodeId(), "为后面那个还有出路的项下单");
             assertEquals("minecraft:iron_ingot", craft.gap().itemId());
+        }
+
+        @Test
+        @DisplayName("★★ 下单用「下单口径」，显示仍用「展示口径」：两者不同时必须按 ME 侧下单")
+        void craftUsesMeGapsWhileDisplayKeepsDisplayGaps() {
+            // 【这是本轮修正要钉住的那个 bug】
+            //
+            // 展示口径（missingFor）是「背包 / ME 各算一份取缺口更小的那条」——
+            // 玩家看到「还差 4 个铜锭」时那是对的。但合成单只能消耗 ME 网络里的材料：
+            // 背包里那几个不会被合成单用掉。
+            //
+            // 场景：展示口径说「只缺 4 个」，而 ME 侧其实缺 16 个。
+            // 旧实现（用展示口径下单）会为 4 个下单一 —— 造不够，下一轮再来一次。
+            ItemRequirement displayOnly = req("minecraft:copper_ingot", 4L);
+            ItemRequirement meOnly = req("minecraft:copper_ingot", 16L);
+            ctx.gap("A", displayOnly)
+                    .craftGaps("A", meOnly)
+                    .craftable("minecraft:copper_ingot");
+
+            QueuePlanner.Plan p = plan(queue(entry("A", 0)), ctx);
+
+            QueueAction.Craft craft = assertInstanceOf(QueueAction.Craft.class, p.action(),
+                    "有可合成缺口就必须下单 —— 展示口径说「不缺」也不该让这一项停摆");
+            assertEquals(meOnly, craft.gap(),
+                    "下单量必须来自下单口径（ME 侧 16），不是展示口径（4）");
+
+            // 显示侧没有被污染：reason 里仍然是展示口径那份清单。
+            QueuePlanner.EntryOutcome outcome = p.outcomes().get(0);
+            assertEquals(QueueStatus.BLOCKED_MATERIALS, outcome.status(),
+                    "材料还没到手（只是正在造），状态必须保持 BLOCKED_MATERIALS");
+            QueueBlockReason.MissingMaterials reason = assertInstanceOf(
+                    QueueBlockReason.MissingMaterials.class, outcome.reason());
+            assertEquals(List.of(displayOnly), reason.gaps(),
+                    "玩家看到的缺口必须是展示口径（他自己缺 4 个），不能换成 AE2 的内部口径");
+        }
+
+        @Test
+        @DisplayName("★★ 展示口径有缺口但 ME 侧不缺（背包能补齐）→ 不下单，也不误报缺配方")
+        void displayGapButNoMeGapDoesNotCraft() {
+            // 背包里的材料让这一项「展示上」缺一点，但 ME 侧完全不缺
+            // （planForMe 的缺口清单为空）。此时为该缺口下合成单会多造一份，
+            // 而把它读成「缺配方」更是纯粹的误导（样板明明在）。
+            ItemRequirement displayOnly = req("minecraft:copper_ingot", 4L);
+            ctx.gap("A", displayOnly)
+                    .craftGaps("A")               // ME 侧没有缺口
+                    .craftable("minecraft:copper_ingot");
+
+            QueuePlanner.Plan p = plan(queue(entry("A", 0)), ctx);
+
+            assertEquals(QueueStatus.BLOCKED_MATERIALS, p.outcomes().get(0).status(),
+                    "展示口径仍有缺口 → 状态不变（面板继续显示玩家真实的处境）");
+            assertInstanceOf(QueueAction.Wait.class, p.action(),
+                    "ME 侧不缺就不该下单");
+            assertFalse(p.outcomes().get(0).reason() instanceof QueueBlockReason.MissingRecipe,
+                    "「ME 侧不用造」绝不等于「造不出来」—— 那是缺配方，玩家会去查一个不存在的样板问题");
+        }
+
+        @Test
+        @DisplayName("★★ 第一个缺口退避中 → 跳过它，为同一项的下一个可造缺口下单")
+        void coolingGapIsSkippedAndNextGapIsUsed() {
+            // 退避是按「队列项 + 物品」记账的。若把它做成整项一个布尔，
+            // 「第一个缺口在退避」就会整项跳过 —— 包括那个从没失败过、本来能造的缺口。
+            ItemRequirement cooling = req("minecraft:iron_ingot", 16L);
+            ItemRequirement ok = req("minecraft:gold_ingot", 8L);
+            ctx.gap("A", cooling, ok)
+                    .craftable("minecraft:iron_ingot", "minecraft:gold_ingot")
+                    .coolingGap("A", "minecraft:iron_ingot");
+
+            QueuePlanner.Plan p = plan(queue(entry("A", 0)), ctx);
+
+            QueueAction.Craft craft = assertInstanceOf(QueueAction.Craft.class, p.action(),
+                    "退避中的缺口要跳过并扫描后续项，而不是整项放弃");
+            assertEquals(ok, craft.gap(),
+                    "为第一个<b>不在退避中</b>的可合成缺口下单");
+            assertEquals(QueueStatus.BLOCKED_MATERIALS, p.outcomes().get(0).status(),
+                    "状态不变：材料确实还没到，只是先在造另一件");
+        }
+
+        @Test
+        @DisplayName("★★ 全部缺口都在退避中 → Wait，但绝不改写成 BLOCKED_RECIPE")
+        void allGapsCoolingWaitsWithoutClaimingMissingRecipe() {
+            // 退避是「暂时性失败」，不是「造不出来」。若把它算成不可合成，
+            // 这一项会被改写成 BLOCKED_RECIPE —— 玩家去样板终端里会找到样板，
+            // 那句「缺配方」就成了纯粹的误导。
+            ItemRequirement a = req("minecraft:iron_ingot", 16L);
+            ItemRequirement b = req("minecraft:gold_ingot", 8L);
+            ctx.gap("A", a, b)
+                    .craftable("minecraft:iron_ingot", "minecraft:gold_ingot")
+                    .coolingGap("A", "minecraft:iron_ingot")
+                    .coolingGap("A", "minecraft:gold_ingot");
+
+            QueuePlanner.Plan p = plan(queue(entry("A", 0)), ctx);
+
+            assertEquals(QueueStatus.BLOCKED_MATERIALS, p.outcomes().get(0).status(),
+                    "全在退避 → 状态保持缺材料（等退避结束），不改写");
+            assertFalse(p.outcomes().get(0).reason() instanceof QueueBlockReason.MissingRecipe,
+                    "退避中 ≠ 缺配方");
+            assertInstanceOf(QueueAction.Wait.class, p.action(),
+                    "退避期间不下单（再发一次计算只会重复同一次失败）");
+        }
+
+        @Test
+        @DisplayName("★ 无空闲 CPU → 有可造缺口的项标 WAITING_CPU 且保留展示缺口，不误报缺配方")
+        void noFreeCpuMarksWaitingCpuAndKeepsDisplayGaps() {
+            // 旧实现：cpuCoolingDown() 为真时直接 return Wait，连缺口都不扫。
+            // 结果是「在等 CPU」与「缺口造不出来」在面板上完全无法区分。
+            ItemRequirement iron = req("minecraft:iron_ingot", 16L);
+            ctx.gap("A", iron)
+                    .craftable("minecraft:iron_ingot")
+                    .cooling();
+
+            QueuePlanner.Plan p = plan(queue(entry("A", 0)), ctx);
+
+            QueuePlanner.EntryOutcome outcome = p.outcomes().get(0);
+            assertEquals(QueueStatus.WAITING_CPU, outcome.status(),
+                    "有可合成缺口但没有空闲 CPU → WAITING_CPU（不是 BLOCKED_MATERIALS，更不是缺配方）");
+            QueueBlockReason.MissingMaterials reason = assertInstanceOf(
+                    QueueBlockReason.MissingMaterials.class, outcome.reason(),
+                    "reason 仍是展示缺口 —— 玩家缺什么这件事没有因为等 CPU 而改变");
+            assertEquals(List.of(iron), reason.gaps(), "展示缺口原样保留");
+            assertInstanceOf(QueueAction.Wait.class, p.action(),
+                    "没有 CPU 就不下发合成单");
+        }
+
+        @Test
+        @DisplayName("★ 无空闲 CPU 时：缺配方的项仍报 BLOCKED_RECIPE，不被涂成 WAITING_CPU")
+        void noFreeCpuStillReportsMissingRecipeForUncraftableGaps() {
+            // WAITING_CPU 只能标在「确有可合成缺口」的项上。把全局闸门无条件写成每项状态，
+            // 会让「前置没满足 / 造不出来」的项都被说成「在等 CPU」——
+            // 而那三种处境的修复动作完全不同。
+            ctx.gap("A", req("voidcore:mystery_ingot", 2L))     // 造不出来
+                    .gap("B", req("minecraft:iron_ingot", 16L)) // 能造，但在等 CPU
+                    .craftable("minecraft:iron_ingot")
+                    .cooling();
+            List<QueueEntry> entries = queue(entry("A", 0), entry("B", 1));
+
+            QueuePlanner.Plan p = plan(entries, ctx);
+
+            assertEquals(QueueStatus.BLOCKED_RECIPE, p.outcomes().get(0).status(),
+                    "A 的缺口造不出来 → 缺配方，与 CPU 忙不忙无关");
+            assertEquals(QueueStatus.WAITING_CPU, p.outcomes().get(1).status(),
+                    "B 只差一台空闲 CPU");
+        }
+
+        @Test
+        @DisplayName("★ 无空闲 CPU 时 READY 项照常 Execute（Execute 不占合成 CPU）")
+        void noFreeCpuDoesNotBlockReadyExecute() {
+            // Execute 会扣 ME 材料，但它不占 AE2 的合成 CPU。
+            // 让它跟着一起等，等于用「没有 CPU」拖住一次本来就能完成的购买。
+            ctx.afford("A").cooling();
+            QueuePlanner.Plan p = plan(queue(entry("A", 0)), ctx);
+
+            QueueAction.Execute execute = assertInstanceOf(QueueAction.Execute.class, p.action(),
+                    "CPU 闸门排在 Execute 之后");
+            assertEquals("A", execute.nodeId());
+            assertFalse(ctx.has("canCraft"),
+                    "轮不到扫描缺口就返回了（第一个 READY 已经在 ③-3 命中）");
         }
     }
 }

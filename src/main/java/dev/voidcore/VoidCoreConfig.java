@@ -99,6 +99,10 @@ public final class VoidCoreConfig {
     private static ModConfigSpec.IntValue CONTACT_RISE_TICKS_MAX;
     private static ModConfigSpec.IntValue CONTACT_DECAY_TICKS;
 
+    // ---- weaving -------------------------------------------------------------------------
+    private static ModConfigSpec.IntValue WEAVING_FULL_PROGRESS_COST;
+    private static ModConfigSpec.DoubleValue WEAVING_CONTACT_BONUS;
+
     // ---- economy -------------------------------------------------------------------------
     private static ModConfigSpec.DoubleValue FE_PER_AE;
     private static ModConfigSpec.IntValue FE_BUFFER_CAPACITY;
@@ -167,6 +171,15 @@ public final class VoidCoreConfig {
         CONTACT_DECAY_TICKS = BUILDER.defineInRange("decayTicks", 20000, 200, 200000);
         BUILDER.pop();
 
+        BUILDER.comment("Void weaving ring (second ring).").push("weaving");
+        BUILDER.comment("Void crystals that must be invested to complete the weaving ring's progress.",
+                "Default: 1000");
+        WEAVING_FULL_PROGRESS_COST = BUILDER.defineInRange("fullProgressCost", 1000, 1, 1000000);
+        BUILDER.comment("output.contact_bonus granted at full progress (+25% by default).",
+                "Default: 0.25");
+        WEAVING_CONTACT_BONUS = BUILDER.defineInRange("contactBonus", 0.25D, 0.0D, 10.0D);
+        BUILDER.pop();
+
         BUILDER.comment("Energy economy.").push("economy");
         BUILDER.comment("FE produced per AE when the compatibility card is installed.",
                 "Default: 2.0");
@@ -232,6 +245,24 @@ public final class VoidCoreConfig {
         // ---- link ------------------------------------------------------------------------
         public final double linkMaxDistance;
 
+        // ---- weaving ---------------------------------------------------------------------
+        /**
+         * {@code weaving.fullProgressCost}：编织环满进度需要投入的虚空结晶数量。
+         *
+         * <p>正整数。它同时是 {@code CrystalReturn.weavingBonusRatio} 的 {@code target}
+         * 与界面「已投入 / 目标」的分母 —— 填 0 会让进度永远不满、进度条除零，
+         * 所以配置下界就是 1。</p>
+         */
+        public final int weavingFullProgressCost;
+
+        /**
+         * {@code weaving.contactBonus}：满进度时 {@code output.contact_bonus} 的加成量。
+         *
+         * <p>默认 0.25 表示 +25%。{@code output.contact_bonus} 是 ADD 因子，
+         * 合并后乘数是 {@code 1 + B_C}。取值非负：负数等于奖励「不投入」。</p>
+         */
+        public final double weavingContactBonus;
+
         /** 全部取默认值（纯 JUnit 用，不依赖配置加载）。 */
         public Params() {
             Mutable d = new Mutable();
@@ -253,6 +284,8 @@ public final class VoidCoreConfig {
             fePerAe = d.fePerAe;
             feBufferCapacity = d.feBufferCapacity;
             linkMaxDistance = d.linkMaxDistance;
+            weavingFullProgressCost = d.weavingFullProgressCost;
+            weavingContactBonus = d.weavingContactBonus;
         }
 
         private Params(Mutable m) {
@@ -274,6 +307,8 @@ public final class VoidCoreConfig {
             fePerAe = m.fePerAe;
             feBufferCapacity = m.feBufferCapacity;
             linkMaxDistance = m.linkMaxDistance;
+            weavingFullProgressCost = m.weavingFullProgressCost;
+            weavingContactBonus = m.weavingContactBonus;
         }
 
         /**
@@ -345,6 +380,10 @@ public final class VoidCoreConfig {
             // ---- link --------------------------------------------------------------------
             public double linkMaxDistance = 32.0D;
 
+            // ---- weaving -----------------------------------------------------------------
+            public int weavingFullProgressCost = 1000;
+            public double weavingContactBonus = 0.25D;
+
             private Mutable() {
             }
 
@@ -369,6 +408,8 @@ public final class VoidCoreConfig {
                 m.fePerAe = src.fePerAe;
                 m.feBufferCapacity = src.feBufferCapacity;
                 m.linkMaxDistance = src.linkMaxDistance;
+                m.weavingFullProgressCost = src.weavingFullProgressCost;
+                m.weavingContactBonus = src.weavingContactBonus;
                 return m;
             }
 
@@ -392,6 +433,8 @@ public final class VoidCoreConfig {
                 m.fePerAe = FE_PER_AE.get();
                 m.feBufferCapacity = FE_BUFFER_CAPACITY.get();
                 m.linkMaxDistance = LINK_MAX_DISTANCE.get();
+                m.weavingFullProgressCost = WEAVING_FULL_PROGRESS_COST.get();
+                m.weavingContactBonus = WEAVING_CONTACT_BONUS.get();
                 return m;
             }
         }
@@ -429,5 +472,15 @@ public final class VoidCoreConfig {
     /** {@code feeding.bandwidthPerLevel}。 */
     public static double bandwidthPerLevel() {
         return BANDWIDTH_PER_LEVEL.get();
+    }
+
+    /** {@code weaving.fullProgressCost}。 */
+    public static int weavingFullProgressCost() {
+        return WEAVING_FULL_PROGRESS_COST.get();
+    }
+
+    /** {@code weaving.contactBonus}。 */
+    public static double weavingContactBonus() {
+        return WEAVING_CONTACT_BONUS.get();
     }
 }

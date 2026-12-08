@@ -1,0 +1,730 @@
+{
+  "ambientocclusion": false,
+  "render_type": "minecraft:translucent",
+  "textures": {
+    "rim": "voidcore:block/void_space_rim",
+    "particle": "#rim"
+  },
+  "elements": [
+    {
+      "from": [
+        0,
+        -0.025,
+        0
+      ],
+      "to": [
+        16,
+        -0.025,
+        3
+      ],
+      "shade": false,
+      "faces": {
+        "down": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 180,
+          "cullface": "down",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        0,
+        -0.025,
+        13
+      ],
+      "to": [
+        16,
+        -0.025,
+        16
+      ],
+      "shade": false,
+      "faces": {
+        "down": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 0,
+          "cullface": "down",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        0,
+        -0.025,
+        0
+      ],
+      "to": [
+        3,
+        -0.025,
+        16
+      ],
+      "shade": false,
+      "faces": {
+        "down": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 270,
+          "cullface": "down",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        13,
+        -0.025,
+        0
+      ],
+      "to": [
+        16,
+        -0.025,
+        16
+      ],
+      "shade": false,
+      "faces": {
+        "down": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 90,
+          "cullface": "down",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        0,
+        16.025,
+        0
+      ],
+      "to": [
+        16,
+        16.025,
+        3
+      ],
+      "shade": false,
+      "faces": {
+        "up": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 0,
+          "cullface": "up",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        0,
+        16.025,
+        13
+      ],
+      "to": [
+        16,
+        16.025,
+        16
+      ],
+      "shade": false,
+      "faces": {
+        "up": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 180,
+          "cullface": "up",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        0,
+        16.025,
+        0
+      ],
+      "to": [
+        3,
+        16.025,
+        16
+      ],
+      "shade": false,
+      "faces": {
+        "up": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 270,
+          "cullface": "up",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        13,
+        16.025,
+        0
+      ],
+      "to": [
+        16,
+        16.025,
+        16
+      ],
+      "shade": false,
+      "faces": {
+        "up": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 90,
+          "cullface": "up",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        0,
+        0,
+        -0.025
+      ],
+      "to": [
+        16,
+        3,
+        -0.025
+      ],
+      "shade": false,
+      "faces": {
+        "north": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 180,
+          "cullface": "north",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        0,
+        13,
+        -0.025
+      ],
+      "to": [
+        16,
+        16,
+        -0.025
+      ],
+      "shade": false,
+      "faces": {
+        "north": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 0,
+          "cullface": "north",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        0,
+        0,
+        -0.025
+      ],
+      "to": [
+        3,
+        16,
+        -0.025
+      ],
+      "shade": false,
+      "faces": {
+        "north": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 90,
+          "cullface": "north",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        13,
+        0,
+        -0.025
+      ],
+      "to": [
+        16,
+        16,
+        -0.025
+      ],
+      "shade": false,
+      "faces": {
+        "north": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 270,
+          "cullface": "north",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        0,
+        0,
+        16.025
+      ],
+      "to": [
+        16,
+        3,
+        16.025
+      ],
+      "shade": false,
+      "faces": {
+        "south": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 180,
+          "cullface": "south",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        0,
+        13,
+        16.025
+      ],
+      "to": [
+        16,
+        16,
+        16.025
+      ],
+      "shade": false,
+      "faces": {
+        "south": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 0,
+          "cullface": "south",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        0,
+        0,
+        16.025
+      ],
+      "to": [
+        3,
+        16,
+        16.025
+      ],
+      "shade": false,
+      "faces": {
+        "south": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 270,
+          "cullface": "south",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        13,
+        0,
+        16.025
+      ],
+      "to": [
+        16,
+        16,
+        16.025
+      ],
+      "shade": false,
+      "faces": {
+        "south": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 90,
+          "cullface": "south",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        -0.025,
+        0,
+        0
+      ],
+      "to": [
+        -0.025,
+        3,
+        16
+      ],
+      "shade": false,
+      "faces": {
+        "west": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 180,
+          "cullface": "west",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        -0.025,
+        13,
+        0
+      ],
+      "to": [
+        -0.025,
+        16,
+        16
+      ],
+      "shade": false,
+      "faces": {
+        "west": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 0,
+          "cullface": "west",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        -0.025,
+        0,
+        0
+      ],
+      "to": [
+        -0.025,
+        16,
+        3
+      ],
+      "shade": false,
+      "faces": {
+        "west": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 270,
+          "cullface": "west",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        -0.025,
+        0,
+        13
+      ],
+      "to": [
+        -0.025,
+        16,
+        16
+      ],
+      "shade": false,
+      "faces": {
+        "west": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 90,
+          "cullface": "west",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        16.025,
+        0,
+        0
+      ],
+      "to": [
+        16.025,
+        3,
+        16
+      ],
+      "shade": false,
+      "faces": {
+        "east": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 180,
+          "cullface": "east",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        16.025,
+        13,
+        0
+      ],
+      "to": [
+        16.025,
+        16,
+        16
+      ],
+      "shade": false,
+      "faces": {
+        "east": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 0,
+          "cullface": "east",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        16.025,
+        0,
+        0
+      ],
+      "to": [
+        16.025,
+        16,
+        3
+      ],
+      "shade": false,
+      "faces": {
+        "east": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 90,
+          "cullface": "east",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    },
+    {
+      "from": [
+        16.025,
+        0,
+        13
+      ],
+      "to": [
+        16.025,
+        16,
+        16
+      ],
+      "shade": false,
+      "faces": {
+        "east": {
+          "texture": "#rim",
+          "uv": [
+            0,
+            0,
+            16,
+            3
+          ],
+          "rotation": 270,
+          "cullface": "east",
+          "neoforge_data": {
+            "block_light": 12,
+            "sky_light": 12
+          }
+        }
+      }
+    }
+  ]
+}

@@ -67,6 +67,17 @@ class FakeQueueContext implements QueueContext {
     /** 节点 id → 缺口清单（不在表里 = 空缺口）。 */
     final Map<String, List<ItemRequirement>> gaps = new LinkedHashMap<>();
 
+    /** 节点 id → <b>下单口径</b>的缺口清单（不在表里 = 与展示口径相同）。 */
+    final Map<String, List<ItemRequirement>> craftGaps = new LinkedHashMap<>();
+
+    /**
+     * 「退避中」的 {@code nodeId|itemId} 集合。
+     *
+     * <p>与生产实现同口径：退避按「队列项 + 物品」记账，不是整项一个布尔
+     * （见 {@code CoreQueueContext#craftRetryReady}）。</p>
+     */
+    final Set<String> retryCooling = new LinkedHashSet<>();
+
     /** 能被 AE 合成出来的物品 id（不在集合里 = 造不出来）。默认空。 */
     final Set<String> craftableItemIds = new LinkedHashSet<>();
 
@@ -125,6 +136,23 @@ class FakeQueueContext implements QueueContext {
 
     FakeQueueContext craftable(String... itemIds) {
         craftableItemIds.addAll(List.of(itemIds));
+        return this;
+    }
+
+    /**
+     * 摆出「下单口径与展示口径不同」的世界：展示缺口是 {@code nodeId} 那一条，
+     * 而实际会向 AE2 下单的是这里给的清单。
+     *
+     * <p>这正是本类要覆盖的那个 bug：拿展示口径去下单，会算错量或者干脆不下单。</p>
+     */
+    FakeQueueContext craftGaps(String nodeId, ItemRequirement... requirements) {
+        craftGaps.put(nodeId, List.of(requirements));
+        return this;
+    }
+
+    /** 让某个「队列项 + 物品」进入退避（{@link #craftRetryReady} 将返回 false）。 */
+    FakeQueueContext coolingGap(String nodeId, String itemId) {
+        retryCooling.add(nodeId + "|" + itemId);
         return this;
     }
 
@@ -205,6 +233,25 @@ class FakeQueueContext implements QueueContext {
     public boolean canCraft(ItemRequirement gap) {
         callLog.add("canCraft");
         return craftableItemIds.contains(gap.itemId());
+    }
+
+    /**
+     * 下单口径的缺口。
+     *
+     * <p>默认委托给老行为（返回展示缺口），只有 {@link #craftGaps} 显式摆过数据时才不同。
+     * 这与生产的默认实现一致：接口的 default 就是「原样返回入参」。</p>
+     */
+    @Override
+    public List<ItemRequirement> craftGapsFor(String nodeId, List<ItemRequirement> displayGaps) {
+        callLog.add("craftGapsFor");
+        List<ItemRequirement> explicit = craftGaps.get(nodeId);
+        return explicit != null ? explicit : displayGaps;
+    }
+
+    @Override
+    public boolean craftRetryReady(String nodeId, ItemRequirement gap) {
+        callLog.add("craftRetryReady");
+        return !retryCooling.contains(nodeId + "|" + gap.itemId());
     }
 
     @Override

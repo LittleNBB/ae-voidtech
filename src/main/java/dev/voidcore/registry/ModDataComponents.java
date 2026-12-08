@@ -1,6 +1,7 @@
 package dev.voidcore.registry;
 
 import dev.voidcore.VoidCore;
+import dev.voidcore.armor.VoidArmorModules;
 import dev.voidcore.logic.CoreLink;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.Registries;
@@ -27,5 +28,22 @@ public final class ModDataComponents {
             REGISTER.register("core_link", () -> DataComponentType.<CoreLink>builder()
                     .persistent(CoreLink.CODEC)
                     .networkSynchronized(CoreLink.STREAM_CODEC)
+                    .build());
+
+    /**
+     * 虚空装甲已装模块集合（{@code voidcore:void_armor_modules}）。
+     *
+     * <p>本轮只挂在<b>胸甲</b>上；值是 {@link VoidArmorModules} —— 一个不可变 record，
+     * 每种模块最多 1 个。{@code persistent} 进存档，{@code networkSynchronized} 让客户端
+     * 能直接读组件画 tooltip（不需要额外的同步包）。</p>
+     *
+     * <p><b>不设默认值</b>：{@code ItemStack#get} 返回 {@code null} 即「没有模块」。
+     * 拆卸到空集时调用方必须 {@code remove} 掉组件而不是写空集
+     * （见 {@code VoidArmorItem#writeModules}），否则组件会无意义地扩散到每件胸甲。</p>
+     */
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<VoidArmorModules>> VOID_ARMOR_MODULES =
+            REGISTER.register("void_armor_modules", () -> DataComponentType.<VoidArmorModules>builder()
+                    .persistent(VoidArmorModules.CODEC)
+                    .networkSynchronized(VoidArmorModules.STREAM_CODEC)
                     .build());
 }

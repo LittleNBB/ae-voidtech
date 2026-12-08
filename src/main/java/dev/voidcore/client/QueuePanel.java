@@ -444,6 +444,10 @@ public final class QueuePanel {
             case "BLOCKED_MATERIALS" -> "缺材料";
             case "BLOCKED_RECIPE" -> "缺配方";
             case "WAITING_PREREQUISITE" -> "等前置";
+            // 「在等 CPU」而不是「合成中」：这一项还没有被 AE2 收下，
+            // 缺口找得到、样板也在，唯一缺的是一台空闲 CPU（见 QueueStatus#WAITING_CPU）。
+            // 说成「合成中」会让玩家以为已经下单了 —— 那是两句完全不同的事实。
+            case "WAITING_CPU" -> "等 CPU";
             case "CRAFTING" -> "合成中";
             case "CANCEL_REQUESTED" -> "取消中";
             case "UNREACHABLE" -> "不可达";
@@ -467,6 +471,7 @@ public final class QueuePanel {
         return switch (status) {
             case "READY" -> VoidPalette.WHITE;          // 最亮 = 可执行
             case "CRAFTING" -> VoidPalette.HIGHLIGHT;   // 在跑
+            case "WAITING_CPU" -> VoidPalette.HIGHLIGHT; // 已排到，只差一台空闲 CPU
             case "BLOCKED_MATERIALS" -> VoidPalette.SLOT;
             case "WAITING_PREREQUISITE" -> VoidPalette.SHADOW;
             case "CANCEL_REQUESTED" -> VoidPalette.SHADOW;

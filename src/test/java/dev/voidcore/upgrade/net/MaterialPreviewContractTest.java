@@ -99,17 +99,17 @@ class MaterialPreviewContractTest {
     }
 
     /**
-     * 协议版本必须与「24 槽 + 目标编码 3」这次改动同步升到 10。
+     * 协议版本必须与「29 槽 + 目标编码 3」这次改动同步升到 11。
      *
      * <p>同一条通道上的两处改动（多一份结构报告、多一个建造目标）都会让旧客户端
      * 静默解出半套数据：槽不够 → 编织环永远「检测中」；目标编码兜底 → 编织环的材料
-     * 画在球体标题下。版本号是唯一能在握手期挡住它的开关，所以这里钉住字面值。</p>
+     * 画在球体标题下。版本号是唯一能在握手期挡住它的开关，所以这里钉住字面值。
      */
     @Test
     void protocolVersionTracksTheWeavingRingWireChange() throws IOException {
         String payload = code("upgrade/net/UpgradeTreeSyncPayload.java");
-        assertTrue(payload.contains("PROTOCOL_VERSION = \"10\""),
-                "数据槽 19 → 24 且目标编码新增 3：PROTOCOL_VERSION 必须升到 \"10\"");
+        assertTrue(payload.contains("PROTOCOL_VERSION = \"11\""),
+                "数据槽 24 → 29（编织进度 / 结晶返还 / 待领取结晶）：PROTOCOL_VERSION 必须升到 \"11\"");
         String sender = code("upgrade/net/UpgradeTreeSyncSender.java");
         assertTrue(sender.contains("event.registrar(UpgradeTreeSyncPayload.PROTOCOL_VERSION)"),
                 "发送器必须读共享常量 —— 只改一处等于没升号");

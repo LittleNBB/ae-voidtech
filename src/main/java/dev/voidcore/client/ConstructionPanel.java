@@ -756,7 +756,10 @@ final class ConstructionPanel {
         };
         StructureCheck check = toCheck(report);
         Component label = Component.translatable(labelOf(index));
-        Component statusText = CoreStatusPanel.statusComponent(check.state(), kindOf(index));
+        boolean weavingFormed = index == 2 && check.formed();
+        Component statusText = weavingFormed
+                ? Component.translatable("gui.voidcore.weaving.status.progress", CoreStatusPanel.weavingPercent(status))
+                : CoreStatusPanel.statusComponent(check.state(), kindOf(index));
 
         int textLeft = this.bandLeft + TEXT_PAD;
         int textRight = this.bandRight - (buttonWidth() + BUTTON_GAP) * 2;
@@ -785,6 +788,12 @@ final class ConstructionPanel {
         }
         if (index == 1 && check.formed()) {
             lines.add(CoreStatusPanel.ringBonusLine());
+        }
+        if (weavingFormed) {
+            lines.add(CoreStatusPanel.weavingMaterials(status));
+            if (!status.weavingComplete()) {
+                lines.add(Component.translatable("gui.voidcore.weaving.tip.invest"));
+            }
         }
         this.hovers.add(new Hover(this.bandLeft, y0, Math.max(1, textW + TEXT_PAD), CARD_H, lines));
     }

@@ -5,6 +5,8 @@ import dev.voidcore.block.MatterConversionControllerBlock;
 import dev.voidcore.block.MatterConversionDirectionalBlock;
 import dev.voidcore.block.PowerCoreBlock;
 import dev.voidcore.block.VoidMembraneBlock;
+import dev.voidcore.block.VoidSpaceBlock;
+import dev.voidcore.block.VoidTntBlock;
 import dev.voidcore.block.VoidWeavingControllerBlock;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.block.Block;
@@ -12,6 +14,7 @@ import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.material.MapColor;
+import net.minecraft.world.level.material.PushReaction;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
@@ -35,6 +38,24 @@ public final class ModBlocks {
 
     public static final DeferredRegister<Block> REGISTER =
             DeferredRegister.create(Registries.BLOCK, VoidCore.MODID);
+
+    public static final DeferredHolder<Block, VoidSpaceBlock> VOID_SPACE = REGISTER.register("void_space",
+            () -> new VoidSpaceBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.COLOR_BLACK)
+                    .noCollission()
+                    .noOcclusion()
+                    .forceSolidOn()
+                    .strength(-1.0F, 3600000.0F)
+                    .pushReaction(PushReaction.BLOCK)
+                    .sound(SoundType.EMPTY)
+                    .noLootTable()
+                    .noTerrainParticles()));
+
+    public static final DeferredHolder<Block, VoidTntBlock> VOID_TNT = REGISTER.register("void_tnt",
+            () -> new VoidTntBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.COLOR_BLUE)
+                    .strength(0.5F)
+                    .sound(SoundType.METAL)));
 
     /**
      * 虚空核心（发电机器）：承载 BlockEntity，接 ME 网格。显示名由「发电核心」改为「虚空核心」。

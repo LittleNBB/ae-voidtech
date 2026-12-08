@@ -17,29 +17,25 @@ import dev.voidcore.blockentity.PowerCoreBlockEntity;
  * 本类接着回答「那就去做」。把两者分开的三个理由与 {@link QueueAction} 类注释同源：
  * 判定能进零 MC 的测试源集、每轮副作用只有一处、失败路径可以被单独审计。</p>
  *
- * <h2>本阶段的真实能力边界（写在这里，避免被误读成「已完整」）</h2>
+ * <h2>五种动作的当前处置</h2>
  * <table border="1">
  *   <caption>五种动作的当前处置</caption>
  *   <tr><th>动作</th><th>当前行为</th><th>是否真有效果</th></tr>
  *   <tr><td>{@link QueueAction.Execute}</td><td>调 {@code tryUpgrade}，走完整购买事务</td><td>✅ 真扣料、真写等级</td></tr>
  *   <tr><td>{@link QueueAction.Remove}</td><td>逐项出队</td><td>✅ 真出队</td></tr>
- *   <tr><td>{@link QueueAction.Craft}</td><td><b>只记日志，不提交</b></td><td>❌ 占位</td></tr>
+ *   <tr><td>{@link QueueAction.Craft}</td><td><b>发起一次真实 AE2 合成</b>（异步计算 → 复核 → 提交）</td><td>✅ 真下单</td></tr>
  *   <tr><td>{@link QueueAction.Wait}</td><td>什么都不做</td><td>—</td></tr>
  *   <tr><td>{@link QueueAction.Paused}</td><td>什么都不做</td><td>—</td></tr>
  * </table>
  *
- * <h2>{@code Craft} 为什么必须只记日志（而不是「顺手打开」）</h2>
- * <p>真实向 AE2 提交合成单需要先满足四件事：持久化产物缓冲区已就绪、容量校验、
- * 部分插入的处理、以及离线 / 区块卸载 / 重启三类恢复路径的验证。{@code CraftTicketRegistry}
- * 里那道 {@code SUBMIT_GATE_OPEN = false} 就是这条边界。本类<b>不绕过它</b>，
- * 也不假装提交成功。</p>
- *
- * <p><b>但它绝不能被当成「已提交」</b>（用户裁决原话）：所以这里既不写
- * {@code CraftTicket}、也不改队列项状态、更不把项标成完成。那一项继续是
- * {@link QueueStatus#BLOCKED_MATERIALS} —— 缺口还在，只是没人去补。
- * 于是下一轮 planner 会再算一次同样的缺口并再产出一次 {@code Craft}。
- * 这会每 20 tick 刷一行 debug 日志，是<b>刻意的</b>：它让「门禁关着」这件事
- * 在日志里持续可见，而不是安静地什么都不发生。</p>
+ * <h2>{@code Craft} 是两段式的（阶段 3）</h2>
+ * <p>本类只做<b>第一段</b>：把缺口交给 {@code CoreCraftingRequester#requestCraft}，
+ * 也就是「发起一次后台配方计算」。计算完成后由 requester 在 tick 里自己复核并提交 ——
+ * 那一步<b>不经过本类</b>，因为它发生在若干 tick 之后，而执行器的契约是
+ * 「这一轮做一个动作就返回」。</p>
+ * <p>所以本方法返回 {@code APPLIED} 时，含义是「已成功发起」，而<b>不是</b>
+ * 「AE2 已收下这一单」。这两件事之间隔着一次异步计算与十几次复核条件 ——
+ * 把它们混成一个返回值，会让日志里出现「已提交」而 AE2 那边什么都没有。</p>
  *
  * <h2>为什么执行器不自己判断「该不该执行」</h2>
  * <p>所有判定（前置、材料、所有者、形态、并发槽）都已在 {@link QueuePlanner} 里做完。
@@ -145,37 +141,97 @@ public final class QueueExecutor {
     }
 
     // =====================================================================================
-    // Craft（占位）
+    // Craft
     // =====================================================================================
 
     /**
-     * 合成动作的<b>占位</b>处理：只记日志，不提交真实请求。
+     * 为缺口发起一次真实 AE2 合成（阶段 3）。
      *
-     * <p><b>不做任何事的三条硬理由</b>（每条都对应一个会丢材料/丢物的坑）：</p>
-     * <ol>
-     *   <li>没有持久化产物缓冲区就提交，AE2 的 {@code CraftingCpuLogic#pushItems}
-     *       会忽略 {@code insertCraftedItems} 的未插入量并照样 {@code finishJob(true)} ——
-     *       产物直接丢；</li>
-     *   <li>不校验容量，任务跑到最后才发现装不下，那时已经晚了；</li>
-     *   <li>{@code CraftTicketRegistry.SUBMIT_GATE_OPEN} 是写死的 {@code false}，
-     *       绕过它等于推翻一条经过评审的门禁。</li>
-     * </ol>
+     * <h2>本方法只做「发起」</h2>
+     * <p>{@code beginCraftingCalculation} 会立刻返回一个 Future，真正的配方树模拟
+     * 在 AE2 的后台线程池里跑。所以这里的返回值只表示「已成功发起」——
+     * <b>AE2 那边此刻还没有任何单</b>，队列项也仍是 {@link QueueStatus#BLOCKED_MATERIALS}。</p>
      *
-     * <p><b>哪些事绝对不能做</b>（用户裁决明确要求）：
-     * 不标记「已提交」、不写 {@code CraftTicket}、不改队列项状态、
-     * 不把项移出队列。这一项必须继续显示「缺材料」，否则玩家会以为材料在路上了。</p>
+     * <p>这样的返回值语义是刻意的：把「已发起」说成「已提交」会让日志与玩家的
+     * 心智模型都错位 —— 而计算完成之后还有十几条复核（队列项还在不在、
+     * 所有者换没换、缺口变没变、缓冲区装不装得下…），任意一条不成立都会让这次
+     * 发起白费。{@code CoreCraftingRequester} 负责那一段，并在复核全部通过后
+     * 才 {@code submitJob}。</p>
      *
-     * <p>日志用 debug 级别：它会每 20 tick 重复一次（因为缺口没变），
-     * 用 info 会把日志淹掉。但它<b>不是</b>沉默 —— 排查「为什么不动」时打开 debug 就能看到。</p>
+     * <h2>它<b>绝不</b>做的事</h2>
+     * <ul>
+     *   <li>不改队列项状态（仍然「缺材料」，因为材料真的还没到手）；</li>
+     *   <li>不把项移出队列；</li>
+     *   <li>不扣料（扣料是 AE2 在 {@code submitJob} 成功后自己做的）。</li>
+     * </ul>
+     *
+     * <h2>四种结果的日志分级</h2>
+     * <ul>
+     *   <li>{@link SubmitOutcome.Started} → debug（每单一行就够，成功路径不需要噪音）；</li>
+     *   <li>{@link SubmitOutcome.Deferred} → debug（退避/已有任务，属于正常等待）；</li>
+     *   <li>{@link SubmitOutcome.Rejected} → 不可自愈的用 info，可自愈的用 debug；</li>
+     *   <li>{@link SubmitOutcome.Failed} → info（AE2 明确拒绝，玩家可能想知道）。</li>
+     * </ul>
      */
     private static Result craft(PowerCoreBlockEntity core, QueueAction.Craft action) {
         ItemRequirement gap = action.gap();
-        VoidCore.LOGGER.debug(
-                "[voidcore] 队列：节点 {} 缺 {}，但真实合成提交未开放"
-                        + "（SUBMIT_GATE_OPEN=false，产物接收与恢复验证尚未通过）。"
-                        + "该项保持「缺材料」状态，等材料自行到齐后一次付清。",
-                action.nodeId(), gap == null ? "<null>" : gap.describe());
-        return Result.NO_OP;
+        String nodeId = action.nodeId();
+        if (gap == null || nodeId == null || nodeId.isBlank()) {
+            return Result.SKIPPED;
+        }
+
+        // 取出这个队列项的当前 sequence：复核时要靠它识破「删了又重新入队」。
+        long sequence = -1L;
+        for (var entry : core.upgradeQueueForDiagnostics().entries()) {
+            if (entry.nodeId().equals(nodeId)) {
+                sequence = entry.sequence();
+                break;
+            }
+        }
+        if (sequence < 0L) {
+            // planner 刚算完这一项，队列里却没有它了 —— 说明同一 tick 里有别处删了它。
+            // 什么都不做：下一轮 planner 会看到一个更短的队列。
+            VoidCore.LOGGER.debug("[voidcore] 队列：合成请求的节点 {} 已不在队列里，跳过", nodeId);
+            return Result.SKIPPED;
+        }
+
+        long now = core.getLevel() == null ? 0L : core.getLevel().getGameTime();
+        var request = new dev.voidcore.upgrade.queue.craft.CoreCraftingRequester.CraftRequest(
+                nodeId, sequence, gap.itemId(), gap.amount(),
+                core.currentOwnerIdOrNullPublic(), now);
+
+        var outcome = core.craftingRequesterForQueue().requestCraft(request);
+        return switch (outcome) {
+            case dev.voidcore.upgrade.queue.craft.CoreCraftingRequester.SubmitOutcome.Started started -> {
+                VoidCore.LOGGER.debug("[voidcore] 队列：已发起合成计算 {}", started.attempt().describe());
+                // 发起成功不代表队列变了，但「有件事在推进」是状态变化 ——
+                // 让 BE 标脏，面板与命令能立刻看到 pending。
+                yield Result.APPLIED;
+            }
+            case dev.voidcore.upgrade.queue.craft.CoreCraftingRequester.SubmitOutcome.Deferred d -> {
+                VoidCore.LOGGER.debug("[voidcore] 队列：暂不下单（{}）", d.why());
+                yield Result.NO_OP;
+            }
+            case dev.voidcore.upgrade.queue.craft.CoreCraftingRequester.SubmitOutcome.Rejected r -> {
+                if (r.reason().retryable()) {
+                    VoidCore.LOGGER.debug(
+                            "[voidcore] 队列：合成请求被拒（{}），可自愈，等下一轮：{}",
+                            r.reason(), r.detail());
+                } else {
+                    // 不可自愈的拒绝（队列项被删 / 换主人 / 缓冲区非空…）值得留痕：
+                    // 它说明「这条意图此刻不成立」，而玩家可能会去查为什么不动。
+                    VoidCore.LOGGER.info(
+                            "[voidcore] 队列：合成请求作废（{}）：{}", r.reason(), r.detail());
+                }
+                yield Result.SKIPPED;
+            }
+            case dev.voidcore.upgrade.queue.craft.CoreCraftingRequester.SubmitOutcome.Failed f -> {
+                VoidCore.LOGGER.info(
+                        "[voidcore] 队列：AE2 拒绝为 {} 合成 {}（{} {}），已记退避",
+                        nodeId, gap.describe(), f.code(), f.detail());
+                yield Result.SKIPPED;
+            }
+        };
     }
 
     // =====================================================================================

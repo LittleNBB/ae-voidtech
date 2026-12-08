@@ -38,9 +38,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * </ol>
  *
  * <h2>为什么造数据都走 {@code restore()}</h2>
- * <p>{@code register()} 被阶段 2A 的门禁拦死（见 {@code CraftTicketRegistryGateTest}），
- * {@code restore()} 是唯一合法入口，且它把状态重置成 {@link CraftTicketState#UNKNOWN} ——
- * 那正好是「重启后还没诊断」的真实起点。</p>
+ * <p>{@code restore()} 会把状态重置成 {@link CraftTicketState#UNKNOWN} ——
+ * 那正好是「重启后还没诊断」的真实起点，也正是孤儿诊断唯一的输入形态。
+ * 需要造 SUBMITTED / CANCEL_REQUESTED 时再走一次 {@code onStateChanged} 推进。</p>
+ *
+ * <p>（阶段 2A 时这里还必须解释「{@code register()} 被门禁拦死」；阶段 3 删掉那道
+ * 常量之后这条限制已不存在，但「用 restore 造 UNKNOWN 起点」仍然是本文件要测的语义。）</p>
  *
  * <p><b>零 Minecraft 依赖</b>：只碰 {@code java.util.*}、JUnit 与四个待测类。</p>
  */

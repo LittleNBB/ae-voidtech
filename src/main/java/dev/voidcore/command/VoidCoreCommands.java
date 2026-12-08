@@ -453,9 +453,29 @@ public final class VoidCoreCommands {
                     line(source, "  link." + k + "=" + v, ChatFormatting.DARK_AQUA));
         }
 
-        // ---- 提交门禁（必须让人看见它是关的） ----
-        line(source, "合成提交门禁：" + (core.isSubmitGateOpen() ? "开启" : "关闭（阶段 2B）"),
-                core.isSubmitGateOpen() ? ChatFormatting.RED : ChatFormatting.GREEN);
+        // ---- 提交门禁（必须让人看见它为什么关着） ----
+        //
+        // 阶段 3 起这不是一个常量，而是三条真实条件（无活动单 / 缓冲区为空 / 恢复已完成）。
+        // 只显示「关闭」会让玩家去猜，所以把具体原因一并打出来 ——
+        // 三者的修复动作完全不同（等回调 / 等缓冲区转存 / 等网格恢复）。
+        boolean gateOpen = core.isSubmitGateOpen();
+        line(source, "合成提交门禁：" + core.submitGateStatus(),
+                gateOpen ? ChatFormatting.GREEN : ChatFormatting.YELLOW);
+
+        // ---- 进行中的合成计算（阶段 3） ----
+        //
+        // 与「活动合成单」并列显示：两者的区别是「AE2 那边有没有单」。
+        // 玩家最常问的「为什么面板没动静」有两半原因（计算中 / 提交被拒），
+        // 只显示一半就会让人去查另一件不存在的事。
+        var pendingCalc = core.craftingRequesterForQueue().pendingCalculationInfo();
+        line(source, "进行中的合成计算："
+                        + (pendingCalc == null ? "（无）" : pendingCalc.describe()),
+                pendingCalc == null ? ChatFormatting.DARK_GRAY : ChatFormatting.AQUA);
+        var throttle = core.craftingRequesterForQueue().retryThrottle();
+        if (throttle.size() > 0) {
+            long nowTick = core.getLevel() == null ? 0L : core.getLevel().getGameTime();
+            line(source, "重试退避：" + throttle.describe(nowTick), ChatFormatting.GRAY);
+        }
 
         // ---- 恢复与孤儿诊断条件 ----
         boolean recoveryDone = core.craftTicketsForDiagnostics().isRecoveryCompleted();
@@ -588,9 +608,11 @@ public final class VoidCoreCommands {
         return switch (plan.action()) {
             case dev.voidcore.upgrade.queue.QueueAction.Execute e -> "购买 " + e.nodeId();
             case dev.voidcore.upgrade.queue.QueueAction.Craft c ->
-                    // 门禁关着时必须说清楚，否则玩家会以为材料正在造。
-                    "为 " + c.nodeId() + " 合成 " + c.gap().describe()
-                            + "（⚠ 提交门禁关闭，只会记日志）";
+                    // 阶段 3：Craft 是真发起（异步计算 → 复核 → 提交）。
+                    // 说「发起」而不是「已提交」：两者之间隔着一次后台计算与十几条复核，
+                    // 说成已提交会让玩家在计算被作废时以为系统吞了他的材料。
+                    "为 " + c.nodeId() + " 发起合成 " + c.gap().describe()
+                            + "（后台计算中，完成后复核再提交）";
             case dev.voidcore.upgrade.queue.QueueAction.Remove r -> "出队（已购买）" + r.nodeIds();
             case dev.voidcore.upgrade.queue.QueueAction.Wait w -> "等待（没有可执行的动作）";
             case dev.voidcore.upgrade.queue.QueueAction.Paused p ->

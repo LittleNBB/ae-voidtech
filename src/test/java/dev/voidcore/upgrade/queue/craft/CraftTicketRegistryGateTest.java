@@ -13,104 +13,176 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 守护阶段 2A 的<b>硬门禁</b>：{@code SUBMIT_GATE_OPEN = false} 时，
- * 「绝不向 AE2 提交真实合成单」这条承诺必须有可执行的证据。
+ * 守护合成提交门禁：阶段 3 起它<b>不再是一道写死的常量</b>，而是三条真实条件。
  *
- * <h2>为什么 {@code register()} 必须抛异常而不是返回 false</h2>
- * <p>返回 {@code false} 会被调用方当成「这一单没登记上，稍后重试」，
- * 而真相是「整条提交路径根本不该被走到」。用 {@code IllegalStateException}
- * 把编程错误炸在开发期，比在玩家存档里悄悄产生一单真实合成要便宜得多。</p>
+ * <h2>阶段 2A → 阶段 3 的语义变化（这个文件因此被重写）</h2>
+ * <p>阶段 2A 时 {@code SUBMIT_GATE_OPEN} 是 {@code static final false}，于是
+ * {@code register()} 在门禁关着时<b>抛 IllegalStateException</b>，
+ * 而 {@code canAcceptSubmission()} 恒为 {@code false}。那时的承诺是
+ * 「绝不向 AE2 提交真实合成单」—— 一个编译期事实。</p>
  *
- * <h2>为什么 {@code restore()} 不受门禁限制</h2>
- * <p>它不发起任何 AE2 操作，只是把「上次已经提交过的单」重新登记进内存。
- * 若它也拒收，重启后就无法重建活动槽，这颗核心会永久卡在「我以为有一单在跑」。</p>
+ * <p>阶段 2B 的持久化产物缓冲区（{@code CraftIngestBuffer}）与提交前复核
+ * （{@link CraftSubmitGate}）就位后，那道常量<b>被删除</b>了。现在守住安全的是
+ * 三条会真的返回 {@code false} 的条件：</p>
+ * <ol>
+ *   <li>没有活动单（串行策略）；</li>
+ *   <li>产物缓冲区为空（否则新旧产物混账，永远说不清归属）；</li>
+ *   <li>（由 {@link CraftSubmitGate} 另行确认的）恢复已完成、网格可用等。</li>
+ * </ol>
  *
- * <h2>本类同时记录一条<b>待人工确认</b>的行为矛盾</h2>
- * <p>{@code restore()} 强制把状态改成 {@link CraftTicketState#UNKNOWN}，
- * 而 {@link CraftTicket#occupiesSlot()} 的判据是
- * {@code state.isActive() || cancelRequested}。两者相交的结果是：
- * 恢复一张<b>未请求取消</b>的单（{@code cancelRequested=false}）后
- * {@code hasActiveTicket()} 为 <b>{@code false}</b> —— 这与 {@code restore()}
- * 自身 javadoc 里「恢复后 {@code hasActive} 为真，调度器就不会再提交」的说法相反。
- * 本类按<b>代码实际行为</b>断言（测试必须能跑通），并在报告里单列为待决项。</p>
+ * <p><b>这个文件的价值反而变高了</b>：常量 {@code false} 时「恒 false」是白送的，
+ * 而现在每一条都有真实的输入维度，可以逐条钉住。</p>
  *
- * <p><b>零 Minecraft 依赖</b>：只碰 {@code java.util.UUID}、JUnit 与三个待测类。</p>
+ * <p><b>零 Minecraft 依赖</b>：只碰 {@code java.util.UUID}、JUnit 与待测类。</p>
  */
 class CraftTicketRegistryGateTest {
 
-    /** 造一张「上次已提交、玩家已点过取消」的落盘单 —— 它是唯一能占槽的恢复形态。 */
-    private static CraftTicket persistedWithCancel(UUID craftId) {
-        return new CraftTicket(craftId, "A", "minecraft:iron_ingot", 16L,
-                CraftTicketState.CANCEL_REQUESTED, true);
-    }
-
-    /** 造一张最普通的落盘单：已提交、未请求取消。 */
+    /** 造一张落盘单：已提交、未请求取消。 */
     private static CraftTicket persistedRunning(UUID craftId) {
         return CraftTicket.submitted(craftId, "A", "minecraft:iron_ingot", 16L);
     }
 
     // =====================================================================================
-    // register：门禁关闭时抛
+    // register：不再抛异常，但仍守住串行策略
     // =====================================================================================
 
     @Nested
-    @DisplayName("register()：门禁关闭时抛 IllegalStateException")
-    class RegisterIsBlocked {
+    @DisplayName("register()：门禁常量已删除，串行策略仍生效")
+    class RegisterIsGatedByActiveTicket {
 
         @Test
-        @DisplayName("门禁关闭时 register() 抛 IllegalStateException（2A 的核心承诺）")
-        void registerThrowsWhenGateClosed() {
+        @DisplayName("空表 + 无活动单 → register() 成功（阶段 3：真实提交已开放）")
+        void registerSucceedsWhenIdle() {
             CraftTicketRegistry registry = new CraftTicketRegistry();
-            IllegalStateException ex = assertThrows(IllegalStateException.class,
-                    () -> registry.register(persistedRunning(UUID.randomUUID())),
-                    "静默接受会让「阶段 2A 绝不产生真实合成」这条承诺失效；"
-                            + "宁可炸在开发期，也不要在玩家存档里悄悄跑一单真合成");
-            assertTrue(ex.getMessage() != null && ex.getMessage().contains("SUBMIT_GATE_OPEN"),
-                    "异常信息必须点名门禁常量，让排查的人一步找到那行 boolean");
-            assertFalse(registry.hasActiveTicket(),
-                    "抛异常后不能留下任何副作用 —— 半登记状态会让自检从此永久失败");
-            assertTrue(registry.allTickets().isEmpty(), "一张都不该被写进去");
+            UUID craftId = UUID.randomUUID();
+
+            assertTrue(registry.register(persistedRunning(craftId)),
+                    "阶段 3 起真实提交已开放：空表且无活动单时 register 必须成功 —— "
+                            + "否则 QueueExecutor 发起的第一单永远登记不上");
+            assertTrue(registry.hasActiveTicket(), "登记后活动槽被占（串行策略的载体）");
+            assertEquals(1, registry.allTickets().size());
+            assertEquals(CraftTicketState.SUBMITTED,
+                    registry.activeTicket().state(),
+                    "register 不重置状态：SUBMITTED 是「AE2 那边确实有一单在跑」的表达");
         }
 
         @Test
-        @DisplayName("register(null) 抛 NPE（先校验参数，再判断门禁）")
+        @DisplayName("register(null) 抛 NPE（参数校验先于任何状态判断）")
         void registerNullTicketThrowsNpe() {
             CraftTicketRegistry registry = new CraftTicketRegistry();
             assertThrows(NullPointerException.class,
                     () -> registry.register(null),
-                    "null ticket 是调用方的编程错误，与「门禁关闭」是两回事，应各自报对");
+                    "null ticket 是调用方的编程错误，必须与业务拒绝区分开");
         }
 
         @Test
-        @DisplayName("canAcceptSubmission() 恒为 false：空表也一样")
-        void canAcceptSubmissionAlwaysFalse() {
+        @DisplayName("同 craftId 第二次 register → false，且不覆盖第一条")
+        void registerIsIdempotent() {
             CraftTicketRegistry registry = new CraftTicketRegistry();
-            assertFalse(registry.canAcceptSubmission(),
-                    "空表 + 门禁关 → 仍为 false：门禁是独立于「有没有活动单」的第二道闸");
+            UUID craftId = UUID.randomUUID();
+
+            assertTrue(registry.register(persistedRunning(craftId)));
+            // 第二张用同 craftId 但不同 nodeId：若被接受，产物的归属就说不清了。
+            assertFalse(registry.register(
+                            CraftTicket.submitted(craftId, "B", "minecraft:gold_ingot", 8L)),
+                    "同 craftId 的第二次登记必须拒绝：并存的同 id 单会互相顶替产物归属");
+            assertEquals("A", registry.allTickets().get(0).nodeId(),
+                    "第一条不被覆盖");
         }
 
         @Test
-        @DisplayName("canAcceptSubmission() 在已有活动单时更是 false（两道闸门独立）")
-        void canAcceptSubmissionFalseWithActiveTicket() {
+        @DisplayName("已有活动单时 register 第二张 → false（串行策略在登记表这一侧）")
+        void secondActiveTicketRejected() {
             CraftTicketRegistry registry = new CraftTicketRegistry();
-            registry.restore(persistedWithCancel(UUID.randomUUID()));
+            assertTrue(registry.register(persistedRunning(UUID.randomUUID())));
 
-            assertTrue(registry.hasActiveTicket(), "前提：确实已有一张占槽的单");
-            assertFalse(registry.canAcceptSubmission(),
-                    "两道闸门任一关闭即拒绝；此处两条同时为假，调用方不得自己复制这套判断");
+            // 已有活动单 → 另一张（不同 craftId）也必须被拒。
+            assertFalse(registry.register(
+                            CraftTicket.submitted(UUID.randomUUID(), "B", "minecraft:gold_ingot", 8L)),
+                    "一台核心最多一单：这是 CraftTicketRegistry 的最后一道串行闸门，"
+                            + "它必须在提交路径的复核之后仍然独立成立");
+            assertEquals(1, registry.allTickets().size(), "第二张不许进表");
         }
     }
 
     // =====================================================================================
-    // restore：不受门禁限制
+    // canAcceptSubmission：三条真实条件
     // =====================================================================================
 
     @Nested
-    @DisplayName("restore()：不受门禁限制，且状态被强制成 UNKNOWN")
+    @DisplayName("canAcceptSubmission()：三条条件都是真的判定，不再是常量")
+    class SubmissionGate {
+
+        @Test
+        @DisplayName("空表 + 缓冲区空 → true（阶段 3 的「可以提交」状态）")
+        void idleAndEmptyBufferAllows() {
+            CraftTicketRegistry registry = new CraftTicketRegistry();
+            assertTrue(registry.canAcceptSubmission(true),
+                    "没有任何阻塞条件时必须允许提交 —— 否则真实合成永远不会发生");
+        }
+
+        @Test
+        @DisplayName("缓冲区非空 → false（新产物会与旧产物混账）")
+        void bufferNonEmptyAlwaysRejects() {
+            CraftTicketRegistry empty = new CraftTicketRegistry();
+            assertFalse(empty.canAcceptSubmission(false),
+                    "缓冲区按 itemId 聚合、不记录归属：此刻提交新单会让新旧产物的账"
+                            + "永久混在一起，再也说不清哪件属于哪一单");
+
+            CraftTicketRegistry occupied = new CraftTicketRegistry();
+            occupied.restore(persistedRunning(UUID.randomUUID()));
+            assertFalse(occupied.canAcceptSubmission(false),
+                    "有活动单 + 缓冲区非空同样是 false（两条条件同时不成立）");
+        }
+
+        @Test
+        @DisplayName("已有活动单 → false（串行策略）")
+        void activeTicketRejects() {
+            CraftTicketRegistry registry = new CraftTicketRegistry();
+            registry.restore(persistedRunning(UUID.randomUUID()));
+
+            assertTrue(registry.hasActiveTicket(), "前提：确实已有一张占槽的单");
+            assertFalse(registry.canAcceptSubmission(true),
+                    "缓冲区为空也不行：串行策略与缓冲区是两条独立的规则");
+        }
+
+        @Test
+        @DisplayName("第三条条件严格更强：canAcceptSubmission(false) ⊑ canAcceptSubmission()")
+        void thirdGateIsStrictlyStronger() {
+            CraftTicketRegistry idle = new CraftTicketRegistry();
+            assertTrue(!idle.canAcceptSubmission(false) || idle.canAcceptSubmission(),
+                    "带缓冲区检查的版本必须蕴含不带检查的版本（否则说明两者判据不同源）");
+
+            CraftTicketRegistry occupied = new CraftTicketRegistry();
+            occupied.restore(persistedRunning(UUID.randomUUID()));
+            assertTrue(!occupied.canAcceptSubmission(false) || occupied.canAcceptSubmission());
+        }
+
+        @Test
+        @DisplayName("两条判据只在缓冲区这一维上不同")
+        void gatesDifferOnlyOnBufferState() {
+            CraftTicketRegistry registry = new CraftTicketRegistry();
+
+            assertEquals(registry.canAcceptSubmission(),
+                    registry.canAcceptSubmission(true),
+                    "缓冲区为空时，带/不带缓冲区检查的结果必须一致 —— "
+                            + "否则说明两条方法里还有第三条隐藏判据");
+
+            assertTrue(!registry.canAcceptSubmission(false) || registry.canAcceptSubmission(),
+                    "缓冲区非空只可能让结果更严，绝不可能更宽松");
+        }
+    }
+
+    // =====================================================================================
+    // restore：不受提交门禁影响
+    // =====================================================================================
+
+    @Nested
+    @DisplayName("restore()：与提交门禁无关，且状态被强制成 UNKNOWN")
     class RestoreIsNotGated {
 
         @Test
-        @DisplayName("restore() 不抛异常（与 register 的关键区别）")
+        @DisplayName("restore() 不抛异常（恢复路径不能被任何门禁挡住）")
         void restoreDoesNotThrow() {
             CraftTicketRegistry registry = new CraftTicketRegistry();
             boolean registered = registry.restore(persistedRunning(UUID.randomUUID()));
@@ -139,7 +211,8 @@ class CraftTicketRegistryGateTest {
         @DisplayName("restore() 保留 cancelRequested —— 玩家点过的取消不能因恢复而丢失")
         void restoreKeepsCancelRequested() {
             CraftTicketRegistry registry = new CraftTicketRegistry();
-            registry.restore(persistedWithCancel(UUID.randomUUID()));
+            registry.restore(new CraftTicket(UUID.randomUUID(), "A", "minecraft:iron_ingot", 16L,
+                    CraftTicketState.CANCEL_REQUESTED, true));
 
             CraftTicket restored = registry.allTickets().get(0);
             assertEquals(CraftTicketState.UNKNOWN, restored.state(), "状态被重置");
@@ -156,12 +229,12 @@ class CraftTicketRegistryGateTest {
             UUID craftId = UUID.randomUUID();
 
             assertTrue(registry.restore(persistedRunning(craftId)), "第一次登记成功");
-            assertFalse(registry.restore(persistedWithCancel(craftId)),
+            assertFalse(registry.restore(new CraftTicket(craftId, "A", "minecraft:iron_ingot", 16L,
+                            CraftTicketState.CANCEL_REQUESTED, true)),
                     "同 craftId 的第二次恢复必须被拒绝：并存的同 id 单会互相顶替产物归属");
             assertEquals(1, registry.allTickets().size(), "不许追加第二条");
             assertEquals(CraftTicketState.UNKNOWN, registry.allTickets().get(0).state(),
-                    "第一条记录不被第二次恢复覆盖（状态仍是首次恢复时的 UNKNOWN，"
-                            + "而不是第二次那份的 cancelRequested=true）");
+                    "第一条记录不被第二次恢复覆盖");
             assertFalse(registry.allTickets().get(0).cancelRequested(),
                     "同上：首次记录的 cancelRequested=false 必须保住");
         }
@@ -171,7 +244,8 @@ class CraftTicketRegistryGateTest {
         void restoredCancelRequestedTicketOccupiesSlot() {
             CraftTicketRegistry registry = new CraftTicketRegistry();
             UUID craftId = UUID.randomUUID();
-            registry.restore(persistedWithCancel(craftId));
+            registry.restore(new CraftTicket(craftId, "A", "minecraft:iron_ingot", 16L,
+                    CraftTicketState.CANCEL_REQUESTED, true));
 
             assertTrue(registry.hasActiveTicket(),
                     "这是「恢复后不会重复提交」的证据：槽被占着，调度器就不会再提下一单");

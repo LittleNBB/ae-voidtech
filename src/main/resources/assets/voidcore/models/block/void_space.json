@@ -1,0 +1,74 @@
+{
+  "parent": "minecraft:block/block",
+  "ambientocclusion": false,
+  "render_type": "minecraft:solid",
+  "textures": {
+    "mist": "voidcore:block/void_space_mist",
+    "particle": "#mist"
+  },
+  "elements": [
+    {
+      "from": [
+        0,
+        0,
+        0
+      ],
+      "to": [
+        16,
+        16,
+        16
+      ],
+      "shade": false,
+      "faces": {
+        "down": {
+          "texture": "#mist",
+          "cullface": "down",
+          "neoforge_data": {
+            "block_light": 6,
+            "sky_light": 6
+          }
+        },
+        "up": {
+          "texture": "#mist",
+          "cullface": "up",
+          "neoforge_data": {
+            "block_light": 6,
+            "sky_light": 6
+          }
+        },
+        "north": {
+          "texture": "#mist",
+          "cullface": "north",
+          "neoforge_data": {
+            "block_light": 6,
+            "sky_light": 6
+          }
+        },
+        "south": {
+          "texture": "#mist",
+          "cullface": "south",
+          "neoforge_data": {
+            "block_light": 6,
+            "sky_light": 6
+          }
+        },
+        "west": {
+          "texture": "#mist",
+          "cullface": "west",
+          "neoforge_data": {
+            "block_light": 6,
+            "sky_light": 6
+          }
+        },
+        "east": {
+          "texture": "#mist",
+          "cullface": "east",
+          "neoforge_data": {
+            "block_light": 6,
+            "sky_light": 6
+          }
+        }
+      }
+    }
+  ]
+}

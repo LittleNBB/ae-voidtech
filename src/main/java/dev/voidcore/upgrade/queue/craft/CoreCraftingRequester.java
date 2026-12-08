@@ -11,11 +11,17 @@ import org.jetbrains.annotations.Nullable;
 import appeng.api.config.Actionable;
 import appeng.api.networking.IGrid;
 import appeng.api.networking.IGridNode;
+import appeng.api.networking.crafting.CalculationStrategy;
+import appeng.api.networking.crafting.ICraftingCPU;
 import appeng.api.networking.crafting.ICraftingLink;
+import appeng.api.networking.crafting.ICraftingPlan;
 import appeng.api.networking.crafting.ICraftingRequester;
+import appeng.api.networking.crafting.ICraftingService;
+import appeng.api.networking.crafting.ICraftingSimulationRequester;
 import appeng.api.networking.security.IActionSource;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.GenericStack;
 import appeng.api.storage.StorageHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -39,11 +45,30 @@ import dev.voidcore.VoidCore;
  *       if there is no requester」）。</li>
  * </ul>
  *
- * <h2>阶段 2A 的边界：只接生命周期，不开放真实提交</h2>
- * <p>本类实现四个方法，但<b>不提供任何发起合成的方法</b>。真实提交路径被
- * {@link CraftTicketRegistry#canAcceptSubmission()} 的门禁挡死（阶段 2A 恒 {@code false}）。
- * 本类存在的意义是：一旦阶段 2B 打通，link 的持久化、恢复、取消、状态回调
- * 已经全部就位并各自被测过，不需要再改这里的结构。</p>
+ * <h2>阶段 3：真实提交已开放</h2>
+ * <p>阶段 2A 时本类<b>不提供任何发起合成的方法</b>，提交路径被一道写死的常量挡住。
+ * 阶段 3 补齐了真实提交，形状刻意照抄 AE2 自己的用法
+ * （{@code MultiCraftingTracker#handleCrafting}，已源码核验）：</p>
+ * <pre>
+ * ① {@code ICraftingService#beginCraftingCalculation(...)}   → 后台线程算，立刻返回 Future
+ * ② 后续 tick 轮询 {@code Future#isDone()} → {@code get()}      → 拿到 ICraftingPlan
+ * ③ 服务端主线程复核（{@link CraftSubmitGate}）+ 容量预留
+ * ④ {@code ICraftingService#submitJob(plan, this, null, true, src)} → link
+ * </pre>
+ * <p>第 ① 步必须在主线程之外，否则一棵大配方树的模拟会直接卡住整个服务器 tick；
+ * 第 ③④ 步必须在主线程，因为 {@code submitJob} 会改 CPU 状态。这个「异步算、同步交」
+ * 的分界与 AE2 自己的 {@code CraftConfirmMenu} 完全一致。</p>
+ *
+ * <h2>一条不变式：一次只有一个计算或一次只有一个活动单</h2>
+ * <p>「计算中」与「已提交」由两个不同的载体表达，但它们<b>合起来</b>构成
+ * 「这台核心当前有一件事在推进」：</p>
+ * <ul>
+ *   <li>计算中 → {@link CraftCalculationSlot}（AE2 那边还没有任何单）；</li>
+ *   <li>已提交 → {@link CraftTicketRegistry} 的活动槽（AE2 那边有 link）。</li>
+ * </ul>
+ * <p>两者任一非空就拒绝发起新的计算（{@link #hasPendingWork()}）。
+ * 少了任何一半都会产生「同时两个」：只看 registry 时，计算期间槽是空的，
+ * 调度器每 20 tick 就会再排一个计算；只看 slot 时，已提交的单不会被看到。</p>
  *
  * <h2>{@code insertCraftedItems} 的三条硬约束（全部来自源码核验）</h2>
  * <ol>
@@ -139,13 +164,13 @@ public final class CoreCraftingRequester implements ICraftingRequester {
     private final CraftIngestBuffer ingestBuffer;
 
     /**
-     * 取网格的钩子（真实实现是 {@code core.getMainNode().getGrid()}）。
+     * 全部外部事实的提供者（网格 / 节点 / 所有者 / 队列 / 缺口 / 游戏时钟）。
      *
-     * <p>抽成函数而不是直接依赖 BE，是为了让本类不必 import
-     * {@code PowerCoreBlockEntity}（那会把一条 BE ←→ requester 的双向依赖建立起来，
-     * 而且让本类更难测）。返回 {@code null} = 离线。</p>
+     * <p>把六个 {@code Supplier} 收成一个接口（阶段 3）：复核需要的每个事实
+     * 都对应 {@link CraftEnvironment} 的一个方法，于是「判什么」与「从哪取」
+     * 一一对应，不需要在构造函数里堆一串 lambda。</p>
      */
-    private final java.util.function.Supplier<@Nullable IGrid> gridSupplier;
+    private final CraftEnvironment env;
 
     /**
      * 本轮生命周期里，{@link #restoreFromTag} 是否<b>正常跑完</b>（没有中途抛异常）。
@@ -167,23 +192,30 @@ public final class CoreCraftingRequester implements ICraftingRequester {
     private boolean restoredThisLifecycle;
 
     /**
-     * 取动作来源的钩子（真实实现是 {@code IActionSource.ofMachine(core)}）。
+     * 本实例的 {@link #restoreFromTag} 是否<b>被调用过</b>（无论成功失败）。
      *
-     * <p>产物落网时必须带一个 machine 来源，否则 AE2 的存储层不会记录追溯信息。</p>
-     */
-    private final java.util.function.Supplier<IActionSource> sourceSupplier;
-
-    /**
-     * 取「本机可执行节点」的钩子（真实实现是 {@code core.getActionableNode()}）。
+     * <h2>为什么需要它与 {@link #restoredThisLifecycle} 分开</h2>
+     * <p>这两个字段回答不同的问题：</p>
+     * <table border="1">
+     *   <caption>两个字段的分工</caption>
+     *   <tr><th>场景</th><th>{@code restoreAttempted}</th><th>{@code restoredThisLifecycle}</th></tr>
+     *   <tr><td>新放置的核心（从没读过档）</td><td>false</td><td>false</td></tr>
+     *   <tr><td>读档正常跑完</td><td>true</td><td>true</td></tr>
+     *   <tr><td>读档中途抛异常</td><td>true</td><td><b>false</b></td></tr>
+     * </table>
      *
-     * <p>来自 {@link ICraftingRequester} 的父接口 {@code IActionHost}：
-     * AE2 用它做安全规则计算，以及判定「requester 是否还在同一个网格上」——
-     * {@code CraftingLinkNexus#isDead} 里就有
-     * {@code getRequester().getActionableNode().getGrid() == g} 这一判断，
-     * 它决定 nexus 是「正常等待」还是「开始计死亡 tick」。所以这个钩子
-     * <b>不能返回 null 除非核心真的离线</b>。</p>
+     * <p><b>关键区别是最上面那一行</b>：新放置的核心从来没有 NBT 可读
+     * （AE2 在方块被放置时不会调 {@code loadAdditional}），于是
+     * {@code restoreFromTag} 压根不会被调用。若只用 {@code restoredThisLifecycle}
+     * 判断，那颗核会<b>永远不会</b>宣称「恢复已完成」—— 而恢复完成是
+     * {@link CraftSubmitGate} 的第 ⑥ 条前置，结果就是「新放的核永远不下单」。
+     * 那是最容易在实机里踩到、也最难归因的一类 bug。</p>
+     *
+     * <p>而「读过档但中途抛异常」（第三行）仍然必须<b>保守</b>：
+     * 我们连自己读到了什么都没把握，不该宣称 AE2 已认领。
+     * 于是判据是「没读过档（没什么可恢复）」<b>或</b>「读档正常跑完」。</p>
      */
-    private final java.util.function.Supplier<@Nullable IGridNode> nodeSupplier;
+    private boolean restoreAttempted;
 
     /**
      * 合成单到终局时的通知回调（参数是该单归属的队列项 nodeId）。
@@ -207,12 +239,49 @@ public final class CoreCraftingRequester implements ICraftingRequester {
     @Nullable
     private final java.util.function.Consumer<String> onTerminal;
 
+    /**
+     * 「一次只有一个计算」的槽位（阶段 3）。
+     *
+     * <p>它与 {@link #registry} 的活动槽合起来构成「这台核心当前有一件事在推进」。
+     * 分开的理由见类注释：计算期间 AE2 那边<b>还没有单</b>，所以活动槽是空的 ——
+     * 只看活动槽会让调度器每 20 tick 再排一个同款计算。</p>
+     */
+    private final CraftCalculationSlot calculationSlot = new CraftCalculationSlot();
+
+    /**
+     * 进行中计算的 {@link java.util.concurrent.Future}（{@code null} = 没有）。
+     *
+     * <p>由 AE2 的 {@code CRAFTING_POOL} 在后台线程完成，本类<b>只从主线程轮询</b>
+     * （{@code isDone()} / {@code get()}）—— 这正是 AE2 自己在
+     * {@code MultiCraftingTracker} 与 {@code CraftConfirmMenu#broadcastChanges} 里的用法。
+     * 绝不在后台线程里碰 {@link #registry} 或任何 MC 状态。</p>
+     */
+    @Nullable
+    private java.util.concurrent.Future<ICraftingPlan> pendingCalculation;
+
+    /**
+     * 暂时性失败的退避表（阶段 3）。
+     *
+     * <p>键是「队列项 + 物品」：算不出 / CPU 没空 / 缺料这些<b>注定会自愈</b>的失败
+     * 若不留痕迹，调度器会每 20 tick 重算一次完整配方树 —— 那是常态化的后台负载，
+     * 而玩家完全看不到原因。退避曲线的选择见 {@link CraftRetryThrottle}。</p>
+     */
+    private final CraftRetryThrottle retryThrottle = new CraftRetryThrottle();
+
+    /**
+     * {@code IActionHost} 常量：没有任何节点时的空实现会违背 AE2 的死亡判定，
+     * 所以 {@link #getActionableNode()} 直接转发 {@link CraftEnvironment#actionableNode()}。
+     */
+
+    /**
+     * 构造一个「只有环境、没有终局回调」的 requester。
+     *
+     * <p>保留这个重载是因为诊断/测试场景不需要回调；生产路径用带回调的那个。</p>
+     */
     public CoreCraftingRequester(CraftTicketRegistry registry,
                                  CraftIngestBuffer ingestBuffer,
-                                 java.util.function.Supplier<@Nullable IGrid> gridSupplier,
-                                 java.util.function.Supplier<IActionSource> sourceSupplier,
-                                 java.util.function.Supplier<@Nullable IGridNode> nodeSupplier) {
-        this(registry, ingestBuffer, gridSupplier, sourceSupplier, nodeSupplier, null);
+                                 CraftEnvironment env) {
+        this(registry, ingestBuffer, env, null);
     }
 
     /**
@@ -222,15 +291,11 @@ public final class CoreCraftingRequester implements ICraftingRequester {
      */
     public CoreCraftingRequester(CraftTicketRegistry registry,
                                  CraftIngestBuffer ingestBuffer,
-                                 java.util.function.Supplier<@Nullable IGrid> gridSupplier,
-                                 java.util.function.Supplier<IActionSource> sourceSupplier,
-                                 java.util.function.Supplier<@Nullable IGridNode> nodeSupplier,
+                                 CraftEnvironment env,
                                  @Nullable java.util.function.Consumer<String> onTerminal) {
         this.registry = java.util.Objects.requireNonNull(registry, "registry 不能为空");
         this.ingestBuffer = java.util.Objects.requireNonNull(ingestBuffer, "ingestBuffer 不能为空");
-        this.gridSupplier = java.util.Objects.requireNonNull(gridSupplier, "gridSupplier 不能为空");
-        this.sourceSupplier = java.util.Objects.requireNonNull(sourceSupplier, "sourceSupplier 不能为空");
-        this.nodeSupplier = java.util.Objects.requireNonNull(nodeSupplier, "nodeSupplier 不能为空");
+        this.env = java.util.Objects.requireNonNull(env, "env 不能为空");
         this.onTerminal = onTerminal;
     }
 
@@ -248,12 +313,12 @@ public final class CoreCraftingRequester implements ICraftingRequester {
      * <p><b>为什么不能返回 null</b>：{@code CraftingLinkNexus#isDead} 会调用
      * {@code getRequester().getActionableNode().getGrid()}；返回 null 会让它判成
      * 「机器不在网格上」而开始累积死亡计数，约 61 tick 后强制 cancel 我们正在等的单 ——
-     * 表现为「合成莫名其妙被取消」。真实的离线情况由 {@link #gridSupplier} 表达，
-     * 这里如实返回节点即可。</p>
+     * 表现为「合成莫名其妙被取消」。真实的离线情况由 {@link CraftEnvironment#grid()}
+     * 表达，这里如实返回节点即可。</p>
      */
     @Override
     public IGridNode getActionableNode() {
-        return nodeSupplier.get();
+        return env.actionableNode();
     }
 
     // ---------------------------------------------------------------------------------------
@@ -317,12 +382,12 @@ public final class CoreCraftingRequester implements ICraftingRequester {
         // 合计接住量不足时记录真实缺口。
         String itemKey = keyOf(what);
 
-        IGrid grid = gridSupplier.get();
+        IGrid grid = env.grid();
         long inserted = 0L;
         if (grid != null) {
             try {
                 inserted = grid.getStorageService().getInventory()
-                        .insert(what, amount, Actionable.MODULATE, sourceSupplier.get());
+                        .insert(what, amount, Actionable.MODULATE, env.source());
             } catch (RuntimeException e) {
                 // 存储层抛异常不能穿出到 AE2 的 tick（会打断整个 CPU 逻辑）。
                 // 按「网络一个都没收」处理，然后走缓冲区 —— 物品仍然不丢。
@@ -522,7 +587,7 @@ public final class CoreCraftingRequester implements ICraftingRequester {
         if (ingestBuffer.isEmpty()) {
             return 0L;
         }
-        IGrid grid = gridSupplier.get();
+        IGrid grid = env.grid();
         if (grid == null) {
             return 0L;   // 离线：留着，等恢复
         }
@@ -539,7 +604,7 @@ public final class CoreCraftingRequester implements ICraftingRequester {
             }
             try {
                 long inserted = grid.getStorageService().getInventory()
-                        .insert(key, want, Actionable.MODULATE, sourceSupplier.get());
+                        .insert(key, want, Actionable.MODULATE, env.source());
                 total[0] += Math.max(0L, Math.min(inserted, want));
                 return inserted;
             } catch (RuntimeException e) {
@@ -607,11 +672,11 @@ public final class CoreCraftingRequester implements ICraftingRequester {
         //
         // 失败时什么都不做 —— 不探测、不改状态、不释放活动槽。
         // 这是 fail-closed：证不了能安全探测，就一个字节都不碰。
-        IGrid grid = gridSupplier.get();
+        IGrid grid = env.grid();
         if (grid == null) {
             return new RetryResult.NotReady("ME 网格不可用（离线或未接通）");
         }
-        if (nodeSupplier.get() == null) {
+        if (env.actionableNode() == null) {
             return new RetryResult.NotReady("网格节点尚未就绪");
         }
 
@@ -701,6 +766,868 @@ public final class CoreCraftingRequester implements ICraftingRequester {
      */
     public boolean canReserveFor(long plannedAmount) {
         return ingestBuffer.canReserve(plannedAmount);
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // 真实提交（阶段 3）
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * 一次提交请求的全部外部信息 —— 由 MC 侧（BE）提供，本类<b>不自己去摸</b>队列。
+     *
+     * <p><b>为什么用一个 record 而不是多参数</b>：这些字段来自三处（队列、所有者、
+     * 游戏时钟），而它们必须在<b>同一时刻</b>取值 —— 分三次传进来时，中间可能插进
+     * 一张队列修改包。打包成一个值对象让「这一份世界快照」在类型上就是一体的。</p>
+     *
+     * @param nodeId     队列项 id
+     * @param sequence   该队列项当前的 sequence（用来识破「删了重新入队」）
+     * @param itemId     要造的物品 id
+     * @param gapAmount  <b>只算 ME 网络那一侧</b>的缺口数量（{@code > 0}）
+     * @param ownerId    核心当前所有者（{@code null} = 读不到）
+     * @param nowTick    当前游戏 tick
+     */
+    public record CraftRequest(String nodeId, long sequence, String itemId,
+                               long gapAmount, @Nullable UUID ownerId, long nowTick) {
+        public CraftRequest {
+            java.util.Objects.requireNonNull(nodeId, "nodeId 不能为空");
+            java.util.Objects.requireNonNull(itemId, "itemId 不能为空");
+            if (gapAmount <= 0L) {
+                throw new IllegalArgumentException("gapAmount 必须 > 0（没有缺口就不该下单），实际 " + gapAmount);
+            }
+        }
+    }
+
+    /** 一次提交尝试的结果（供调用方决定要不要标脏 / 记日志 / 退避）。 */
+    public sealed interface SubmitOutcome permits
+            SubmitOutcome.Started, SubmitOutcome.Deferred, SubmitOutcome.Rejected, SubmitOutcome.Failed {
+
+        /**
+         * 已经发起了一次后台计算，等它完成。
+         *
+         * <p><b>此时 AE2 那边还没有任何单</b> —— 调用方不得把它当成「已提交」，
+         * 不得改队列项状态。</p>
+         */
+        record Started(CraftCalculationSlot.Attempt attempt) implements SubmitOutcome {
+        }
+
+        /**
+         * 这一轮什么都没做，且<b>不是错误</b>：正在退避、已有计算在跑、已有活动单。
+         *
+         * @param why 人类可读原因（日志用）
+         */
+        record Deferred(String why) implements SubmitOutcome {
+            public Deferred {
+                java.util.Objects.requireNonNull(why, "why 不能为空");
+            }
+        }
+
+        /**
+         * 递归/前置检查拒绝（不可自愈的那一类：队列项已删、换主人、缓冲区非空…）。
+         *
+         * <p>与 {@link Failed} 的区别：这一支<b>不是</b> AE2 说的「造不出来」，
+         * 而是「此刻根本不该下单」。下一轮重新求值时会自然得到新的结论。</p>
+         */
+        record Rejected(CraftSubmitGate.Reject reason, String detail) implements SubmitOutcome {
+            public Rejected {
+                java.util.Objects.requireNonNull(reason, "reason 不能为空");
+                detail = detail == null ? "" : detail;
+            }
+        }
+
+        /**
+         * AE2 明确拒绝了这次提交（无 CPU / CPU 太小 / 缺料 / 计划不完整）。
+         *
+         * <p>这些大多<b>会自愈</b>，所以调用方应当记一次退避而不是把它当成永久失败。</p>
+         *
+         * @param code  AE2 的 {@code CraftingSubmitErrorCode} 名字（{@code null} = 未提供）
+         * @param detail AE2 的 {@code errorDetail()}（通常是缺失的物品栈）
+         */
+        record Failed(@Nullable String code, String detail) implements SubmitOutcome {
+            public Failed {
+                detail = detail == null ? "" : detail;
+            }
+        }
+    }
+
+    /** 是否已有一件事在推进（计算中或已提交）。 */
+    public boolean hasPendingWork() {
+        return calculationSlot.hasPending() || registry.hasActiveTicket();
+    }
+
+    /** 当前进行中的计算（诊断用）；没有则 {@code null}。 */
+    @Nullable
+    public CraftCalculationSlot.Attempt pendingCalculationInfo() {
+        return calculationSlot.current();
+    }
+
+    /** 退避表（诊断用）。 */
+    public CraftRetryThrottle retryThrottle() {
+        return retryThrottle;
+    }
+
+    /**
+     * 发起一次真实合成（<b>只发起后台计算，不提交</b>）。
+     *
+     * <h2>它能做什么、不能做什么</h2>
+     * <p>本方法只做「有没有资格开始算」这一层判定，然后调
+     * {@code beginCraftingCalculation} 拿到一个 Future 就返回。真正的
+     * {@code submitJob} 在 {@link #tickCrafting} 里，等 Future 完成<b>之后</b>、
+     * 复核通过才发生。</p>
+     *
+     * <p><b>为什么必须拆成两步</b>：{@code beginCraftingCalculation} 是在
+     * AE2 的后台线程池里跑一棵完整配方树模拟，大整合包里单次几十毫秒。若同步等它，
+     * 玩家会看到服务器顿一下；而 AE2 自己（{@code CraftConfirmMenu}）也是
+     * 「先拿 Future、后续 tick 再看」。</p>
+     *
+     * <h2>这里判的条件（提交前还要再判一遍）</h2>
+     * <p>这里只判「现在开始算有没有意义」：网格在、服务在、没有别的事在跑、
+     * 不在退避、缓冲区够放产物。而<b>队列项还在不在、所有者还是不是同一个、
+     * 缺口变了没有</b>这些会随时间变化的条件，必须等计算完成的<b>那一刻</b>
+     * 用 {@link CraftSubmitGate} 再判 —— 现在判完就不管，等于用一个过期的结论下单。</p>
+     *
+     * @param request 本次请求的世界快照
+     * @return 四种结果之一，见 {@link SubmitOutcome}
+     */
+    public SubmitOutcome requestCraft(CraftRequest request) {
+        java.util.Objects.requireNonNull(request, "request 不能为空");
+
+        // ---- ① 串行：一次只有一件事在推进 ----
+        if (registry.hasActiveTicket()) {
+            return new SubmitOutcome.Deferred("已有活动合成单：" + registry.describe());
+        }
+        if (calculationSlot.hasPending()) {
+            return new SubmitOutcome.Deferred("已有进行中的合成计算：" + calculationSlot.describe());
+        }
+
+        // ---- ② 退避：暂时性失败后不要每轮重算 ----
+        if (retryThrottle.isCoolingDown(request.nodeId(), request.itemId(), request.nowTick())) {
+            return new SubmitOutcome.Deferred("退避中（剩 "
+                    + retryThrottle.remainingCooldown(request.nodeId(), request.itemId(), request.nowTick())
+                    + " tick）：" + retryThrottle.describe(request.nowTick()));
+        }
+
+        // ---- ③ 网格与服务 ----
+        IGrid grid = env.grid();
+        if (grid == null) {
+            return new SubmitOutcome.Rejected(CraftSubmitGate.Reject.GRID_UNAVAILABLE, "ME 网格不可用");
+        }
+        ICraftingService service;
+        try {
+            service = grid.getCraftingService();
+        } catch (RuntimeException e) {
+            return new SubmitOutcome.Rejected(CraftSubmitGate.Reject.GRID_UNAVAILABLE,
+                    "取 CraftingService 抛异常：" + e);
+        }
+        if (service == null) {
+            return new SubmitOutcome.Rejected(CraftSubmitGate.Reject.GRID_UNAVAILABLE,
+                    "网格上还没有 CraftingService");
+        }
+
+        // ---- ④ 目标物品 ----
+        AEItemKey key = resolveItemKey(request.itemId());
+        if (key == null) {
+            return new SubmitOutcome.Rejected(CraftSubmitGate.Reject.PLAN_OUTPUT_MISMATCH,
+                    "物品 id 解析不出来：" + request.itemId());
+        }
+
+        // ---- ⑤ 缓冲区必须为空 ----
+        //
+        // 【为什么判两次（这里一次、提交前一次）】提交前那次是权威判定；这里这次
+        // 的作用是省掉一棵注定白算的配方树。缓冲区非空时算完也不能提交，
+        // 那不如根本不算。
+        if (!ingestBuffer.isEmpty()) {
+            return new SubmitOutcome.Rejected(CraftSubmitGate.Reject.INGEST_BUFFER_NOT_EMPTY,
+                    "产物缓冲区非空：" + ingestBuffer.describe());
+        }
+
+        // ---- ⑥ 容量预留 ----
+        //
+        // 按「缺口数量」预估最终产物量：AE2 的计划会告诉我们精确值，
+        // 但这里必须先在<b>开始算之前</b>挡住明显装不下的情况。
+        // 提交前那次复核会用计划里的真实数量再判一次。
+        if (!ingestBuffer.canReserve(request.gapAmount())) {
+            return new SubmitOutcome.Rejected(CraftSubmitGate.Reject.NO_CAPACITY_FOR_OUTPUT,
+                    "缓冲区放不下 " + request.gapAmount() + " 件产物：" + ingestBuffer.describe());
+        }
+
+        // ---- ⑦ 占用槽位并分配 token（在发起之前，这样迟到的完成结果必然过期）----
+        //
+        // 同时记下<b>发起时那个网格的身份</b>：提交前要比对它还是不是同一个。
+        // 线缆拆装 / 控制器更换 / 网络合并分裂都会换一个新的 Grid 实例，
+        // 而旧计划是按另一个网络的库存算出来的（详见 CraftEnvironment#gridIdentity）。
+        var attempt = calculationSlot.begin(request.nodeId(), request.itemId(),
+                request.gapAmount(), request.ownerId(), request.sequence(), request.nowTick(),
+                env.gridIdentity());
+        if (attempt == null) {
+            // 理论上不可达（① 已经判过），但绝不假设上游正确。
+            return new SubmitOutcome.Deferred("占用计算槽失败（已有进行中的计算）");
+        }
+
+        // ---- ⑧ 发起后台计算 ----
+        //
+        // strategy = REPORT_MISSING_ITEMS：
+        //   · CRAFT_LESS 会「能造多少造多少」，于是「缺 16 个却只造了 3 个」也会成功提交 ——
+        //     而我们的缺口是按<b>整笔</b>算的，少造只会让下一轮再来一次，
+        //     却白白占掉一次 CPU 与一次缓冲区预留；
+        //   · REPORT_MISSING_ITEMS 在缺料时把缺的东西放进 plan.missingItems()
+        //     并把 simulation 置真 —— 这正是我们要拒绝的形态，且信息完整。
+        final ICraftingService svc = service;
+        final AEItemKey what = key;
+        final long amount = request.gapAmount();
+        final var simRequester = simulationRequester();
+        final var level = env.level();
+        if (level == null) {
+            calculationSlot.release(attempt.token());
+            return new SubmitOutcome.Rejected(CraftSubmitGate.Reject.CORE_GONE,
+                    "核心不在任何世界里，无法计算合成计划");
+        }
+        java.util.concurrent.Future<ICraftingPlan> future;
+        try {
+            future = svc.beginCraftingCalculation(
+                    level, simRequester, what, amount,
+                    CalculationStrategy.REPORT_MISSING_ITEMS);
+        } catch (RuntimeException e) {
+            // 发起就炸：槽必须立刻释放，否则这台核心会永久「以为自己在算」。
+            calculationSlot.release(attempt.token());
+            // 记录退避：发起失败几乎总是环境问题（网格重建中 / CPU 刚被拆 / 存储层竞态），
+            // 而「每 20 tick 重试一次完整的发起」既浪费也会刷屏。
+            // SubmitOutcome.Failed 的 javadoc 承诺调用方会记退避 —— 这里直接记掉，
+            // 因为调用方只有一个开关分支，没有重试循环可供计数。
+            retryThrottle.recordFailure(attempt.nodeId(), attempt.itemId(), nowTickOf());
+            VoidCore.LOGGER.error("[voidcore] 发起合成计算失败（{}）：{}", attempt.describe(), e.toString());
+            return new SubmitOutcome.Failed(null, "发起计算抛异常：" + e);
+        }
+        if (future == null) {
+            calculationSlot.release(attempt.token());
+            // 同上：返回 null 也是环境问题，记退避以免每轮重来。
+            retryThrottle.recordFailure(attempt.nodeId(), attempt.itemId(), nowTickOf());
+            return new SubmitOutcome.Failed(null, "beginCraftingCalculation 返回 null");
+        }
+        this.pendingCalculation = future;
+        VoidCore.LOGGER.debug("[voidcore] 已发起合成计算：{}", attempt.describe());
+        return new SubmitOutcome.Started(attempt);
+    }
+
+    /**
+     * 推进进行中的计算：轮询 Future，完成则复核并提交。<b>应每 tick 调用一次。</b>
+     *
+     * <h2>为什么是轮询而不是回调</h2>
+     * <p>{@code Future} 在 AE2 的后台线程完成，而 {@code submitJob} 必须回到服务端主线程
+     * （它会改 CPU 状态、会触发 {@code jobStateChange}）。用一个「完成即回调」的
+     * 包装会引入一次跨线程派发，而派发的目标 tick 与「这张单还该不该交」之间
+     * 又隔了一次竞态。轮询把整件事压在主线程的一个确定时点上：
+     * 要么这一 tick 交，要么下一 tick 交，中间没有并发。</p>
+     *
+     * <p>这也是 AE2 自己的做法（{@code MultiCraftingTracker#handleCrafting} 与
+     * {@code CraftConfirmMenu#broadcastChanges} 都在 tick / 菜单广播里
+     * {@code if (job.isDone()) { result = job.get(); }}）。</p>
+     *
+     * <h2>四种结局</h2>
+     * <ol>
+     *   <li>还没算完 → 什么都不做（下 tick 再看）；</li>
+     *   <li>轮询期间网格换了 / 节点不再活动 → 作废这次计算（释放槽 + 记退避），
+     *       结果<b>不再采用</b>。理由见方法体里那两段注释：一份按旧网络算出来的计划
+     *       交到新网络上，只会得到一次注定失败的提交（或者在一张没电的网上扣料）；</li>
+     *   <li>算完了但复核不过 → 释放槽、记一次退避（仅对可重试理由），<b>不提交</b>；</li>
+     *   <li>算完了且复核通过 → {@code submitJob}，成功后登记 ticket + link。</li>
+     * </ol>
+     *
+     * @return 本轮是否真的做了一件有意义的事（供调用方标脏）
+     */
+    public boolean tickCrafting() {
+        if (pendingCalculation == null) {
+            return false;
+        }
+        var attempt = calculationSlot.current();
+        if (attempt == null) {
+            // 槽已被作废（区块卸载等），但 Future 引用还在：一起丢掉。
+            // 不 cancel —— 取消一个已经在跑的计算只会让它白跑，而它的结果反正不会被采用。
+            pendingCalculation = null;
+            return false;
+        }
+
+        // ---- 轮询期间的世界漂移：网格换了 / 节点不再活动 → 这一次计算的结果已经没有意义 ----
+        //
+        // 【为什么必须在 isDone() 之前判】
+        // 一份按旧网络库存算出来的计划，交给已经换掉的网络（线缆拆装、控制器更换、
+        // 网络合并分裂）或用不上电（没电 / 频道不足）的节点，只会得到一次注定失败的提交：
+        // 要么 MISSING_INGREDIENT，要么在一张所有 I/O 都返回 0 的网络上扣料。
+        // 提前作废既省掉那一次提交，也让「为什么这次没成」在日志里可读。
+        //
+        // 【为什么这里就释放槽（failCalculation）】
+        // 否则 hasPendingWork() 会一直为 true，调度器再也不发起新计算 —— 那是永久卡死。
+        // 记一次退避是刻意的：网格重建后立刻重算没有意义。
+        if (!sameGridAs(attempt.gridIdentity())) {
+            failCalculation(attempt, "计算期间网格已变更（计划是基于另一个网络的库存算的）");
+            return true;
+        }
+        if (!networkActive()) {
+            failCalculation(attempt, "计算期间网格节点不再活动（没电 / 频道不足 / 已拆除）");
+            return true;
+        }
+
+        if (!pendingCalculation.isDone()) {
+            return false;
+        }
+
+        // ---- 取结果 ----
+        ICraftingPlan plan;
+        try {
+            plan = pendingCalculation.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();   // 保留中断状态，绝不吞掉
+            failCalculation(attempt, "计算被中断");
+            return true;
+        } catch (java.util.concurrent.ExecutionException e) {
+            failCalculation(attempt, "计算抛异常：" + rootCauseOf(e));
+            return true;
+        } catch (java.util.concurrent.CancellationException e) {
+            // ---- 被外部取消 ----
+            //
+            // 【为什么必须在这里释放槽】这是唯一一条「Future 死了但循环还在等」的路径。
+            // 若只清 pendingCalculation 而不动槽，那么：
+            //   · hasPendingWork() 永远为 true → 调度器再也不发起新计算（永久卡死）；
+            //   · hasPendingCalculation 面板显示「计算中」而实际什么都没有。
+            // 取消不是我们发起的（未使用 Future#cancel），但它同样意味着这次计算
+            // 不会有结果 —— 结果不会来，槽就必须让出来。
+            //
+            // 记一次退避：取消往往来自网格重建，而那种情况下立刻重算没有意义。
+            failCalculation(attempt, "计算被外部取消");
+            return true;
+        } catch (RuntimeException e) {
+            failCalculation(attempt, "取计算结果时抛异常：" + e);
+            return true;
+        } finally {
+            pendingCalculation = null;
+        }
+
+        if (plan == null) {
+            failCalculation(attempt, "计算结果为 null");
+            return true;
+        }
+
+        return submitCalculatedPlan(attempt, plan);
+    }
+
+    /**
+     * 复核并提交一份已算好的计划。
+     *
+     * <p>拆成独立方法不只是为了可读性：它让「复核 → 提交 → 登记」这条链
+     * 有一个明确的边界，而 {@link #tickCrafting} 只负责「什么时候调用它」。</p>
+     */
+    private boolean submitCalculatedPlan(CraftCalculationSlot.Attempt attempt, ICraftingPlan plan) {
+        // ---- 采集复核所需的全部事实 ----
+        IGrid grid = env.grid();
+        GenericStack output = safeFinalOutput(plan);
+        long planAmount = output == null ? 0L : output.amount();
+
+        // ---- 产物身份校验：用 AE2 的 key 对象直接比，而不是比字符串 ----
+        //
+        // 【为什么不用字符串比】keyOf() 会经过「AEItemKey → ItemStack → 注册名」一次往返，
+        // 对带组件 / NBT 的物品，那个往返可能丢掉区分度（同名不同组件的两件东西会被
+        // 拼成同一个字符串），于是「计划造的是别的东西」会被误判成「就是它」。
+        // AEItemKey#equals 就是 AE2 自己的同一性判定，用它才是「同一件东西」的权威口径。
+        //
+        // 不匹配时把 planItemId 填成计划自己的那个 id（而不是 attempt.itemId()），
+        // 于是 CraftSubmitGate 的 PLAN_OUTPUT_MISMATCH 会照常命中 —— 判定仍然只有一处，
+        // 这里不新增平行的否决分支。
+        AEItemKey requestedKey = resolveItemKey(attempt.itemId());
+        boolean outputMatches = requestedKey != null && output != null
+                && requestedKey.equals(output.what());
+        String planItemId = outputMatches
+                ? attempt.itemId()
+                : (output == null ? null : keyOf(output.what()));
+
+        // ME 侧缺口<b>重新问一次</b>：这是唯一「必须现在问」的条件 ——
+        // 计算期间材料可能被喂进来，也可能被别处抽走。
+        //
+        // 【口径】与下单时<b>完全同一个方法</b>（env.meGapOf → CoreQueueContext.meGapFor
+        // → Payments.planForMe），因此不会出现「下单说缺 16、复核说缺 12」。
+        // 注意传的是 attempt.itemId()（我们要造的那件东西），不是 plan 的最终产物：
+        // 若两者不同，那是 PLAN_OUTPUT_MISMATCH，不该用「计划说缺多少」去凑。
+        long currentGap = meGapOf(attempt.nodeId(), attempt.itemId());
+
+        // 网格身份：提交时必须还是发起计算时那一个（线缆拆装 / 网络合并分裂会换实例）。
+        boolean sameGrid = sameGridAs(attempt.gridIdentity());
+
+        // 前置组：数据包可能在计算期间被 /reload 改掉。
+        boolean prereqOk = prerequisitesStillSatisfied(attempt.nodeId());
+
+        var decision = CraftSubmitGate.check(
+                attempt.token(),
+                calculationSlot.currentToken(),
+                corePresent(),
+                grid != null,
+                networkActive(),
+                sameGrid,
+                queueEntryPresent(attempt.nodeId()),
+                queueSequenceOf(attempt.nodeId()),
+                attempt.sequence(),
+                ownerMatches(attempt.ownerId()),
+                registry.isRecoveryCompleted(),
+                prereqOk,
+                ingestBuffer.isEmpty(),
+                ingestBuffer.canReserve(planAmount),
+                plan.simulation(),
+                planItemId,
+                planAmount,
+                attempt.itemId(),
+                // plannedAmount 必须是<b>当初请求的量</b>（attempt.amount()），不是 planAmount。
+                //
+                // 第 ⑪ 条复核的是「此刻 ME 侧还缺多少」与「当初为它算的量」是否一致 ——
+                // 那是一条关于<b>意图</b>的比对，锚点只能是原请求量。若拿 planAmount 当锚点，
+                // 这条判定就退化成「计划说多少就是多少」，什么也校验不到。
+                //
+                // 【与「计划可以多造」不冲突】第 ⑨ 条现在只拒绝「少造」，多造是 AE2 的
+                // 批量产出行为（1 原木 → 4 木板）。多出来的部分由产物缓冲区与容量预留
+                // （按 planAmount 算）承接，活动单登记的也是 planAmount —— 账目一致。
+                attempt.amount(),
+                currentGap);
+
+        if (decision instanceof CraftSubmitGate.Decision.Denied denied) {
+            // 先释放槽：无论哪种拒绝，这次计算都已结束。
+            calculationSlot.release(attempt.token());
+            CraftSubmitGate.Reject reason = denied.reason();
+            if (reason.retryable()) {
+                int cooldown = retryThrottle.recordFailure(
+                        attempt.nodeId(), attempt.itemId(), nowTickOf());
+                VoidCore.LOGGER.debug(
+                        "[voidcore] 合成计算完成但未提交（{}），{} tick 内不再重试：{}",
+                        reason, cooldown, attempt.describe());
+            } else {
+                // 不可自愈：不是「等一等就好」，而是这一条意图已经不成立了。
+                VoidCore.LOGGER.info(
+                        "[voidcore] 合成计算作废（{}）：{}", reason, attempt.describe());
+            }
+            return true;
+        }
+
+        // ---- 提交前的最后两道复检（都在主线程、都在 submitJob 之前）----
+        //
+        // 【① 仍无另一张活跃单】
+        // CraftSubmitGate 判的是「本轮恢复已完成、活动槽应该可信」，但那是一份
+        // 十几 tick 前的判断；计算完成的这一刻，另一张单完全可能刚被提交（例如
+        // 玩家手动在终端里下了一单）。两张单并行会同时改同一份 ME 库存，
+        // 而本项目的第一版并发策略是「一台核心最多一单」。
+        if (registry.hasActiveTicket()) {
+            calculationSlot.release(attempt.token());
+            VoidCore.LOGGER.debug(
+                    "[voidcore] 合成计算完成但已有另一张活动单，本次不提交：{}（{}）",
+                    registry.describe(), attempt.describe());
+            return true;
+        }
+
+        // 【② 这一项已经被满足了（点亮 / 背包凑齐）】
+        //
+        // 计算跨几十 tick，期间玩家完全可能自己把这一级买了、或者把材料补进背包。
+        // 那时这一单「已经不必存在」：提交它等于为一个已经达成的目标扣一批材料，
+        // 而且产物还要占用缓冲区。
+        //
+        // 复用 CoreQueueContext 的 isPurchased / canAffordNow（经 CraftEnvironment），
+        // 也就是 QueuePlanner 求值时用的<b>同一对</b>判定 —— 不在这里写第二套。
+        if (env.alreadySatisfied(attempt.nodeId())) {
+            calculationSlot.release(attempt.token());
+            // 刻意<b>不</b>记退避：这不是失败，是这条意图已经兑现了。
+            // 记退避会让「刚补上材料」的项白白等 2~30 秒。
+            VoidCore.LOGGER.info(
+                    "[voidcore] 合成计算完成但这一项已被满足（已购买 / 材料够了），放弃提交：{}",
+                    attempt.describe());
+            return true;
+        }
+
+        // ---- 提交 ----
+        IGrid liveGrid = env.grid();
+        if (liveGrid == null) {
+            // 复核刚过、提交前网格断了：按可重试失败处理（同 ③ 的判定）。
+            calculationSlot.release(attempt.token());
+            retryThrottle.recordFailure(attempt.nodeId(), attempt.itemId(), nowTickOf());
+            return true;
+        }
+        var service = liveGrid.getCraftingService();
+        if (service == null) {
+            calculationSlot.release(attempt.token());
+            retryThrottle.recordFailure(attempt.nodeId(), attempt.itemId(), nowTickOf());
+            return true;
+        }
+
+        var result = submitJobSafely(service, plan);
+        calculationSlot.release(attempt.token());
+        if (result == null) {
+            retryThrottle.recordFailure(attempt.nodeId(), attempt.itemId(), nowTickOf());
+            return true;
+        }
+        if (!result.successful()) {
+            String code = result.errorCode() == null ? null : result.errorCode().name();
+            String detail = String.valueOf(result.errorDetail());
+            // AE2 的失败里除了 INCOMPLETE_PLAN（我们已经在复核里挡掉）之外
+            // 几乎都会自愈：CPU 忙 / CPU 太小 / 缺料 / 没有 CPU。全部记退避。
+            int cooldown = retryThrottle.recordFailure(
+                    attempt.nodeId(), attempt.itemId(), nowTickOf());
+            VoidCore.LOGGER.info(
+                    "[voidcore] AE2 拒绝合成提交（{} {}），{} tick 内不再重试：{}",
+                    code, detail, cooldown, attempt.describe());
+            return true;
+        }
+
+        // ---- 登记 ----
+        ICraftingLink link = result.link();
+        if (link == null) {
+            // 拿到了 successful 却没有 link：我们的 requester 参数可能没被采纳。
+            // 此时 AE2 那边确实起了一单，但我们没有句柄 —— 只能靠 tag 记录并记 ERROR。
+            VoidCore.LOGGER.error(
+                    "[voidcore] 合成提交成功但没有 link（requester 未被采纳？），"
+                            + "这一单将无法跟踪：{}", attempt.describe());
+            retryThrottle.recordFailure(attempt.nodeId(), attempt.itemId(), nowTickOf());
+            return true;
+        }
+        UUID craftId = link.getCraftingID();
+        if (craftId == null) {
+            VoidCore.LOGGER.error("[voidcore] 合成提交返回的 link 没有 craftId，无法跟踪：{}",
+                    attempt.describe());
+            link.cancel();   // 唯一安全的收尾：不留一张无人跟踪的单在跑
+            retryThrottle.recordFailure(attempt.nodeId(), attempt.itemId(), nowTickOf());
+            return true;
+        }
+
+        CraftTicket ticket = CraftTicket.submitted(craftId, attempt.nodeId(),
+                attempt.itemId(), planAmount);
+        if (!registry.register(ticket)) {
+            // ---- 登记失败 ⇒ 必须取消刚拿到的 link ----
+            //
+            // 【为什么这是硬要求】link 已经挂在 AE2 的 CPU 上并开始扣料。
+            // 登记失败意味着我们不会跟踪它：没有 craftId 记录、没有 tag、没有配额。
+            // 留着它就是「一笔无人对账的合成」—— 材料照扣、产物照投进缓冲区，
+            // 而队列永远不会知道它结束。
+            //
+            // 取消是唯一的收尾：它让 CPU 把中间产物 dump 回网络，
+            // 材料账最终会自己平掉。cancel() 不等于已取消（两段式），
+            // 但那张单已经不在我们表里，所以后续回调会被 onStateChanged 静默忽略 ——
+            // 这正是想要的：我们确实不再管它了。
+            VoidCore.LOGGER.error(
+                    "[voidcore] 合成单登记失败（craftId={}），已取消刚提交的 link 以免出现无人跟踪的合成：{}",
+                    craftId, attempt.describe());
+            try {
+                link.cancel();
+            } catch (RuntimeException e) {
+                VoidCore.LOGGER.error("[voidcore] 取消 link 失败（craftId={}）：{}", craftId, e.toString());
+            }
+            retryThrottle.recordFailure(attempt.nodeId(), attempt.itemId(), nowTickOf());
+            return true;
+        }
+
+        links.put(craftId, link);
+        retryThrottle.recordSuccess(attempt.nodeId(), attempt.itemId());
+        VoidCore.LOGGER.info("[voidcore] 已向 AE2 提交合成单：craftId={} → {}",
+                craftId, ticket.describe());
+        return true;
+    }
+
+    /**
+     * 调 {@code submitJob}，把任何异常转成 {@code null}。
+     *
+     * <p>不吞异常细节：日志里要能看见 AE2 到底为什么炸。</p>
+     *
+     * <p><b>四个参数的取值理由</b>：</p>
+     * <ul>
+     *   <li>{@code requestingMachine = this} —— 只有带 requester 才有 link；
+     *       没有 link 就无法精确取消、也无法接收产物（见类注释）；</li>
+     *   <li>{@code target = null} —— <b>交给 AE2 自动选 CPU</b>
+     *       （{@code CraftingService#findSuitableCraftingCPU}：跳过离线/忙/容量不足/
+     *       未被自动选中的 CPU，再按「偏好 → 协处理器 → 存储」排序取第一个）；</li>
+     *   <li>{@code prioritizePower = true} —— 与 AE2 自己的 GUI 提交
+     *       （{@code CraftConfirmMenu#startJob} 传 {@code true}）保持一致：
+     *       玩家的手动合成优先拿「快」的 CPU，我们作为机器请求与它同口径，
+     *       而不是去抢小 CPU 把大 CPU 留给玩家；</li>
+     *   <li>{@code src = IActionSource.ofMachine(this)} —— 机器来源。
+     *       用 {@code ofMachine} 而不是 {@code ofPlayer}：这笔料不是某个玩家此刻付的，
+     *       而且所有者可能不在线（自动升级要求所有者在线的约束在求值层，不在这里）。</li>
+     * </ul>
+     */
+    @Nullable
+    private appeng.api.networking.crafting.ICraftingSubmitResult submitJobSafely(
+            ICraftingService service, ICraftingPlan plan) {
+        try {
+            return service.submitJob(plan, this, null, true, env.source());
+        } catch (RuntimeException e) {
+            VoidCore.LOGGER.error("[voidcore] submitJob 抛异常（这一单未提交）：{}", e.toString());
+            return null;
+        }
+    }
+
+    /**
+     * 计算失败：让 Future 停下 + 释放槽 + 记退避 + 记日志。
+     *
+     * <p><b>为什么这里也要 cancel</b>：{@code failCalculation} 的调用点里有一部分
+     * 是「结果已经不要了」而不是「结果已经取到了」—— 例如轮询期间发现网格换了、
+     * 节点不再活动。那时后台线程可能还在跑一棵完整配方树，而它的产物永远不会被采用。
+     * {@code Future#cancel(true)} 与 AE2 自己的 {@code CraftConfirmMenu#removed} /
+     * {@code MultiCraftingTracker} 同口径，让那次计算尽早收尾。</p>
+     *
+     * <p>对「已经完成」的路径（InterruptedException / ExecutionException /
+     * CancellationException / plan == null）cancel 只是一个返回 {@code false} 的空操作，
+     * 不改变语义。异常一律吞掉：那都是正常的竞态。</p>
+     */
+    private void failCalculation(CraftCalculationSlot.Attempt attempt, String why) {
+        var future = this.pendingCalculation;
+        pendingCalculation = null;
+        if (future != null) {
+            try {
+                future.cancel(true);
+            } catch (RuntimeException e) {
+                VoidCore.LOGGER.debug("[voidcore] 失败收尾时取消 Future 抛异常（忽略）：{}", e.toString());
+            }
+        }
+        calculationSlot.release(attempt.token());
+        int cooldown = retryThrottle.recordFailure(
+                attempt.nodeId(), attempt.itemId(), nowTickOf());
+        VoidCore.LOGGER.warn("[voidcore] 合成计算失败（{}），{} tick 内不再重试：{}",
+                why, cooldown, attempt.describe());
+    }
+
+    /** 取 {@code ExecutionException} 的根因（AE2 后台线程里抛的往往是包装过的）。 */
+    private static String rootCauseOf(Throwable e) {
+        Throwable cause = e;
+        while (cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
+        }
+        return cause.toString();
+    }
+
+    /** 安全取计划的最终产物；计划异常时返回 {@code null}（绝不让它炸穿 tick）。 */
+    @Nullable
+    private static GenericStack safeFinalOutput(ICraftingPlan plan) {
+        try {
+            return plan.finalOutput();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * 作废进行中的计算（区块卸载 / 方块被拆 / 队列项被删 / 玩家取消）。
+     *
+     * <h2>两件事一起做：让结果过期 + 让计算真的停下来</h2>
+     * <ol>
+     *   <li><b>让结果过期</b>：{@link CraftCalculationSlot#forceCancel()} 清空槽，于是那个
+     *       迟到的 {@code isDone()} 在 {@code tickCrafting} 里找不到 {@code current()}
+     *       而直接丢弃。这是「结果不会被采用」的全部保证，与 Future 是否真的停下无关。</li>
+     *   <li><b>让计算停下</b>：{@code Future#cancel(true)} 给后台线程一个中断信号。
+     *       这是 AE2 自己的用法 —— {@code CraftConfirmMenu#removed} / {@code planJob}
+     *       与 {@code MultiCraftingTracker} 都在放弃时调用它，而
+     *       {@code CraftingCalculation#handlePausing} 会处理这个中断
+     *       （把计算转入暂停 / 结束，而不是让它在共享线程池里继续跑完一棵配方树）。</li>
+     * </ol>
+     *
+     * <h2>为什么 cancel 不能替代「让结果过期」</h2>
+     * <p>中断是<b>协作式</b>的：后台线程可能恰好在一段不检查中断标志的代码里，
+     * 于是 {@code get()} 仍可能正常返回一份完整计划。若只 cancel 不清槽，
+     * 那个迟到结果就会沿着 {@code tickCrafting} 一路走到提交 —— 为一个已经消失的意图下单。
+     * 所以顺序是「先清槽（作废 token）→ 再 cancel（省掉剩余算力）」，
+     * 两者缺一不可，而<b>权威保证在清槽那一半</b>。</p>
+     *
+     * <p>cancel 的异常一律吞掉：那些是「已经完成 / 已经取消」之类的正常竞态，
+     * 而作废本身已经由槽完成。</p>
+     *
+     * @param why 原因（直接进日志，便于排查「为什么这次计算被扔了」）
+     */
+    public void abandonPendingCalculation(String why) {
+        var attempt = calculationSlot.forceCancel();
+        var future = this.pendingCalculation;
+        this.pendingCalculation = null;
+        if (future != null) {
+            try {
+                // mayInterruptIfRunning = true：与 AE2 的 CraftConfirmMenu / MultiCraftingTracker 同口径。
+                future.cancel(true);
+            } catch (RuntimeException e) {
+                // 已完成 / 已取消 / 池已关闭：都是正常竞态，作废已经由 forceCancel 完成。
+                VoidCore.LOGGER.debug("[voidcore] 取消合成计算的 Future 时抛异常（忽略）：{}", e.toString());
+            }
+        }
+        if (attempt == null) {
+            return;
+        }
+        VoidCore.LOGGER.debug("[voidcore] 已作废进行中的合成计算（{}）：{}", why, attempt.describe());
+    }
+
+    /** 作废指定节点的计算（队列项被删 / 取消时调用）。 */
+    public void abandonPendingCalculationFor(@Nullable String nodeId) {
+        if (nodeId == null) {
+            return;
+        }
+        var attempt = calculationSlot.current();
+        if (attempt != null && nodeId.equals(attempt.nodeId())) {
+            abandonPendingCalculation("队列项 " + nodeId + " 已变更");
+        }
+    }
+
+    /**
+     * 取消一张已提交的单（两段式：这里只发请求，槽要等 AE2 的权威回调才释放）。
+     *
+     * @return 是否真的发出了取消（单不存在 / 已是终局时为 {@code false}）
+     */
+    public boolean cancelActiveCraft(@Nullable UUID craftId) {
+        if (!registry.requestCancel(craftId)) {
+            return false;
+        }
+        // requestCancel 之后从 registry 里取当前那张（它已经是 CANCEL_REQUESTED）。
+        CraftTicket active = registry.activeTicket();
+        if (active == null) {
+            return true;
+        }
+        ICraftingLink link = links.get(active.craftId());
+        if (link == null) {
+            return true;   // 没有 link 对象：只能等 nexus 自己判死
+        }
+        try {
+            link.cancel();
+        } catch (RuntimeException e) {
+            VoidCore.LOGGER.error("[voidcore] 取消 link 抛异常（craftId={}）：{}",
+                    active.craftId(), e.toString());
+        }
+        return true;
+    }
+
+    /**
+     * {@code beginCraftingCalculation} 需要的模拟来源。
+     *
+     * <h2>为什么必须给它一个「每次都读当下」的实现</h2>
+     * <p>{@link ICraftingSimulationRequester} 的契约原文（已核验）：</p>
+     * <blockquote>This allows the crafting simulation to keep track of the current grid
+     * <b>across multiple ticks</b> to simulate item extraction or to explore more patterns.
+     * Returning null in one of the functions will just prevent extraction or exploration,
+     * likely leading to an unsuccessful {@link ICraftingPlan}.</blockquote>
+     *
+     * <p>也就是说：后台计算<b>会跨 tick 反复回问</b>「现在哪个网格？用哪个来源抽料？」。
+     * 若在这里返回一个发起时抓下来的快照（{@code grid} 对象），计算过程就会用
+     * 一个可能已经被销毁的网格去模拟抽取 —— 更糟的是，它<b>不会报错</b>，
+     * 只会算出一份「材料够」却基于错误网格的计划。</p>
+     *
+     * <p>所以两个方法都转发到 {@link CraftEnvironment} 的<b>每次调用都重新取</b>的
+     * 实现上，而不是缓存结果。</p>
+     *
+     * <p><b>返回 null 是允许的</b>：AE2 会把「拿不到网格 / 来源」处理成
+     * 「不再抽取 / 不再展开样板」，通常得到一份 simulation 计划 ——
+     * 那正好会被 {@link CraftSubmitGate#check} 的 {@code PLAN_IS_SIMULATION} 挡住。</p>
+     */
+    private ICraftingSimulationRequester simulationRequester() {
+        return new ICraftingSimulationRequester() {
+            @Override
+            public IActionSource getActionSource() {
+                try {
+                    return env.source();
+                } catch (RuntimeException e) {
+                    return null;
+                }
+            }
+
+            @Override
+            public IGridNode getGridNode() {
+                // 默认实现会走 actionSource → machine → getActionableNode，
+                // 但那条链在本项目里可能因为 BE 已 removed 而抛异常。
+                // 显式覆写成「每次都问环境」，语义更直白，且能单独吞掉异常。
+                try {
+                    return env.actionableNode();
+                } catch (RuntimeException e) {
+                    return null;
+                }
+            }
+        };
+    }
+
+    /** 网格节点是否活动（{@code IGridNode#isActive()}）；异常按「不活动」处理。 */
+    private boolean networkActive() {
+        try {
+            return env.networkActive();
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * 提交时的网格是否还是发起计算时那一个。
+     *
+     * <p>任一侧取不到身份（{@code null}）都判「不一致」：那说明网格在计算期间
+     * 已经变了（或者读不出来），而旧计划是按另一个网络的库存算的。</p>
+     */
+    private boolean sameGridAs(@Nullable Object attemptGridIdentity) {
+        if (attemptGridIdentity == null) {
+            return false;   // 发起时就没拿到身份：保守判不一致
+        }
+        Object now = env.gridIdentity();
+        return attemptGridIdentity.equals(now);
+    }
+
+    /** 前置组是否仍然全满足；异常按「不满足」处理。 */
+    private boolean prerequisitesStillSatisfied(String nodeId) {
+        try {
+            return env.prerequisitesStillSatisfied(nodeId);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+
+    /** 核心是否仍然存在且未进入移除流程。 */
+    private boolean corePresent() {
+        return env.corePresent();
+    }
+
+    /** 队列里是否还有这个 nodeId。 */
+    private boolean queueEntryPresent(String nodeId) {
+        return env.queueSequenceOf(nodeId) >= 0L;
+    }
+
+    /**
+     * 队列项现在的 sequence；查不到返回 {@code -1}。
+     *
+     * <p>{@code -1} 与任何真实 sequence（{@code >= 0}）都不相等，所以查不到时
+     * 第 ④ 条复核一定失败 —— 不需要额外分支。</p>
+     */
+    private long queueSequenceOf(String nodeId) {
+        return env.queueSequenceOf(nodeId);
+    }
+
+    /** 所有者是否仍与发起计算时一致。 */
+    private boolean ownerMatches(@Nullable UUID attemptOwner) {
+        if (attemptOwner == null) {
+            return false;   // 发起时读不到所有者 → 保守判「不一致」
+        }
+        try {
+            return attemptOwner.equals(env.ownerId());
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** 当前游戏 tick；读不到时返回 0（退避会退化成「立刻可重试」，安全方向）。 */
+    private long nowTickOf() {
+        try {
+            return env.nowTick();
+        } catch (RuntimeException e) {
+            return 0L;
+        }
+    }
+
+    /**
+     * 此刻<b>ME 网络那一侧</b>还缺多少这件物品。
+     *
+     * <p>判定与取数全部在 {@link CraftEnvironment#meGapOf(String, String)} 里：
+     * 那里负责「只算 ME、不算背包」这条硬口径（理由见该方法的 javadoc）。
+     * 本方法只做<b>防御性包装</b> —— 实现方抛异常时按 {@code 0}（= 复核拒绝）处理。</p>
+     *
+     * @return {@code > 0} 表示还缺这么多；{@code <= 0} 表示已经够了
+     */
+    private long meGapOf(String nodeId, @Nullable String itemId) {
+        if (nodeId == null || itemId == null) {
+            return 0L;
+        }
+        try {
+            return Math.max(0L, env.meGapOf(nodeId, itemId));
+        } catch (RuntimeException e) {
+            // 存储层 / 网格正在销毁等竞态：按「缺口未知」处理成 0，让复核拒绝这一次提交。
+            VoidCore.LOGGER.debug("[voidcore] 重新确认 ME 缺口时抛异常，本次提交作废：{}", e.toString());
+            return 0L;
+        }
     }
 
     // ---------------------------------------------------------------------------------------
@@ -812,7 +1739,7 @@ public final class CoreCraftingRequester implements ICraftingRequester {
         //
         // 【注意这里不标记「恢复完成」】
         // 原来的实现在这里调 markRecoveryCompleted()，条件是
-        // "gridSupplier.get() != null && nodeSupplier.get() != null"。
+        // "env.grid() != null && env.actionableNode() != null"。
         // 该条件在 loadTag 时刻**必然为假**，因为 AE2 的加载时序是：
         //
         //   AEBaseBlockEntity#loadAdditional(:166)   ← 同步，区块加载时立刻执行
@@ -828,6 +1755,7 @@ public final class CoreCraftingRequester implements ICraftingRequester {
         //
         // 现在标记由 {@link #onGridReadyAndClaimed()} 负责，时机是 create() 返回之后。
         // 本方法只负责「把数据读进内存」这一件事。
+        this.restoreAttempted = true;
         this.restoredThisLifecycle = true;
     }
 
@@ -871,15 +1799,18 @@ public final class CoreCraftingRequester implements ICraftingRequester {
      * {@link #invalidateRecovery()} 复位。</p>
      *
      * <h2>fail-closed</h2>
-     * <p>若本轮 {@code restoreFromTag} 没有正常跑完（{@code restoredThisLifecycle == false}），
-     * 什么都不做。注意这个判据<b>不是</b>「有没有存过单」——
-     * 没有单的空 tag 也会把该字段置真（见其字段注释）。它防的是「恢复中途抛异常」：
-     * 那种情况下我们连自己读到了什么都没把握，更不该宣称 AE2 已完成认领。</p>
+     * <p>若本轮 {@code restoreFromTag} <b>被调用过但没跑完</b>，什么都不做。
+     * 判据是「没读过档（没什么可恢复）<b>或</b>读档正常跑完」，见
+     * {@link #restoreAttempted} 字段注释里的三行表 —— 只用
+     * {@code restoredThisLifecycle} 会让<b>新放置的核心永远不下单</b>，
+     * 因为 AE2 在放置方块时不会调 {@code loadAdditional}，那个字段永远不会被置真。</p>
      */
     public void onGridReadyAndClaimed() {
-        if (!restoredThisLifecycle) {
-            // restoreFromTag 没正常跑完（或本实例还没被 loadTag 触碰过）。
-            // 保守地不置真：孤儿诊断的第三前提保持为假。
+        if (this.restoreAttempted && !this.restoredThisLifecycle) {
+            // 读过档但中途抛异常：我们连自己读到了什么都没把握，
+            // 不该宣称 AE2 已完成认领。孤儿诊断与提交门禁都保持 fail-closed。
+            VoidCore.LOGGER.warn(
+                    "[voidcore] 本轮恢复未能正常完成，暂不宣称已认领（提交门禁与孤儿诊断保持关闭）");
             return;
         }
         registry.markRecoveryCompleted();
@@ -894,12 +1825,25 @@ public final class CoreCraftingRequester implements ICraftingRequester {
      * 理由见 {@link CraftTicketRegistry#isRecoveryCompleted()}：那个标记只在
      * 同一轮生命周期内有效；跨生命周期沿用会让孤儿诊断在一个其实还没恢复的核上
      * 通过前置条件。</p>
+     *
+     * <p><b>阶段 3 起它还负责一件事：作废进行中的计算。</b>两者必须一起做 ——
+     * 区块卸载之后那个后台 Future 仍可能正常完成，而它的结果属于一轮
+     * 「已经结束的生命周期」。留着它，就等于在一个已经不该下单的核上提交。</p>
+     *
+     * <p><b>注意它<b>不</b>取消已经提交的单</b>：那些单由 AE2 的 nexus 在
+     * 区块重载后重新认领（{@code getRequestedJobs}），活动槽必须继续占着 ——
+     * 这是「chunk 卸载只作废计算、不放弃已提交任务」的分界线。</p>
      */
     public void invalidateRecovery() {
         registry.invalidateRecovery();
-        // 「本轮读过档」也要一并复位：下一次 create 若发生在没有读档的情况下，
-        // onGridReadyAndClaimed 不该凭上一轮的印象去置真。
+        // 「本轮读过档」与「读过档且跑完」都要一并复位：下一轮 create 若发生在
+        // 没有读档的情况下，onGridReadyAndClaimed 不该凭上一轮的印象去置真。
+        this.restoreAttempted = false;
         this.restoredThisLifecycle = false;
+        // 阶段 3：进行中的计算属于这一轮生命周期，一并作废。
+        abandonPendingCalculation("生命周期结束（chunk 卸载 / 方块移除 / 网格重建）");
+        // 退避表也清掉：它是「对这个世界状态的观察」，换了一轮就该重新看。
+        retryThrottle.clear();
     }
 
     /**

@@ -41,34 +41,26 @@ import org.jetbrains.annotations.Nullable;
  * 这与阶段 1 在 {@code QueuePlanner} 里修过的
  * 「取消中不得 Execute」是同一类错误的两个入口，所以两边都必须守住。</p>
  *
- * <h2>{@link #submitGateOpen()} —— 阶段 2A 的硬门禁</h2>
- * <p>阶段 2A <b>不开放真实合成提交</b>：还没有持久化产物缓冲区，
- * 而 AE2 的 {@code CraftingCpuLogic#pushItems} 会忽略 {@code insertCraftedItems}
- * 返回的未插入量并照样 {@code finishJob(true)}（源码注释自认可能丢物）。
- * 所以本类提供一个<b>永久的、不可由玩家或配置文件打开的</b>门禁：
- * {@link #SUBMIT_GATE_OPEN} 是 {@code static final boolean} 写死 {@code false}。
- * 它<b>不是</b>配置项，也不读 {@code VoidCoreConfig} —— 只有阶段 2B 的
- * 持久化产物接收方案通过验收后，才会由人改这一行常量并补充测试。</p>
+ * <h2>提交门禁（阶段 3：真实提交已开放）</h2>
+ * <p>阶段 2A 曾有一道写死的 {@code SUBMIT_GATE_OPEN = false} 常量，把「绝不对 AE2
+ * 提交真实合成单」变成编译期事实。阶段 2B 的持久化产物缓冲区（
+ * {@link CraftIngestBuffer}）与提交前复核（{@link CraftSubmitGate}）就位后，
+ * 那道常量<b>已删除</b>：门禁不再是「写死关着」，而是
+ * {@link #canAcceptSubmission(boolean)} 里那三条<b>真实的、每轮都要重新成立</b>的条件
+ * —— 没有活动单、产物缓冲区为空、（由调用方另行确认的）本轮恢复已完成。</p>
+ *
+ * <p><b>为什么删常量而不是改成 {@code true}</b>：常量 {@code true} 会让
+ * {@code canAcceptSubmission} 看起来「总是允许」，而真正守住安全的东西是
+ * {@link CraftSubmitGate} 里的十几条复核与
+ * {@link CraftIngestBuffer#canReserve(long)} 的容量预留。把门禁留成一个恒真的常量，
+ * 只会诱使后来者以为「这里已经没有判定了」。现在这三条判断每一条都会真的返回
+ * {@code false}，因此它们能被测试逐条钉住。</p>
  *
  * <h2>线程模型</h2>
  * <p>非线程安全，只在服务端主线程使用（与 BE 的 tick、AE2 的网格回调同线程）。
  * 所有对外返回的集合都是不可变副本，防止调用方在 tick 中途改动内部 map。</p>
  */
 public final class CraftTicketRegistry {
-
-    /**
-     * 阶段 2A 的硬门禁：{@code false} = 永不向 AE2 提交真实合成单。
-     *
-     * <p><b>这是编译期常量，故意不读配置、不可由玩家或整合包打开。</b>
-     * 打开它需要先满足阶段 2B 的前置条件（持久化产物缓冲区 + 容量校验 +
-     * 部分插入 / 网络离线 / 区块卸载 / 服务器重启四类测试通过）。
-     * 把它做成常量而不是开关，是为了让「谁在什么时候放开了真实提交」
-     * 在版本历史里留下一条明确的 diff，而不是悄悄被某个配置文件翻转。</p>
-     *
-     * <p>即使有人把它改成 {@code true}，{@link #canAcceptSubmission()} 仍然会
-     * 在「已有活动单」时返回 {@code false} —— 两道闸门是独立的两条规则。</p>
-     */
-    private static final boolean SUBMIT_GATE_OPEN = false;
 
     /** craftId → 单。按插入顺序迭代（诊断输出要稳定，避免同一状态打印出两种顺序）。 */
     private final Map<UUID, CraftTicket> tickets = new LinkedHashMap<>();
@@ -185,28 +177,30 @@ public final class CraftTicketRegistry {
     /**
      * 是否允许向 AE2 提交**新的**合成单。
      *
-     * <p>三道独立闸门，任一关闭即拒绝：</p>
+     * <p>三条独立条件，任一不成立即拒绝：</p>
      * <ol>
-     *   <li>{@link #SUBMIT_GATE_OPEN}（阶段 2A 恒 {@code false}）；</li>
-     *   <li>没有活动单（串行策略）；</li>
-     *   <li><b>产物缓冲区为空</b>（D18 新增）。</li>
+     *   <li>没有活动单（串行策略：一台核心最多一单）；</li>
+     *   <li><b>产物缓冲区为空</b>（阶段 2B 起的硬要求）；</li>
+     *   <li>（调用方另行确认）本轮恢复已完成、网格可用、队列项仍然有效等 ——
+     *       那些条件由 {@link CraftSubmitGate#check} 逐条负责，不在这里复制。</li>
      * </ol>
      *
-     * <p><b>第 3 条为什么必要</b>：缓冲区里是「已经到手但还没转存进网」的产物。
+     * <p><b>第 2 条为什么必要</b>：缓冲区里是「已经到手但还没转存进网」的产物。
      * 若此刻提交新单，新单的产物会和旧产物混在一起，而缓冲区按 itemId 聚合、
      * <b>不记录归属</b>——一旦混了，就再也说不清哪件属于哪一单。</p>
      *
-     * <p>这也直接服务于 D18 底线 3（「产物交付必须尽量避免重复，无法保证时明确提示」）：
+     * <p>这也直接服务于「产物交付必须尽量避免重复，无法保证时明确提示」这条底线：
      * 与其在混账之后提示玩家，不如在混账之前拒绝提交。</p>
      *
-     * <p><b>调用方必须检查本方法，并且不得自己复制这三条判断</b> ——
-     * 复制出去就会有两个真相，而「以为可以提交」的代价是同时跑两单、两条账改同一份库存。</p>
+     * <p><b>调用方必须检查本方法，并且不得自己复制这两条判断</b> ——
+     * 复制出去就会有两个真相，而「以为可以提交」的代价是同时跑两单、
+     * 两条账改同一份库存。</p>
      *
      * @param ingestBufferEmpty 产物缓冲区是否为空（由 MC 侧传入 —— 本类是纯 JDK 层，
      *                          拿不到 {@code CraftIngestBuffer} 实例）
      */
     public boolean canAcceptSubmission(boolean ingestBufferEmpty) {
-        return SUBMIT_GATE_OPEN && !hasActive && ingestBufferEmpty;
+        return !hasActive && ingestBufferEmpty;
     }
 
     /**
@@ -220,25 +214,32 @@ public final class CraftTicketRegistry {
      */
     @Deprecated
     public boolean canAcceptSubmission() {
-        return SUBMIT_GATE_OPEN && !hasActive;
+        return !hasActive;
     }
 
     /**
-     * 登记一张新提交的单。**只应在 {@link #canAcceptSubmission()} 为真时调用。**
+     * 登记一张新提交的单。**只应在 {@link #canAcceptSubmission(boolean)} 为真时调用。**
      *
-     * @return 同一 craftId 已存在时返回 {@code false} 且不覆盖（幂等：重放的回调不能改写身份）
-     * @throws IllegalStateException 在门禁关闭时被调用 —— 这是编程错误，不是可恢复情况。
-     *                               静默接受会让「阶段 2A 绝不产生真实合成」这条承诺失效，
-     *                               所以宁可炸在开发期。
+     * <p>本方法<b>不再有编译期门禁</b>（阶段 3 起真实提交已开放），但它仍然拒绝
+     * 「已有活动单时再登记一张」—— 那是串行策略在登记表这一侧的落点。
+     * 调用方（{@link CoreCraftingRequester}）在调用前已经过
+     * {@link CraftSubmitGate} 的完整复核，所以这里的拒绝是<b>最后一道</b>而不是唯一一道。</p>
+     *
+     * @return 同一 craftId 已存在、或已有活动单时返回 {@code false} 且不覆盖
+     *         （幂等：重放的回调不能改写身份）
      */
     public boolean register(CraftTicket ticket) {
         Objects.requireNonNull(ticket, "ticket 不能为空");
-        if (!SUBMIT_GATE_OPEN) {
-            throw new IllegalStateException(
-                    "阶段 2A 的合成提交门禁是关闭的（SUBMIT_GATE_OPEN=false）。"
-                            + "真实提交需要先完成阶段 2B 的持久化产物接收方案。");
-        }
         if (tickets.containsKey(ticket.craftId())) {
+            return false;
+        }
+        // 串行策略：已有活动单时拒绝登记第二张。
+        //
+        // 【为什么这仍要在这里判一次】提交路径的复核（CraftSubmitGate）与这里之间
+        // 隔着一次 AE2 的 submitJob —— 那一刻可能刚好收到一张旧单的终局回调并
+        // 清空活动槽，也可能反过来。判两次是廉价的，而「以为可以提交」的代价
+        // 是两单并行改同一份库存。
+        if (hasActive) {
             return false;
         }
         tickets.put(ticket.craftId(), ticket);

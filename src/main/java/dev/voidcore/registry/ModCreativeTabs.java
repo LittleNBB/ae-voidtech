@@ -51,6 +51,16 @@ public final class ModCreativeTabs {
                         output.accept(ModItems.VOID_WEAVING_CONTROLLER.get());
                         output.accept(ModItems.VOID_COMPAT_CARD.get());
                         output.accept(ModItems.VOID_TERMINAL.get());
+                        output.accept(ModItems.VOID_TNT.get());
+                        output.accept(ModItems.VOID_WAND.get());
+                        // 虚空装甲：本轮无配方，创造页是唯一获取入口。
+                        // 四件按「头盔→胸甲→护腿→靴」顺序，模块紧跟在胸甲后面。
+                        output.accept(ModItems.VOID_ARMOR_HELMET.get());
+                        output.accept(ModItems.VOID_ARMOR_CHESTPLATE.get());
+                        output.accept(ModItems.VOID_ARMOR_LEGGINGS.get());
+                        output.accept(ModItems.VOID_ARMOR_BOOTS.get());
+                        output.accept(ModItems.VOID_PORTAL_MODULE.get());
+                        output.accept(ModItems.VOID_PHASE_MODULE.get());
                     })
                     .build());
 }

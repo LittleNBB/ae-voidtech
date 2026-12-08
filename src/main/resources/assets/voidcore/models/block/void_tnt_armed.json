@@ -1,0 +1,7 @@
+{
+  "parent": "voidcore:block/void_tnt",
+  "textures": {
+    "side": "voidcore:block/void_tnt_side_armed",
+    "top": "voidcore:block/void_tnt_top_armed"
+  }
+}

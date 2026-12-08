@@ -8,6 +8,7 @@ import dev.voidcore.logic.NodeIds;
 import dev.voidcore.upgrade.client.ClientTreeState;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.network.PacketDistributor;
+import dev.voidcore.menu.CoreStatus;
 import dev.voidcore.menu.PowerCoreMenu;
 import java.util.List;
 import java.util.Locale;
@@ -97,7 +98,7 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     private static final int CARD_PANEL_LEFT = PowerCoreMenu.PANEL_WIDTH - 2;
     private static final int CARD_PANEL_TOP = 0;
 
-    // ---- 只读状态页（176×192）的几何 ------------------------------------------------------
+    // ---- 核心状态页的几何 ------------------------------------------------------------------
     //
     // 这一组**只**给 menu.isReadOnly() 的分支用。上面那一整套 176×260 的常量（BAR_*/ROW_*/
     // INV_TOP/HOTBAR_TOP/INV_TITLE_Y/CARD_PANEL_*）都是按 260 的底边算出来的，状态页照抄
@@ -109,30 +110,19 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     private static final int RO_TITLE_Y = 9;
     /** 标题与卡槽之间至少留 4px，否则截断后的文字会贴上卡槽高光行。 */
     private static final int RO_TITLE_GAP = 4;
-    /** 读数面板左上角 (8, 23)：标题下沿 17 之后留 6px，与面板 8px 边距对齐。 */
+    /** 读数面板对齐标题和背包的左边距。 */
     private static final int RO_PANEL_X = 8;
-    private static final int RO_PANEL_Y = 23;
+    private static final int RO_PANEL_Y = 22;
     /** 读数面板宽度 = 176 - 2×8 = 160（左右各 8px 边距，与背包同源）。 */
     private static final int RO_PANEL_W = IMAGE_W - 16;
 
-    // ---- 只读状态页的「量子纠缠奇点」行（本轮新增，y 97..118）-----------------------------
-    //
-    // 这一段几何全部来自 PowerCoreMenu：行顶/槽位坐标都在那边（槽位落位与绘制必须逐像素同源），
-    // 这里只留「文字往哪写」这类纯绘制常量。行内布局：
-    //
-    //   y 97   ─── 1px 内凹分隔线（VoidPalette.INNER）────────────────────────
-    //   y 100  「量子纠缠奇点」    ← 标签，用 item.ae2.quantum_entangled_singularity
-    //   y 110  等待装入 / ME 链路已连接 …（裁剪到 x148）
-    //                                       [16×16 槽位 @ x152, y101]
-    //
-    /** QES 行上沿（= 分隔线所在行），与 PowerCoreMenu 同源。 */
+    // ---- 量子纠缠奇点行 -------------------------------------------------------------------
+
     private static final int RO_QES_ROW_TOP = PowerCoreMenu.READ_ONLY_QES_ROW_TOP;
-    /** 标签文字左沿：与读数面板、背包、标题同一个 8px 边距。 */
     private static final int RO_QES_LABEL_X = 8;
-    /** 标签基线 y = 100（行顶 97 之后空 2px 再落字，避免贴着分隔线）。 */
-    private static final int RO_QES_LABEL_Y = 100;
-    /** 状态文字基线 y = 110（标签下移 10：8px 字高 + 2px 行距）。 */
-    private static final int RO_QES_STATE_Y = 110;
+    private static final int RO_QES_LABEL_Y = RO_QES_ROW_TOP + 3;
+    private static final int RO_QES_STATE_Y = RO_QES_LABEL_Y + 10;
+    private static final int CLAIM_GAP = 4;
     /**
      * 状态文字右边界 = 148。
      *
@@ -311,10 +301,11 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
      * {@code DATA_*} 三行显示，不叠加第二套读数。</p>
      */
     private CoreStatusPanel statusPanel;
+    private Button claimButton;
 
     public PowerCoreScreen(PowerCoreMenu menu, Inventory playerInventory, Component title) {
         super(menu, playerInventory, title);
-        // 两种几何由**菜单实例**决定：只读状态页 176×192、可升级页 176×260（契约 §2 冻结值）。
+        // 两种几何由菜单实例决定，直接用于 leftPos 和 topPos 的居中计算。
         // 必须在构造里取值 —— leftPos/topPos 是拿 imageWidth/imageHeight 居中的，
         // 晚一步（比如等 init 或每帧现算）就会先画出一帧高度 260 错位的背景。
         // 可升级页仍走 IMAGE_W/IMAGE_H 两个冻结常量，保证旧布局一个像素都不动。
@@ -334,23 +325,26 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     @Override
     protected void init() {
         super.init();
-        // 只读状态页（用户裁决：空手右键发电核心 = 只看状态）：
-        // 不建任何 UpgradeButton，也不建别的可点控件 —— 整页零按钮。
-        //
-        // 这里**不是**唯一的防线：即使有人伪造购买包，服务端 PowerCoreMenu#getCoreForPurchase
-        // 与 #clickMenuButton 在 readOnly 时也一律返回 null/false。客户端隐藏控件只为
-        // 「不给玩家一个点了没反应的按钮」，权威拒绝在服务端（PLAN §7.1）。
         if (this.menu.isReadOnly()) {
             this.upgradeButtons = new Button[0];
-            // 读数面板在这里建：init 会随窗口尺寸变化重跑，重建面板顺带清掉上一份命中区。
             this.statusPanel = new CoreStatusPanel();
-            // readOnly 的 render 直接 return，不读 visibleNodes / observedChangeVersion，
-            // 所以这里既不建升级列表、也不记版本号：两个字段只在可升级分支里有意义。
+            Component claim = Component.translatable("gui.voidcore.crystal_recovery.claim");
+            int buttonWidth = this.font.width(claim) + 10;
+            this.claimButton = addRenderableWidget(new UpgradeButton(
+                    this.leftPos + RO_PANEL_X + RO_PANEL_W - CoreStatusPanel.PAD - buttonWidth, 0,
+                    buttonWidth, CoreStatusPanel.CRYSTAL_ROW_H, claim, button -> {
+                        if (this.minecraft != null && this.minecraft.gameMode != null) {
+                            this.minecraft.gameMode.handleInventoryButtonClick(this.menu.containerId,
+                                    PowerCoreMenu.CLAIM_CRYSTALS_BUTTON);
+                        }
+                    }));
+            updateClaimButton(this.menu.getCoreStatus());
             return;
         }
         // 可升级页没有读数面板：显式置空，防止「先开状态页、再开可升级页」时旧面板的
         // 命中矩形留在字段里被 renderTooltips 读到（那样会画出幽灵 tooltip）。
         this.statusPanel = null;
+        this.claimButton = null;
         this.visibleNodes = collectVisibleNodes();
         // 记录本次构建所依据的快照版本；render() 每帧比对它来发现 /reload（用户裁决 §5）
         this.observedChangeVersion = ClientTreeState.changeVersion();
@@ -377,6 +371,16 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
             this.addRenderableWidget(button);
         }
         // M2-005：面配置按钮已删除（面语义固定成「顶面进、四周出电量」，玩家不再配置）。
+    }
+
+    private void updateClaimButton(CoreStatus status) {
+        this.claimButton.visible = status.hasReadings() && status.pendingCrystals() > 0;
+        this.claimButton.active = this.claimButton.visible && this.menu.getCarried().isEmpty();
+        this.claimButton.setY(this.topPos + RO_PANEL_Y
+                + CoreStatusPanel.crystalRowTop(status, CoreStatusPanel.Density.COMPACT));
+        if (!this.claimButton.active && getFocused() == this.claimButton) {
+            setFocused(null);
+        }
     }
 
     /**
@@ -646,7 +650,7 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
      * 而只要读的是菜单里那些 {@code Slot} 的同一个来源，画的格与点得中的格就不可能错位。</p>
      */
     private void renderReadOnlyBackground(GuiGraphics guiGraphics, int x, int y) {
-        // 1) 面板：高度取 imageHeight（= 216），六步配方与可升级页完全同一份。
+        // 1) 面板：高度与菜单相同。
         VoidPalette.drawPanel(guiGraphics, x, y, this.imageWidth, this.imageHeight);
 
         // 2) 卡槽：直接画在**槽位对象**的 (152,5)，不铺 28×28 的加宽底板 ——
@@ -655,7 +659,7 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
         VoidPalette.drawSlot(guiGraphics, x + this.menu.getCardSlotX(),
                 y + this.menu.getCardSlotY());
 
-        // 3) 玩家背包 36 格 + 快捷栏：纵坐标来自菜单（216 面板 → 132 / 190），横向同款 18 步进。
+        // 3) 玩家背包和快捷栏直接沿用菜单坐标。
         int invLeft = this.menu.getInventoryLeft();
         int invTop = this.menu.getInventoryTop();
         int step = this.menu.getSlotStep();
@@ -673,12 +677,12 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
         //    放在 renderBg 里画：它是背景的一部分，而 tooltip 由 render 末尾补 ——
         //    draw 在此时**记录**命中矩形，renderTooltips 之后才按鼠标位置取用。
         //
-        //    本地核心面板**不画**结构状态两行（withStructure=false）：那是终端状态页的事，
-        //    状态页的纵向空间已经给了 QES 行（用户裁决：两个界面各自只放自己那部分）。
         if (this.statusPanel != null) {
+            int claimWidth = this.claimButton != null && this.claimButton.visible
+                    ? this.claimButton.getWidth() + CLAIM_GAP : 0;
             this.statusPanel.draw(guiGraphics, this.font, this.menu.getCoreStatus(),
                     x + RO_PANEL_X, y + RO_PANEL_Y, RO_PANEL_W,
-                    CoreStatusPanel.Density.COMPACT, null, false);
+                    CoreStatusPanel.Density.COMPACT, null, false, claimWidth);
         }
 
         // 5) QES 行的 1px 分隔线 + 槽位底板。
@@ -745,9 +749,8 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
      */
     @Override
     public void render(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
-        // 只读状态页：没有控件、没有升级列表、没有旧的三行读数，整段 legacy 逻辑都不该跑。
-        // 这里只让原版把背景/槽位/物品/标签/物品 tooltip 走完，再补读数面板的浮层。
         if (this.menu.isReadOnly()) {
+            updateClaimButton(this.menu.getCoreStatus());
             super.render(guiGraphics, mouseX, mouseY, partialTick);
             renderReadOnlyTooltips(guiGraphics, mouseX, mouseY);
             return;

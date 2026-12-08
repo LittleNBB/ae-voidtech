@@ -51,3 +51,8 @@ type = "optional"
 versionRange = "[10.7.0,)"
 ordering = "AFTER"
 side = "BOTH"
+
+# 相位模块需要重新施加 noPhysics：Player#tick 每 tick 会把它重置成 isSpectator()，
+# 只写一次必然被覆盖。这是本模组唯一的 mixin。
+[[mixins]]
+config = "voidcore.mixins.json"

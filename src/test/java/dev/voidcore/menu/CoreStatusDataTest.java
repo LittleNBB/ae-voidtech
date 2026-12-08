@@ -89,10 +89,10 @@ class CoreStatusDataTest {
         }
 
         @Test
-        @DisplayName("槽数与连接状态槽的位置是硬契约（24 槽 / 最后一位）")
+        @DisplayName("槽数与连接状态槽的位置是硬契约（29 槽 / 最后一位）")
         void slotLayout() {
-            assertEquals(24, CoreStatus.DATA_COUNT, "客户端与服务端必须同长");
-            assertEquals(23, CoreStatus.CONNECTION_SLOT, "连接状态必须是最后一位");
+            assertEquals(29, CoreStatus.DATA_COUNT, "客户端与服务端必须同长");
+            assertEquals(28, CoreStatus.CONNECTION_SLOT, "连接状态必须是最后一位");
             assertEquals(CoreStatus.DATA_COUNT - 1, CoreStatus.CONNECTION_SLOT);
             assertEquals(5, CoreStatus.REPORT_SLOTS, "一份结构报告 = 方块 + xyz + 状态");
             assertEquals(7, CoreStatus.SPHERE_SLOT, "球体报告下标是既有契约，不许漂");
@@ -102,9 +102,24 @@ class CoreStatusDataTest {
             assertEquals(CoreStatus.QUANTUM_SLOT + 1, CoreStatus.WEAVING_RING_SLOT,
                     "编织环报告追加在量子链接之后（不动既有下标）");
             assertEquals(18, CoreStatus.WEAVING_RING_SLOT);
+            // 本轮新顺序：编织环报告之后紧接四个编织/结晶读数，最后才是连接状态。
             assertEquals(CoreStatus.WEAVING_RING_SLOT + CoreStatus.REPORT_SLOTS,
-                    CoreStatus.CONNECTION_SLOT,
-                    "编织环报告之后必须正好是连接状态槽（没有别的槽）");
+                    CoreStatus.WEAVING_INVESTED_SLOT,
+                    "编织环报告之后必须正好是「已投入」槽（没有洞）");
+            assertEquals(CoreStatus.WEAVING_INVESTED_SLOT + 1, CoreStatus.WEAVING_TARGET_SLOT,
+                    "四个新读数必须依次相邻");
+            assertEquals(CoreStatus.WEAVING_TARGET_SLOT + 1, CoreStatus.CRYSTAL_RETURN_SLOT);
+            assertEquals(CoreStatus.CRYSTAL_RETURN_SLOT + 1, CoreStatus.PENDING_HIGH_SLOT);
+            assertEquals(CoreStatus.PENDING_HIGH_SLOT + 1, CoreStatus.PENDING_LOW_SLOT);
+            assertEquals(23, CoreStatus.WEAVING_INVESTED_SLOT, "已投入槽下标");
+            assertEquals(24, CoreStatus.WEAVING_TARGET_SLOT, "满进度目标槽下标");
+            assertEquals(25, CoreStatus.CRYSTAL_RETURN_SLOT, "结晶返还百分比槽下标");
+            assertEquals(26, CoreStatus.PENDING_HIGH_SLOT, "待入库结晶高 32 位槽下标");
+            assertEquals(27, CoreStatus.PENDING_LOW_SLOT, "待入库结晶低 32 位槽下标");
+            assertEquals(CoreStatus.PENDING_LOW_SLOT + 1, CoreStatus.CONNECTION_SLOT,
+                    "连接状态必须紧跟在最后一个数据槽之后");
+            assertEquals(CoreStatus.DATA_COUNT - 1, CoreStatus.CONNECTION_SLOT,
+                    "连接状态永远是最后一位");
         }
 
         @Test
@@ -152,6 +167,95 @@ class CoreStatusDataTest {
             assertEquals(CoreStatus.FormationReport.EMPTY, back.sphere());
             assertEquals(CoreStatus.FormationReport.EMPTY, back.ring());
             assertEquals(4, back.quantumLinkState(), "编织环的槽不许压到量子链接槽");
+        }
+
+        // ---- 本轮新增：编织进度 / 结晶返还 / 待入库结晶的往返 ---------------------------
+
+        /**
+         * 四个新读数全非默认时写→读必须完全一致。
+         *
+         * <p>这里的值刻意各不相同（640 / 1000 / 10 / 1234567890123）：
+         * 若有人把相邻两个槽的读取写反，「已投入」与「目标」立刻不等，
+         * 而如果都用同一个数就发现不了。{@code pendingCrystals} 取 &gt; 32 位的值，
+         * 顺带守住「不能只写低 32 位」。</p>
+         */
+        @Test
+        @DisplayName("四个新读数全非默认时往返一致（含 > 32 位的 pendingCrystals）")
+        void weavingAndCrystalRoundTrip() {
+            CoreStatus source = new CoreStatus(CoreStatus.Connection.READY,
+                    CoreStatus.OutputMode.AE, 777, 12.5F, 3.25F, 64.0F, 4200, 100000,
+                    CoreStatus.FormationReport.EMPTY, CoreStatus.FormationReport.EMPTY,
+                    CoreStatus.FormationReport.EMPTY, 4,
+                    640, 1000, 10, 1234567890123L);
+            Slots slots = new Slots();
+            slots.write(source);
+            CoreStatus back = slots.read();
+            assertEquals(640, back.weavingInvested());
+            assertEquals(1000, back.weavingTarget());
+            assertEquals(10, back.crystalReturnPercent());
+            assertEquals(1234567890123L, back.pendingCrystals(),
+                    "待入库结晶必须精确 64 位往返（只读低 32 位会得到 1912276171）");
+            assertEquals(source, back, "整份读数必须等价");
+        }
+
+        /**
+         * {@code pendingCrystals} 的边界值。
+         *
+         * <p><b>为什么专门测「只在高 32 位有值」</b>：这是「只写了一半」这类错误唯一的
+         * 探针 —— 如果实现只写了低槽（或读的时候只读低槽），{@code 0x1_0000_0000}
+         * 会读回 0，而 1234567890123 这种高低都有值的数却可能在别的巧合下蒙混过关。</p>
+         *
+         * <p>{@code -1L} 是坏包场景：数据槽没有校验，必须原样带过去，
+         * 由 UI 决定怎么显示（而不是在传输层被静默改写成一个假的正数）。</p>
+         */
+        @Test
+        @DisplayName("pendingCrystals 边界：0 / 1 / MAX / -1 / 只在高 32 位有值")
+        void pendingCrystalsBoundaries() {
+            long[] values = {0L, 1L, Long.MAX_VALUE, -1L, 0x0000_0001_0000_0000L};
+            for (long pending : values) {
+                Slots slots = new Slots();
+                slots.write(new CoreStatus(CoreStatus.Connection.READY, CoreStatus.OutputMode.AE,
+                        0, 0.0F, 0.0F, 0.0F, 0, 0,
+                        CoreStatus.FormationReport.EMPTY, CoreStatus.FormationReport.EMPTY,
+                        CoreStatus.FormationReport.EMPTY, 0, 0, 0, 0, pending));
+                assertEquals(pending, slots.read().pendingCrystals(),
+                        "pendingCrystals 必须原样往返：" + pending);
+            }
+        }
+
+        @Test
+        @DisplayName("crystalReturnPercent 0 = 未解锁，1 与 10 = 已解锁")
+        void crystalReturnUnlockWindow() {
+            assertFalse(withWeaving(0, 0, 0, 0L).crystalReturnUnlocked(), "0 = 未解锁");
+            assertTrue(withWeaving(0, 0, 1, 0L).crystalReturnUnlocked(), "1% = 已解锁");
+            assertTrue(withWeaving(0, 0, 10, 0L).crystalReturnUnlocked(), "10% = 已解锁");
+        }
+
+        @Test
+        @DisplayName("weavingComplete：未满/刚好/超出/目标 0 四种边界")
+        void weavingCompleteBoundaries() {
+            assertFalse(withWeaving(999, 1000, 0, 0L).weavingComplete(), "差一个不算满");
+            assertTrue(withWeaving(1000, 1000, 0, 0L).weavingComplete(), "刚好满算满");
+            assertTrue(withWeaving(2000, 1000, 0, 0L).weavingComplete(), "超出也算满");
+            assertFalse(withWeaving(0, 0, 0, 0L).weavingComplete(),
+                    "目标 0 = 离线/未同步，绝不能算满");
+        }
+
+        @Test
+        @DisplayName("满进度与「已投入 > 0 但目标未知」必须区分开")
+        void weavingCompleteDoesNotConfuseUnknownTarget() {
+            // 老存档/刚读档：投入量已经攒了一部分，但这一帧还没同步到目标值。
+            // 若把 target == 0 当成「已达 0」，界面会在那一帧显示「已满」，下一帧又跳回去。
+            assertFalse(withWeaving(500, 0, 0, 0L).weavingComplete(),
+                    "有投入但没有目标 = 状态未知，不是满");
+        }
+
+        /** 一份只关心四个新读数的读数（其余字段固定，避免用例之间互相牵连）。 */
+        private static CoreStatus withWeaving(int invested, int target, int percent, long pending) {
+            return new CoreStatus(CoreStatus.Connection.READY, CoreStatus.OutputMode.AE,
+                    0, 0.0F, 0.0F, 0.0F, 0, 0,
+                    CoreStatus.FormationReport.EMPTY, CoreStatus.FormationReport.EMPTY,
+                    CoreStatus.FormationReport.EMPTY, 0, invested, target, percent, pending);
         }
     }
 
@@ -252,7 +356,7 @@ class CoreStatusDataTest {
         }
 
         @Test
-        @DisplayName("全 0 的槽块已占满 24 槽：越界下标读到 0 而不是崩溃")
+        @DisplayName("全 0 槽块已占满 29 槽：越界下标读到 0 而不是崩溃")
         void everyDeclaredSlotIsZeroOrMore() {
             Slots slots = new Slots();
             for (int i = 0; i < CoreStatus.DATA_COUNT; i++) {
@@ -260,6 +364,21 @@ class CoreStatusDataTest {
             }
             assertEquals(CoreStatus.DATA_COUNT, slots.values.length,
                     "槽块长度必须等于 DATA_COUNT");
+        }
+
+        @Test
+        @DisplayName("全 0 的四个新读数是 0：目标 0 = 未同步（而不是「已满」）")
+        void zeroWeavingReadings() {
+            CoreStatus fromZero = new Slots().read();
+            assertEquals(0, fromZero.weavingInvested(), "全 0 槽 → 已投入 0");
+            assertEquals(0, fromZero.weavingTarget(), "全 0 槽 → 目标 0 = 未同步/离线");
+            assertEquals(0, fromZero.crystalReturnPercent(), "全 0 槽 → 未解锁");
+            assertEquals(0L, fromZero.pendingCrystals(), "全 0 槽 → 没有待领取结晶");
+            assertFalse(fromZero.weavingComplete(), "目标 0 绝不能算满");
+            assertFalse(fromZero.crystalReturnUnlocked(), "0 = 未解锁");
+            // defaults() 与「全 0 槽读回」必须仍然等价（客户端 SimpleContainerData 的默认态）。
+            assertEquals(CoreStatus.defaults(), fromZero,
+                    "defaults() 必须与全 0 槽读回完全相等（新读数也填 0）");
         }
 
         @Test

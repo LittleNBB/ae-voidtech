@@ -57,6 +57,15 @@ public final class ModifierCollector {
     public static final double RING_EFFICIENCY_BONUS = 0.10D;
 
     /**
+     * 「虚境编织环」模块在因子诊断里的来源标识。
+     *
+     * <p>第二条模块来源，与 {@link #MODULE_MATTER_CONVERSION_RING} 并列：
+     * 两个环给的是不同因子（一个是吞吐+效率，一个是联系度加成），
+     * 诊断轨迹里必须能分辨「这个 +25% 是哪个环给的」。</p>
+     */
+    public static final String MODULE_VOID_WEAVING_RING = "module:void_weaving_ring";
+
+    /**
      * 物质转换环模块的贡献集合（<b>不可变、2 条</b>）。
      *
      * <h2>数值与合并语义（初始试玩平衡，2026-12-05）</h2>
@@ -97,10 +106,63 @@ public final class ModifierCollector {
      * @param sphereFormed 中央球体当前是否成型（来自 {@code FormationState.FORMED}）
      * @param ringFormed   物质转换环当前是否成型
      * @return 生效时返回 2 条不可变贡献；否则返回空列表
+     * @see #moduleContributions(boolean, boolean, boolean, double) 需要计入虚境编织环时用四参版本
      */
     public static List<FactorContribution> moduleContributions(boolean sphereFormed,
                                                              boolean ringFormed) {
-        return sphereFormed && ringFormed ? RING_MODULE_CONTRIBUTIONS : List.of();
+        // 桥接重载：不传编织环参数 = 「编织环没成型 / 零加成」，行为与改造前逐位相同。
+        return moduleContributions(sphereFormed, ringFormed, false, 0.0D);
+    }
+
+    /**
+     * 两个多方块模块的贡献：物质转换环（2 条）+ 虚境编织环（0 或 1 条）。
+     *
+     * <p>物质转换环那 2 条的生效条件<b>一个字都没改</b>（仍是
+     * {@code sphereFormed && ringFormed}），编织环是<b>追加</b>的独立来源：
+     * 它只贡献 {@code output.contact_bonus} 一条，加多少由
+     * {@code CrystalReturn.weavingBonusRatio} 按投入进度给出。</p>
+     *
+     * <p><b>只有成型时才加，拆环即停</b>：本方法只看两个布尔与一个比例，不缓存；
+     * 而「已投入多少」存在核心 BE 里，所以拆掉环再建回来，进度不会丢、
+     * 加成也不会重复叠加。</p>
+     *
+     * <p><b>这里不做范围夹取</b>：{@code contact_bonus} 的上下界由 {@link FactorDef}
+     * 在 {@link FactorMerger} 里执行 —— 两处各夹一遍迟早分叉。</p>
+     *
+     * @param sphereFormed       中央球体当前是否成型
+     * @param ringFormed         物质转换环当前是否成型
+     * @param weavingRingFormed  虚境编织环当前是否成型
+     * @param weavingBonusRatio  编织环按进度折算出的加成量（{@code <=0} 或非有限 = 不加）
+     * @return 不可变列表；两条来源都没生效时返回 {@code List.of()}
+     */
+    public static List<FactorContribution> moduleContributions(boolean sphereFormed,
+                                                             boolean ringFormed,
+                                                             boolean weavingRingFormed,
+                                                             double weavingBonusRatio) {
+        boolean matterRing = sphereFormed && ringFormed;
+        // 非有限值也当「没有加成」：NaN 一旦进 FactorMerger 会污染整个因子的合并结果
+        // （NaN 参与任何算术都是 NaN），表现为「放了环之后产量显示 NaN」。
+        boolean weaveRing = weavingRingFormed
+                && Double.isFinite(weavingBonusRatio) && weavingBonusRatio > 0.0D;
+
+        if (!matterRing && !weaveRing) {
+            return List.of();
+        }
+        if (matterRing && !weaveRing) {
+            return RING_MODULE_CONTRIBUTIONS;   // 常见路径：零分配
+        }
+        if (!matterRing) {
+            return List.of(new FactorContribution(FactorRegistry.OUTPUT_CONTACT_BONUS,
+                    MergeRule.ADD, weavingBonusRatio, MODULE_VOID_WEAVING_RING));
+        }
+        // 两个环同时成型：物质转换环的 2 条 + 编织环的 1 条（不可变，调用方拿不到可变视图）。
+        return List.of(
+                new FactorContribution(FactorRegistry.THROUGHPUT_BATCH_RATIO,
+                        MergeRule.ADD, RING_BATCH_RATIO_BONUS, MODULE_MATTER_CONVERSION_RING),
+                new FactorContribution(FactorRegistry.OUTPUT_EFFICIENCY,
+                        MergeRule.MULTIPLY, RING_EFFICIENCY_BONUS, MODULE_MATTER_CONVERSION_RING),
+                new FactorContribution(FactorRegistry.OUTPUT_CONTACT_BONUS,
+                        MergeRule.ADD, weavingBonusRatio, MODULE_VOID_WEAVING_RING));
     }
 
     /**

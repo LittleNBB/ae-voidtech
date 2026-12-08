@@ -2,6 +2,8 @@ package dev.voidcore;
 
 import com.mojang.logging.LogUtils;
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
+import dev.voidcore.registry.ModArmorMaterials;
+import dev.voidcore.registry.ModAttachments;
 import dev.voidcore.registry.ModBlockEntities;
 import dev.voidcore.registry.ModBlocks;
 import dev.voidcore.registry.ModCapabilities;
@@ -50,8 +52,14 @@ public final class VoidCore {
         // 注册表：顺序无关（各 DeferredRegister 自己监听对应的 RegisterEvent），但物品要引用方块，
         // 所以这里先挂 ModBlocks。
         ModBlocks.REGISTER.register(modEventBus);
+        // 虚空装甲材质：必须在 ModItems 之前完成解析语义（ArmorItem 构造时会读材质），
+        // 但 DeferredRegister 的实际注册是各自独立的 RegisterEvent，顺序只在
+        // 「物品构造 lambda 求值时」才生效 —— lambda 延迟到 registry 事件，此时材质已注册。
+        // 仍按依赖顺序摆放，便于阅读。
+        ModArmorMaterials.REGISTER.register(modEventBus);
         ModItems.REGISTER.register(modEventBus);
         ModBlockEntities.REGISTER.register(modEventBus);
+        ModAttachments.REGISTER.register(modEventBus);
         ModMenus.REGISTER.register(modEventBus);
         ModDataComponents.REGISTER.register(modEventBus);
         ModCreativeTabs.REGISTER.register(modEventBus);
@@ -131,6 +139,11 @@ public final class VoidCore {
         // 注意：只在这一个时机清理 —— 重载失败时**不能**清（那是「保留旧快照」的场景）。
         NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> UpgradeTreeHolder.clear());
 
+        // FE 直存的可选 FE 频道缓存必须在服务器停止时丢弃（见 MeFeKey 的「缓存与失效」）：
+        // 下一次启动是新的 AE2 注册表实例，旧引用不该被带过去。
+        NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) ->
+                dev.voidcore.compat.ae2.MeFeKey.reset());
+
         // ---- 阶段 2B-C：管理命令 + 核心绑定生命周期 ----
         //
         // 命令注册挂在 RegisterCommandsEvent（它在 ReloadableServerResources 重建时触发，
@@ -155,6 +168,22 @@ public final class VoidCore {
         // 服务器停止时清空全部绑定：跨世界的会话绑定没有意义。
         NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) ->
                 dev.voidcore.upgrade.queue.craft.CoreAccessService.get().clearAll());
+
+        // 虚空装甲：相位/传送的运行时状态必须跟着服务器生命周期走。
+        // 启动时把存档里已固定的门对装回内存镜像（必须早于任何玩家登录），
+        // 停止时清空内存镜像与相位运行时 —— 否则同一个 UUID 下次登录会带着
+        // 上一次世界的 phaseEngaged = true 回来（"一进服就穿墙且不落地"）。
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStartedEvent e) ->
+                dev.voidcore.armor.portal.VoidPortalService.reloadFromSave(e.getServer()));
+        NeoForge.EVENT_BUS.addListener((ServerStoppedEvent e) -> {
+            dev.voidcore.armor.portal.VoidPortalService.clearRuntime();
+            dev.voidcore.armor.state.VoidArmorRuntime.clearAll();
+        });
+
+        // 按键/网络包通道（客户端→服务端）。必须是 mod 事件总线：
+        // RegisterPayloadHandlersEvent 是 IModBusEvent，挂在游戏总线上不会触发。
+        // 类由 net 包提供，签名固定为 registerPayloads(RegisterPayloadHandlersEvent)。
+        modEventBus.addListener(dev.voidcore.armor.net.VoidArmorNet::registerPayloads);
 
         // 客户端队列视图的清空**不在这里**：ClientPlayerNetworkEvent 是客户端专用类，
         // 在 VoidCore（两端都加载）里 import 它会让专用服务器 NoClassDefFoundError。

@@ -1,13 +1,15 @@
 package dev.voidcore.upgrade.client;
 
 import dev.voidcore.VoidCore;
+import dev.voidcore.armor.net.VoidPortalClientMirror;
+import dev.voidcore.armor.phase.VoidPhaseFlags;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 
 /**
- * 客户端连接生命周期：断开时清空升级树状态。
+ * 客户端连接生命周期：断开时清空当前服务器的客户端状态。
  *
  * <h2>为什么必须清（用户裁决 §3）</h2>
  * 「客户端状态必须绑定当前连接，而不是整个 Minecraft 客户端进程的全局永久状态。」
@@ -39,7 +41,39 @@ public final class ClientTreeLifecycle {
     @SubscribeEvent
     public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         ClientTreeState.reset();
-        VoidCore.LOGGER.debug("[voidcore] 客户端已清空升级树状态（断开连接）");
+        ClientQueueState.clear();
+        VoidPhaseFlags.setClientActive(false);
+        VoidPortalClientMirror.clear();
+        VoidCore.LOGGER.debug("[voidcore] 客户端已清空连接状态（断开连接）");
+    }
+
+    /**
+     * 断开连接：清掉<b>客户端相位标志</b>。
+     *
+     * <p><b>为什么必须清</b>：{@code VoidPhaseFlags.clientActive} 是静态字段，属于「进程」而不是
+     * 「当前连接」。不清就会把上一个服务器的「正在穿墙」带进下一个世界，表现为刚进服就能穿方块，
+     * 而且没有任何服务端授权 —— 客户端每 tick 把 {@code noPhysics} 置 true，服务端判定却是否，
+     * 于是每 tick 被位置纠正拉回去。</p>
+     *
+     * <p><b>为什么放在本类而不是 ClientSetup</b>：本类注解只有
+     * {@code @EventBusSubscriber(modid = ..., value = Dist.CLIENT)}，<b>没有</b>写 {@code bus}，
+     * 因此订阅的是<b>游戏总线</b>（{@code NeoForge.EVENT_BUS}）——
+     * {@code ClientPlayerNetworkEvent.LoggingOut} 正是游戏总线事件。
+     * 而 {@code ClientSetup} 标的是 {@code bus = Bus.MOD}，挂在那里的 LoggingOut 方法
+     * 编译通过、运行不报错、却<b>永远不会被派发</b>，是最难查的一类静默失效。
+     * 本类已经在游戏总线上收着同一个 {@code LoggingOut}（见 {@link #onLoggingOut}），
+     * 再加一个方法监听同一事件是允许的，且「谁清什么」一眼可读。</p>
+     *
+     * <p>功能上这一条是<b>二重保险</b>：登录时 {@code VoidArmorCleanup#onPlayerLoggedIn} 会无条件
+     * 推一次 {@code false}，已能覆盖「带着旧标志进新世界」的表现；此处是断线瞬间的及时清理。</p>
+     *
+     * @param event 客户端登出事件（游戏总线）
+     */
+    @SubscribeEvent
+    public static void onLoggingOutClearPhase(ClientPlayerNetworkEvent.LoggingOut event) {
+        // 断线时清掉客户端相位标志：不清就会把上一个服务器的「正在穿墙」带进下一个世界，
+        // 表现为刚进服就能穿方块、而且没有任何服务端授权。
+        dev.voidcore.armor.phase.VoidPhaseFlags.setClientActive(false);
     }
 
     /**
@@ -51,6 +85,8 @@ public final class ClientTreeLifecycle {
      */
     @SubscribeEvent
     public static void onLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {
+        VoidPhaseFlags.setClientActive(false);
+        VoidPortalClientMirror.clear();
         // 只在确实残留了旧状态时才重置，避免把刚收到的包又清掉
         if (ClientTreeState.status() != ClientTreeState.Status.LOADING) {
             ClientTreeState.reset();

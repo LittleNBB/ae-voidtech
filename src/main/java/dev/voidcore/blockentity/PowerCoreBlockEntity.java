@@ -12,6 +12,11 @@ import appeng.core.definitions.AEItems;
 import dev.voidcore.VoidCore;
 import dev.voidcore.VoidCoreConfig;
 import dev.voidcore.compat.ae2.CoreQuantumLink;
+import dev.voidcore.compat.ae2.MeFeRouting;
+import dev.voidcore.compat.ae2.MeItemRouting;
+import dev.voidcore.logic.CoreProgression;
+import dev.voidcore.logic.CrystalReturn;
+import dev.voidcore.logic.FeRouting;
 import dev.voidcore.logic.CoreMath;
 import dev.voidcore.logic.Payments;
 import dev.voidcore.logic.QuantumLinkState;
@@ -133,6 +138,20 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 老玩家的核心不该凭空多出一个他们从没放进去的配对奇点。</p>
      */
     private static final String NBT_QUANTUM_SINGULARITY = "quantumSingularity";
+
+    /**
+     * 结晶账本的<b>单一复合键</b>（解锁位 / 余数 / 待入库 / 已投入四样都在里面）。
+     *
+     * <p><b>为什么必须是「一个复合键」而不是四个平铺键</b>：掉落表的
+     * {@code minecraft:copy_custom_data} 按<b>路径</b>整块复制，{@code "op": "merge"} 对复合键
+     * 是「逐子键并入」，只要这里是一个 CompoundTag，掉落表就只需一条 op。
+     * 若四个字段平铺到根上，就得写四条 op，而且以后每加一个字段都要同步改 loot json ——
+     * 那是一条只会在「玩家拆了方块发现进度没了」时才暴露的静默失败路径。</p>
+     *
+     * <p>子键名见 {@link CoreProgression#KEY_UNLOCKED} 等四个常量：
+     * {@code unlocked} / {@code residue} / {@code pending} / {@code invested}。</p>
+     */
+    private static final String NBT_PROGRESSION = "progression";
     // 旧存档里的 "pending" 键已废弃：核心不再存物质，读档时直接忽略（缺失/存在都不影响）。
     // M2-005 起 "sides"（六面 I/O 配置）同样废弃：面语义改成固定的「顶面进、四周出」，
     // 玩家不再配置，所以读档时忽略该键（不报错、不迁移、不删除）。
@@ -246,6 +265,14 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      */
     private double feStored;
 
+    /**
+     * FE 缓冲的绝对上限（{@code double} 可表示范围的安全夹取）。
+     *
+     * <p>它不是玩法上限（那是 {@code economy.feBufferCapacity}），而是「不让坏值变成
+     * {@code Infinity} / 溢出」的最后一道防线。见 {@link #setFeStoredExact}。</p>
+     */
+    private static final double MAX_FE_STORED = 1.0E18D;
+
     /** FE 能力门面（懒加载，见 {@link #getFeHandler()}）。不参与存档。 */
     private FeEnergyHandler feHandler;
 
@@ -331,22 +358,54 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     }
 
     /**
-     * 合成提交门禁是否开启（命令诊断用）。
+     * 合成请求方（队列执行器用）。
      *
-     * <p>让 {@code inspect} 能明确显示「门禁是关闭的」——
-     * 这是给运维的一个硬信号：看到「开启」就说明有人改了
-     * {@code CraftTicketRegistry.SUBMIT_GATE_OPEN} 常量。</p>
+     * <p><b>为什么需要一个公开入口</b>：{@link dev.voidcore.upgrade.queue.QueueExecutor}
+     * 是纯静态类，它拿到的只有 {@code PowerCoreBlockEntity}。真实提交的全部实现
+     * （发起计算、复核、提交、退避）都在 requester 里 —— 让执行器自己去碰那些
+     * 内部状态会立刻造出第二份真相。</p>
+     *
+     * <p><b>为什么它<b>不</b>叫 {@code craftingRequesterForDiagnostics}</b>：
+     * 那个命名约定是「只读」。本方法返回的对象<b>会被真的用来发起合成</b>，
+     * 所以刻意用一个不同的名字，避免有人照着命名习惯误以为它只读。</p>
+     */
+    public dev.voidcore.upgrade.queue.craft.CoreCraftingRequester craftingRequesterForQueue() {
+        return this.craftingRequester;
+    }
+
+    /**
+     * 合成提交门禁当前<b>是否真的允许提交</b>（命令诊断用）。
+     *
+     * <p>阶段 3 起这不是一个常量，而是三条真实条件的合取：
+     * 没有活动单、产物缓冲区为空、本轮恢复已完成。三者任一不成立就是「不能提交」。</p>
+     *
+     * <p><b>为什么把「恢复已完成」也算进来</b>：它正是 {@code CraftSubmitGate}
+     * 的第 ⑥ 条前置 —— 诊断显示的条件必须与真实判定同源，否则会出现
+     * 「inspect 说门禁开着、实际却不提交」这种最难排查的状态。</p>
      */
     public boolean isSubmitGateOpen() {
-        // 直接问注册表会更好，但那是一个 private static final 常量。
-        // 这里用「是否能接受提交」的语义间接回答：门禁关着时它恒为 false。
-        // 注意：已有活动单时也为 false，所以本方法只在**没有活动单**时才严格等价于门禁状态。
-        // inspect 会同时显示活动单，两者合起来语义完整。
-        //
-        // 【为什么传 ingestBufferEmpty=true】本方法回答的是「门禁开关这个状态」，
-        // 不该被「缓冲区恰好非空」干扰 —— 那会让 inspect 在两种无关原因下都显示「关闭」，
-        // 排查时就分不清到底是门禁关了还是缓冲区满了。
-        return this.craftTickets.canAcceptSubmission(true);
+        return this.craftTickets.canAcceptSubmission(this.ingestBuffer.isEmpty())
+                && this.craftTickets.isRecoveryCompleted();
+    }
+
+    /**
+     * 门禁未开的具体原因（命令诊断用）；全开时返回「已开启」。
+     *
+     * <p>把三条条件分别报出来：只说「关闭」会让玩家去猜，而这三条的修复动作
+     * 完全不同（等回调 / 等缓冲区转存 / 等网格恢复）。</p>
+     */
+    public String submitGateStatus() {
+        var reasons = new java.util.ArrayList<String>();
+        if (this.craftTickets.hasActiveTicket()) {
+            reasons.add("已有活动合成单");
+        }
+        if (!this.ingestBuffer.isEmpty()) {
+            reasons.add("产物缓冲区非空（" + this.ingestBuffer.describe() + "）");
+        }
+        if (!this.craftTickets.isRecoveryCompleted()) {
+            reasons.add("本轮恢复未完成");
+        }
+        return reasons.isEmpty() ? "开启" : "关闭（" + String.join(" / ", reasons) + "）";
     }
 
     /**
@@ -452,6 +511,36 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      */
     @Nullable
     private int[] legacyLevels;
+
+    // ---- 结晶返还与编织进度（账本四件套 + 一个运行期退避）---------------------------------
+    //
+    // 这四个字段是**同一个账本的四列**，落盘时整块写进 NBT_PROGRESSION 那个复合键。
+    // 之所以拆成四个 Java 字段而不是一直持有 CoreProgression 实例：
+    // BE 的字段是「当前真值」，而 CoreProgression 是不可变的中间层 —— 每 tick 构造、
+    // 算完再写回。持有实例会让「谁来 set」变成两处真相。
+
+    /** 结晶返还是否已永久解锁（首次实际联系度 ≥ 10% 后置真，永不回落）。 */
+    private boolean crystalReturnUnlocked;
+
+    /** 「百分之一颗」的余数，{@code [0, 99]}；只在 {@link CoreProgression#withSettlement} 里推进。 */
+    private int crystalResidueHundredths;
+
+    /** 已发出但还没进 ME / 还没被玩家领取的结晶数（恒 {@code >= 0}，饱和到 long 上界）。 */
+    private long pendingCrystals;
+
+    /** 已投入虚境编织环的结晶数（满进度门槛见 {@link VoidCoreConfig#weavingFullProgressCost()}）。 */
+    private int weavingInvested;
+
+    /**
+     * 下一次尝试把待入库结晶写进 ME 的 game time。
+     *
+     * <p><b>不落盘</b>：它是纯粹的运行期事实（「我上次打网络是什么时候失败了」）。
+     * 落盘会在重启后让核心白等最多一秒才能入库，而那一秒没有任何语义。</p>
+     *
+     * <p>退避是 20 tick（1 秒）：每 tick 都去撞一个已知装满/离线的网络，
+     * 只会把热路径变成 20 次/秒的无效查询。</p>
+     */
+    private long nextCrystalInsertTick;
 
     // ---- 只用于显示/同步的派生值（每 tick 刷新，不单独存档）--------------------------------
     private double lastAePerTick;
@@ -694,21 +783,21 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 若 D 环编译失败于空参 setFlags()，删除该调用即可（默认即无 flag），行为不变。
         getMainNode().setIdlePowerUsage(0.0D).setFlags();
 
-        // ---- 阶段 2A：注册 AE2 合成请求方 ----
+        // ---- 阶段 2A / 3：注册 AE2 合成请求方 ----
         //
         // 【时机是硬约束，不能挪到 onReady()】
         // ManagedGridNode#addService 在 create() 之后调用会抛 IllegalStateException
         // （ManagedGridNode.java:316-332 的 getInitData() 检查），而 create() 发生在
         // 基类 AENetworkedBlockEntity#onReady() 里。所以只能在这里 —— 构造器末尾。
         //
-        // 三个 Supplier 都指向本对象的实例方法，此时 levels / craftTickets 等字段
-        // 已初始化完毕，可以安全读取。
+        // 【阶段 3：全部外部事实收进 CraftEnvironment】
+        // 复核（CraftSubmitGate）需要的每个事实都对应 CraftEnvironment 的一个方法，
+        // 于是 requester 不必认识本 BE 的任何细节。那些方法都必须在**调用时**
+        // 读当下的值（不能缓存），所以这里传的是一个只持有 this 的无状态对象。
         this.craftingRequester = new dev.voidcore.upgrade.queue.craft.CoreCraftingRequester(
                 this.craftTickets,
                 this.ingestBuffer,
-                () -> getMainNode().getGrid(),
-                () -> appeng.api.networking.security.IActionSource.ofMachine(this),
-                this::getActionableNode,
+                new PowerCoreCraftEnvironment(this),
                 // 合成单到终局 → 队列侧收尾。
                 //
                 // 这是「执行中删除保护」的第二段：玩家删一个正在合成的项时只能标记
@@ -968,8 +1057,125 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 「现在算不算生效」。</p>
      */
     private List<FactorContribution> activeModuleContributions() {
+        // 编织加成按「已投入 / 满额」线性折算（曲线在 CrystalReturn.weavingBonusRatio 里，
+        // 这里只负责把三个实时事实凑齐）。
+        //
+        // 【为什么拆环不丢进度】weavingInvested 存在 BE 里、跟着 progression 走，
+        // 与「环此刻是否成型」无关。所以拆掉几块 → 本 Boolean 变假、加成暂停，
+        // 但存量原样保留；重搭回去，同一个数立刻恢复满额加成，玩家不需要重新投一遍结晶。
         return ModifierCollector.moduleContributions(
-                this.sphereCheck.formed(), this.ringCheck.formed());
+                this.sphereCheck.formed(), this.ringCheck.formed(),
+                this.weavingRingCheck.formed(),
+                CrystalReturn.weavingBonusRatio(this.weavingInvested, weavingTarget(),
+                        VoidCoreConfig.weavingContactBonus()));
+    }
+
+    // ---- 编织和结晶读数 ------------------------------------------------------------------
+
+    /** 已投入虚境编织环的结晶数。 */
+    public int weavingInvested() {
+        return this.weavingInvested;
+    }
+
+    /**
+     * 编织环满进度所需的结晶总数。
+     *
+     * <p><b>恒为配置值</b>：本方法只在<b>服务端 BE</b> 上被调用（界面走的是
+     * {@code CoreStatus} 的同步槽，离线/未同步时那个槽是 0，语义是「不知道」而不是「已满」）。
+     * 所以这里不做「离线返回 0」的伪装 —— 那会让本类自己也不可信。</p>
+     */
+    public int weavingTarget() {
+        return VoidCoreConfig.weavingFullProgressCost();
+    }
+
+    /**
+     * 当前适用的结晶返还率（百分比整数）：0 = 未解锁，1 = 常态，10 = <b>物质转换环</b>成型。
+     *
+     * <p>直接由「解锁位 + 物质转换环是否成型」现算，不缓存 —— 拆环/重搭的同一 tick 就生效。</p>
+     *
+     * <p><b>为什么是物质转换环而不是虚境编织环</b>：编织环的产出是联系度加成与过载开关
+     * （见 {@link #activeModuleContributions()} 与 {@code CoreMath.tick} 的过载入参），
+     * 它<b>不</b>参与返还率。曾有一版把这里接到编织环上，结果是「拆掉编织环，返还率跟着掉」
+     * —— 而玩家拆编织环时并不会预期自己的返还账本被动。</p>
+     *
+     * <p><b>为什么还要与球体相与</b>：球体是环的前提（{@link #ringCheck} 在球体未成型/失载时
+     * 会被写成 {@link FormationState#NEEDS_SPHERE}），正常情况下两者同步；把它们显式相与，
+     * 是为了让「球体没了还能按环拿加成」这种状态在表达式层面就不可能成立。</p>
+     */
+    public int crystalReturnPercent() {
+        return CrystalReturn.returnPercent(this.crystalReturnUnlocked,
+                this.sphereCheck.formed() && this.ringCheck.formed());
+    }
+
+    /** 待入库 / 待领取的结晶数。 */
+    public long pendingCrystals() {
+        return this.pendingCrystals;
+    }
+
+    /**
+     * 扣减待入库结晶（玩家从状态页领取时用）。
+     *
+     * @param amount 想扣的数量（{@code <= 0} 直接返回 0）
+     * @return <b>实际扣减量</b>（不会超过当前待入库量）
+     */
+    public int consumePendingCrystals(int amount) {
+        if (amount <= 0) {
+            return 0;
+        }
+        // 先夹再扣：amount 是 int 而 pending 是 long，直接相减在 pending 很大时会绕。
+        int taken = (int) Math.min((long) amount, this.pendingCrystals);
+        if (taken <= 0) {
+            return 0;
+        }
+        this.pendingCrystals -= taken;
+        setChanged();
+        return taken;
+    }
+
+    /**
+     * 把玩家手里（或指定栈里）的结晶投入编织环。
+     *
+     * <p><b>按「还缺多少」封顶</b>：玩家拿 64 个右键、而只差 3 个时，只扣 3 个，
+     * 其余留在手里。这样既不会因为一次点击吞掉一整栈，也不需要玩家自己数着投。</p>
+     *
+     * <p>未成型 / 已满额 / 旁观 / 客户端 / 空栈 / <b>不是虚空结晶</b>时<b>一格都不扣</b>并返回 0。
+     * 权限（{@code mayInteract}）由方块层判 —— BE 只认「成型 + 未满 + 不是旁观者」，
+     * 因为权限是「这块地归不归你」的问题，与账本无关。</p>
+     *
+     * @return 实际投入（并从 {@code held} 里扣掉）的数量；0 = 什么都没发生
+     */
+    public int investWeavingCrystals(ItemStack held, @Nullable Player player) {
+        if (held == null || held.isEmpty()) {
+            return 0;
+        }
+        // 只收虚空结晶本体：别的物品（含玩家手里的工具、方块）一律不扣。
+        // 判据放在「余量算 want」之前，这样预览与实际扣款走的是同一个物品身份。
+        if (!held.is(ModItems.VOID_CORE.get())) {
+            return 0;
+        }
+        if (this.level == null || this.level.isClientSide()) {
+            return 0;   // 客户端只挥手，账本只在服务端动
+        }
+        if (player != null && player.isSpectator()) {
+            return 0;   // 旁观者不参与任何消耗
+        }
+        if (!this.weavingRingCheck.formed()) {
+            return 0;   // 环没搭好：投入会变成「存进一个不存在的进度条」
+        }
+        // 一次性算出「想投多少」，往后的预览与扣款都用这同一个数，
+        // 不再各自去读一遍配置/当前进度 —— 两次读取之间配置被 /reload 改掉，
+        // 会出现「预览说投 5 个、实际只扣 3 个」的分叉。
+        int want = Math.min(held.getCount(),
+                CrystalReturn.remainingToInvest(this.weavingInvested, weavingTarget()));
+        if (want <= 0) {
+            return 0;   // 已满额（或目标为 0）
+        }
+        held.shrink(want);
+        // 直接 += want：want 已由 remainingToInvest 夹到「还差多少」，不会越过目标值，
+        // 所以这里不需要再夹一次（再夹一遍等于把同一个边界判两遍，迟早只改一处）。
+        this.weavingInvested += want;
+        setChanged();
+        return want;
     }
 
     /**
@@ -1458,6 +1664,33 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     }
 
     /**
+     * 支付主体（所有者玩家的在线实体）；所有者不在线 / 无主时返回 {@code null}。
+     *
+     * <p><b>为什么给合成层开这个入口</b>：合成下单与提交复核都必须用
+     * {@code Payments.planForMe} 那条<b>权威</b>的 ME 侧缺口口径（它同时包含
+     * 「所有者在线 / 网格存在 / 有权访问」三条前置）。而那条路径需要
+     * {@code Player} 实例，本方法就是它的唯一来源 —— 与 {@code tickUpgradeQueue}
+     * 用的是同一个 {@link #resolveOwnerPlayer()}，因此两边看到的是同一个人。</p>
+     *
+     * <p>命名带 {@code ForCraft} 后缀：它是给合成复核用的窄入口，
+     * 不是「获取支付玩家」的通用 API（那会让别处也去缓存这个值）。</p>
+     */
+    @Nullable
+    public Player resolveOwnerPlayerForCraft() {
+        return resolveOwnerPlayer();
+    }
+
+    /**
+     * 裸名键的等级表（供构造 {@code CoreQueueContext}）。
+     *
+     * <p>与 {@code tickUpgradeQueue} / {@code planQueueForDiagnostics} 用的是
+     * 同一个 {@link #stringKeyedLevels()}，因此合成复核看到的等级与调度器一致。</p>
+     */
+    public java.util.Map<String, Integer> bareLevelsForQueue() {
+        return stringKeyedLevels();
+    }
+
+    /**
      * 这个节点是否已被购买（供队列操作做「已购买不入队」的前置判断）。
      *
      * <p>与 {@code NodeIds.isUnlocked(levels, id)} 等价，抽出来只是为了让网络层
@@ -1497,19 +1730,49 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         if (nodeId == null || nodeId.isBlank()) {
             return QueueRemoveResult.NOT_PRESENT;
         }
+        // ---- 阶段 3：先作废「为这一项进行中的异步计算」 ----
+        //
+        // 【为什么必须在判定活动单之前】计算期间 AE2 那边还没有单，所以
+        // activeTicketFor 查不到任何东西 —— 若不作废，那个后台 Future 完成之后
+        // 仍会在复核里通过「队列项还在」以外的条件（因为它真的算完了），
+        // 然后为一条已经被删掉的意图下单。这是异步计算引入的最大风险点。
+        //
+        // 作废是「让结果过期」而不是「取消计算」：见
+        // CoreCraftingRequester#abandonPendingCalculation 的说明。
+        this.craftingRequester.abandonPendingCalculationFor(nodeId);
+
         // ---- 活动任务保护（判定依据是 occupiesSlot，不是状态名）----
         //
         // 只判「正在合成」会漏掉 CANCEL_REQUESTED / UNKNOWN / ORPHANED 三种占槽状态，
         // 而那三种恰恰都不能直接删（材料可能还没退、任务可能还在 AE2 那边跑）。
         var activeForNode = this.craftTickets.activeTicketFor(nodeId);
         if (activeForNode != null) {
+            // 【顺序是硬要求：先标记，再通知 AE2】
+            //
+            // 标记必须先落地：终局回调（jobStateChange → onCraftTicketTerminal）可能在
+            // cancelActiveCraft 的调用栈里同步到达（AE2 的取消路径存在这种同步完成）。
+            // 若那时 pendingRemoval 还没写上，回调会看到「这一项没人要求删除」而直接返回 ——
+            // 队列项就永远停在一个已经结束的单上，玩家删不掉、也没有任何提示。
             this.upgradeQueue.markPendingRemoval(nodeId);
+            // 队列内容变了（多了待移除标记），必须落盘/可观测：面板靠它显示「取消中」。
+            setChanged();
             VoidCore.LOGGER.debug(
-                    "[voidcore] 队列项 {} 正在合成（{}），已标记待移除",
+                    "[voidcore] 队列项 {} 正在合成（{}），已标记待移除并发出取消请求",
                     nodeId, activeForNode.state());
+
+            // 标记落地之后才通知 AE2 取消。两段式：这里只发请求，
+            // 活动槽要等 AE2 的权威回调（jobStateChange）才释放。
+            // 不动 registry 状态、不假设退款已到 —— 那些都由回调路径负责。
+            this.craftingRequester.cancelActiveCraft(activeForNode.craftId());
             return QueueRemoveResult.MARKED_PENDING;
         }
         boolean removed = this.upgradeQueue.removeByPlayer(nodeId);
+        if (removed) {
+            // 这一项彻底没了：它的失败退避记录也就没有意义了，顺手清掉 ——
+            // 不清的话，玩家删掉再加回来时第一次失败就会带上旧计数
+            // （表现为「刚加的项立刻要等 30 秒」）。
+            this.craftingRequester.retryThrottle().clearNode(nodeId);
+        }
         return removed ? QueueRemoveResult.REMOVED : QueueRemoveResult.NOT_PRESENT;
     }
 
@@ -1610,7 +1873,14 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
                 entries, plan, active, this.upgradeQueue.pendingRemoval(),
                 probesDone, probesRequired);
 
-        String action = dev.voidcore.upgrade.net.QueueWireMapper.describeAction(plan);
+        // 本轮动作的文案：把「后台正在算一棵配方树」这个 planner 看不见的事实一并传进去。
+        //
+        // 【为什么必须传】计算期间 activeCraft() 仍为 null（AE2 那边还没有单），
+        // 于是 planner 每轮都会产出 Craft(同一个缺口)，而实际什么都没发起。
+        // 面板照 plan 显示「发起合成 16x 铁锭」会让玩家以为已经下单 ——
+        // 而真正的状态是「后台计算中」。这句文案因此优先于 plan.action()。
+        String action = dev.voidcore.upgrade.net.QueueWireMapper.describeAction(
+                plan, this.craftingRequester.pendingCalculationInfo());
         String pause = dev.voidcore.upgrade.net.QueueWireMapper.describePause(currentPauseCause());
 
         return dev.voidcore.upgrade.net.UpgradeTreeSyncPayload.of(
@@ -1721,6 +1991,20 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 本方法是幂等的：网络离线时直接返回、不扣账；部分插入时只扣成功的部分。
         // 因此每 tick 调用的代价可控，且不会重复产生物品。
         this.craftingRequester.flushIngestBuffer();
+
+        // ---- 阶段 3：推进进行中的合成计算 ----
+        //
+        // 【为什么每 tick 都要调，而不是只在 20 tick 的心跳里】
+        // beginCraftingCalculation 的 Future 在 AE2 的后台线程池里完成，
+        // 完成时刻与我们无关。若只在 20 tick 的心跳里轮询，平均会多等 10 tick
+        // （0.5 秒）才提交 —— 而玩家在这半秒里看到的是「算完了但没动静」。
+        // 本方法在没有进行中计算时只做一次 null 判断就返回，代价可以忽略。
+        //
+        // 【为什么必须在 submitJob 之前判「世界还在」】
+        // 那一判在 CraftSubmitGate 里。这里只负责「什么时候看」。
+        if (this.craftingRequester.tickCrafting()) {
+            setChanged();
+        }
 
         // ---- 阶段 2B-C：孤儿诊断（唯一会产生 ORPHANED 的地方）----
         //
@@ -1852,11 +2136,14 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         double consumed = fromInput + fromFluid + fromChemical + fromAe;
 
         // Context 已带运行期状态（contact / ema / decay 进度），直接用。
-        // 过载开关取<b>真实</b>的编织环成型状态：只有虚境编织环整环成立时才允许联系度
-        // 越过当前饱和点。这里读的是本 tick 刚刷新的结构结论（tickStructure 在本方法
-        // 之前调用），所以环成型/失去成型的同一 tick 就能生效，不会多一拍延迟。
+        //
+        // 过载开关 = 编织环成型 **且** 已投满额（2026-12-07 需求变更）。
+        // 只成型不算：成形只说明「结构搭对了」，满额才说明「玩家真的喂满了这台机器」。
+        // 供料仍须足够 —— effectiveQ 与带宽、contact.qReference 那条曲线一个字都没动，
+        // 超限数值与发电曲线依旧分开核算（过载只抬「允许到达的上限」，不是白送产能）。
         CoreMath.Result out = CoreMath.tick(ctx, consumed, this.level.getGameTime(),
-                this.weavingRingCheck.formed());
+                this.weavingRingCheck.formed()
+                        && CrystalReturn.isWeavingComplete(this.weavingInvested, weavingTarget()));
 
         double prevContact = this.contact;
 
@@ -1875,6 +2162,22 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         this.contactDecayFrom = out.decayFromContact();
         this.lastTargetContact = out.targetContact();
 
+        // 更新实际联系度后结算，本批吞噬也计入刚解锁的里程碑奖励。
+        if (!this.crystalReturnUnlocked && CrystalReturn.unlockedAt(this.contact)) {
+            this.crystalReturnUnlocked = true;
+            setChanged();
+        }
+        if (this.crystalReturnUnlocked && consumed > 0.0D) {
+            CoreProgression before = new CoreProgression(this.crystalReturnUnlocked,
+                    this.crystalResidueHundredths, this.pendingCrystals, this.weavingInvested);
+            CoreProgression settled = before.withSettlement((long) consumed,
+                    this.crystalReturnPercent());
+            this.crystalResidueHundredths = settled.residueHundredths();
+            this.pendingCrystals = settled.pendingCrystals();
+        }
+        // ③ 把攒下的结晶推向 ME（唯一写网络的地方，自带退避）。
+        flushPendingCrystals(now);
+
         // ---- 第 10 步：输出（§5.6 / §5.7 / FE_OUTPUT_DESIGN §5.1 互斥矩阵）----
         // 不变式 1（单一能量源）：`ae` 是 CoreMath 给出的唯一产能量，本 tick **只流向一个出口**。
         // 三个分支互斥且穷尽，任何时刻都不存在「AE 出一份 + FE 又攒一份」。
@@ -1883,6 +2186,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         if (hasCompatCard()) {
             // 分支 A：插卡 → FE 出口，AE 出口**关闭**（AD-4 切换语义，不是并行）。
             // 插卡时无论有没有网格都走这里（AD-2「独立工作」）。
+            // 2026-12-07：**先尝试直存进 ME 网络**，剩下的才进本地缓冲（见 accumulateFe）。
             accumulateFe(ae);
             // 注意：此分支绝不调用 injectPower —— 那才是造电。
         } else {
@@ -1925,40 +2229,85 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     }
 
     /**
-     * 分支 A：把本 tick 的 {@code ae} 换算成 FE 存入缓冲（FE_OUTPUT_DESIGN §5.1）。
+     * 把待入库的结晶写进 ME 网络（<b>本类唯一写物品库存的地方</b>）。
      *
-     * <p><b>这是本 tick 该能量的唯一去向</b>：调用本方法的分支里绝不会同时调
-     * {@code injectPower}，所以不存在双重记账。</p>
+     * <h2>按「实际接受量」扣减，而不是「以为会接受多少」</h2>
+     * <p>{@code insert} 返回网络真正收下的数量。用实测值扣账，满盘 / 离线 / 权限拒绝时
+     * 结晶就<b>原样留在核心里</b>，等下一轮再试 —— 玩家不会因为「网络当时恰好满了」而永久丢货。
+     * 反过来若按请求量扣，一次满盘就等于静默销毁了那批结晶。</p>
      *
-     * <p>缓冲满时的溢出计 {@code wasteAccum}（与 AE 侧「网络吃不下」同一套统计口径，
-     * GUI 可显示）。注意累加的必须是**真正装进去的差额**，不能用
-     * {@code feGain - (cap - oldStored)} 反推：后者在 {@code cap == 0} 或浮点边界上会给出负数。</p>
+     * <h2>退避到 1 秒</h2>
+     * <p>失败时把下一次尝试推到 {@code now + 20t}。没有这个退避，一个**装满的**网络会让核心
+     * 每 tick 都做一次 ME 插入查询（20 次/秒），而那 19 次注定失败 —— 纯热路径浪费，
+     * 且在网络大型化后会明显拖慢服务端。成功后同样退避一秒：结晶不是急件，
+     * 一秒的粒度玩家感知不到，而每 tick 都撞一次网络没有必要。</p>
+     *
+     * @param now 本 tick 的 game time
+     */
+    private void flushPendingCrystals(long now) {
+        // 热路径第一道闸：绝大多数核心绝大多数时刻没有待入库的结晶。
+        if (this.pendingCrystals <= 0L) {
+            return;
+        }
+        if (now < this.nextCrystalInsertTick) {
+            return;   // 上一次失败，还在退避窗口里
+        }
+        if (!this.crystalReturnUnlocked) {
+            // 兜底：未解锁时 pending 恒为 0，正常走不到这里。
+            // 但若存档被手改（pending 有值而 unlocked 为假），这一条保证不会把
+            // 「本不该存在的结晶」写进玩家网络 —— 宁可留在这颗核心里等审计。
+            return;
+        }
+        long accepted = MeItemRouting.insert(getMainNode().getGrid(), this,
+                ModItems.VOID_CORE.get(), this.pendingCrystals);
+        if (accepted > 0L) {
+            this.pendingCrystals = CrystalReturn.settleInsert(this.pendingCrystals, accepted);
+            setChanged();
+        }
+        // 成功也退避一秒：避免每 tick 都撞一次网络（见方法注释）。
+        this.nextCrystalInsertTick = now + TICKS_PER_SECOND;
+    }
+
+    /**
+     * 分支 A：本 tick 的 {@code ae} 换算成 FE 后，<b>先尝试直存进当前 ME 网络</b>，
+     * 没被接受的部分才进本地缓冲。
+     *
+     * <p>要约量 = {@code floor(既有精确缓冲 + 本 tick 新发)}：缓冲里的存量无条件计入，
+     * 所以零发电的 tick 也会把上一轮攒下的电推出去，本地容量配成 0 时同样能直存。
+     * 记账规则全在纯 JDK 的 {@link FeRouting#settle} 里（可离线测试），
+     * 本方法只负责「读配置 → 调服务 → 写字段 → 记浪费」。</p>
+     *
+     * <p>小数不丢：要约只取整数部分，{@code feStored} 仍是 {@code double}，残渣留到下次凑整。
+     * 拔卡不清空：拔卡后本方法根本不会被调用（分支互斥），旧缓冲自然停止被推送。
+     * 只有「网络拒绝 + 本地缓冲也放不下」的新发电量计浪费；无 FE 存储元件
+     * （没装 Applied Flux）时网络接受量恒为 0，退化成纯本地缓冲，不会把电算成浪费。</p>
      *
      * @param ae 本 tick 的产能量（AE 单位，{@code >= 0}）
      */
     private void accumulateFe(double ae) {
-        if (!(ae > 0.0D)) {
-            return; // 含 NaN 防护：!(ae > 0) 同时挡掉 NaN 与负值
-        }
         double fePerAe = VoidCoreConfig.fePerAe();
-        if (!(fePerAe > 0.0D)) {
-            return; // 配置被改成 0 或非法：本 tick 不产出 FE，也不记账（不当作浪费）
-        }
-        double feGain = ae * fePerAe;
-        if (!(feGain > 0.0D) || Double.isInfinite(feGain)) {
-            return;
+        // 配置非法（0 / 负 / NaN）时不产出 FE，也不记账 —— 与旧实现同口径。
+        double feGain = (ae > 0.0D && fePerAe > 0.0D) ? ae * fePerAe : 0.0D;
+        if (Double.isInfinite(feGain) || feGain < 0.0D) {
+            feGain = 0.0D;
         }
 
-        double capacity = Math.max(0.0D, (double) VoidCoreConfig.feBufferCapacity());
-        double free = Math.max(0.0D, capacity - this.feStored);
-        double accepted = Math.min(feGain, free);
-        if (accepted > 0.0D) {
-            this.feStored += accepted;
+        // 要约量 = floor(既有精确缓冲 + 本 tick 新发)：零发电的 tick 也会把存量推出去。
+        long offered = FeRouting.offered(this.feStored, feGain);
+        long accepted = 0L;
+        if (offered > 0L && this.level != null) {
+            // 只有插卡时才会走到本方法，所以网格存在与否只影响「能不能直存」。
+            // registryAccess() 用于给可选的 FE 频道解码 key（HolderLookup.Provider）。
+            accepted = MeFeRouting.insert(getMainNode().getGrid(), this,
+                    this.level.registryAccess(), offered);
         }
-        // 缓冲满的溢出 = 本可以产出但没地方放的那部分（不计入 AE 侧，两边互斥）。
-        double overflow = feGain - accepted;
-        if (overflow > 0.0D) {
-            this.wasteAccum += overflow;
+
+        FeRouting.Result result = FeRouting.settle(
+                this.feStored, feGain, accepted, Math.max(0, VoidCoreConfig.feBufferCapacity()));
+        this.feStored = result.bufferedAfter();
+        if (result.wasted() > 0.0D) {
+            // 缓冲满 + 网络不收 = 真的浪费（与 AE 侧「网络吃不下」同一套统计口径）。
+            this.wasteAccum += result.wasted();
         }
     }
 
@@ -1989,12 +2338,36 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * @return 实际吃进的喂食当量（{@code 0 <= 返回值 <= max(0, budget)}）
      */
     private int consumeFromInputSlot(int budget) {
-        if (budget <= 0) {
-            return 0; // 吞吐 < 1 时本 tick 一个都不吞（也保证下面的 min 不会拿到 0/负数）
-        }
         ItemStack inSlot = this.inputHandler.getStackInSlot(0);
         if (inSlot.isEmpty()) {
             return 0;
+        }
+        // ---- 【防「把自己返还的结晶烧掉」】结晶不是燃料，先把它转进待入库账本 ----
+        //
+        // 【为什么会出现在这里】玩家可能手动把结晶丢进输入槽（或管道误接），
+        // 而槽的谓词只挡兼容卡。若照普通燃料结算，结晶会被虚空吞掉 ——
+        // 玩家攒的返还凭空消失，且没有任何日志。
+        //
+        // 【为什么是「整栈转入 pending」而不是直接退还/掉落】
+        // 这块槽是没有 GUI 入口的漏斗口（对外只进不出），一旦东西卡在里面，
+        // 玩家既拿不回来也看不见。转进 pending 等于给它留了两条正经出口：
+        // 状态页的领取按钮，以及自动入库 ME。转完返回 0 —— 本 tick 不结算任何当量，
+        // 因为结晶本来就不该产生能量（它不是燃料）。
+        //
+        // 【按实际取出量记账】extractItem 可能少于请求（实现差异 / 并发），
+        // 所以先取出、用返回值累加，绝不拿槽里的 count 直接加 —— 那会凭空多给结晶。
+        if (inSlot.is(ModItems.VOID_CORE.get())) {
+            int count = inSlot.getCount();
+            ItemStack taken = this.inputHandler.extractItem(0, count, false);
+            int actual = taken.getCount();
+            if (actual > 0) {
+                this.pendingCrystals = saturatingAdd(this.pendingCrystals, actual);
+                setChanged();
+            }
+            return 0;
+        }
+        if (budget <= 0) {
+            return 0; // 吞吐 < 1 时本 tick 一个都不吞（也保证下面的 min 不会拿到 0/负数）
         }
         // 每 1 个这种物品要付多少当量额度（富矿 > 普通）。用 double 只是为了复用常量精度，
         // 下面一律向下取整，宁可少吃不许多吃。
@@ -2050,6 +2423,24 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      */
     private static double richMultiplier(ItemStack stack) {
         return stack.is(RICH_FUEL) ? RICH_FUEL_MULTIPLIER : 1.0D;
+    }
+
+    /**
+     * 结晶数的饱和加法：溢出时夹到 {@link Long#MAX_VALUE}，绝不回绕成负数。
+     *
+     * <p>与 {@link CoreProgression} 里那份同语义。这里单独留一份是因为
+     * 「把输入槽里的结晶挪进 pending」这条路不经过 record（它没有结算语义，
+     * 只是搬运），而让 BE 为此构造一个 record 反而绕。</p>
+     */
+    private static long saturatingAdd(long pending, long delta) {
+        if (delta <= 0L) {
+            return pending;
+        }
+        try {
+            return Math.addExact(pending, delta);
+        } catch (ArithmeticException overflow) {
+            return Long.MAX_VALUE;
+        }
     }
 
     /**
@@ -2193,6 +2584,10 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 4. 先取一份快照再遍历：MODULATE 会改网络内层 map，边迭代边改不安全。
         KeyCounter available = storage.getAvailableStacks();
         List<AEKey> keys = new ArrayList<>(available.keySet());
+        // 【防「自己刚返还的结晶被自己吞掉」】见下面循环里的判据。
+        // 用 key 的 equals 判定（AEItemKey#equals 就是 AE2 自己的同一性口径），
+        // 而不是自己去比 Item 引用 —— 后者要依赖 AEItemKey 的取 Item API。
+        AEItemKey crystalKey = AEItemKey.of(new ItemStack(ModItems.VOID_CORE.get()));
         int extracted = 0;
         for (AEKey key : keys) {
             int budgetLeft = remainingBudget - extracted;
@@ -2201,6 +2596,16 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             }
             // 只抽物品类型：流体 / 能量等非物品 key 不是本核心的燃料。
             if (!(key instanceof AEItemKey)) {
+                continue;
+            }
+            // ---- 【防「自己刚返还的结晶被自己吞掉」】----
+            // 结晶会经由 flushPendingCrystals 写进同一个网络。若这里也把它当燃料抽出来，
+            // 就会形成「发出 → 立刻吞掉 → 再发出」的永久循环：玩家永远看不到结晶落袋，
+            // 而网络流量与日志全是正常的。
+            //
+            // 用 key 的 equals 而不是「取 Item 再比引用」：AEItemKey 的同一性口径由 AE2 定义，
+            // 自己比 Item 在带组件的栈上会漏（结晶没有组件，但口径只该有一份）。
+            if (key.equals(crystalKey)) {
                 continue;
             }
             long availableNow = available.get(key);
@@ -2314,6 +2719,12 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             // （原先这里还挡 void_core_panel，该物品已按用户裁决废弃，判定随之删除。）
             return false;
         }
+        if (stack.is(ModItems.VOID_CORE.get())) {
+            // 虚空结晶是**返还货币，不是燃料**：它是核心自己吐出来的东西，
+            // 潜行右肩把它塞回燃料槽等于玩家亲手销毁自己的返还。
+            // 想投入编织环请对控制器右键（那条路不进燃料槽）。
+            return false;
+        }
 
         // 只塞 1 个：insertItem 返回放不下的余量，空 = 成功。
         ItemStack remainder = this.inputHandler.insertItem(0, stack.copyWithCount(1), false);
@@ -2404,10 +2815,47 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * <p>AE2 的 {@code AEBaseEntityBlock#onRemove} 在移除前调用 BE 的这个钩子，并把列表里的栈
      * 生成成掉落物；方块本体由 {@code data/voidcore/loot_table/blocks/power_core.json} 负责，
      * 所以这里**只**加卡，别再加方块本体（PLAN §10.3 U10：双掉时只保留一处）。</p>
+     *
+     * <h2>阶段 3：产物缓冲区里的东西也必须掉出来</h2>
+     * <p>{@link dev.voidcore.upgrade.queue.craft.CraftIngestBuffer} 里装的是
+     * <b>已经由 AE2 交付、但 ME 网络当时收不下</b>的合成产物。它与卡槽、输入槽的性质
+     * 完全一样：都是「玩家资产，暂存在这个方块里」。方块被拆时若不掉落，
+     * 那些物品就随 BE 一起被丢弃 —— 而且<b>没有任何日志</b>，因为
+     * {@code flushIngestBuffer} 再也不会被调用。</p>
+     *
+     * <p>更糟的是：缓冲区内容会随存档一起消失，而 {@code CraftTicket} 侧
+     * 可能已经记录「这一单 DONE」。于是玩家看到「升级没买到、材料也没了」，
+     * 且查不出原因。所以这里必须把它们**真的掉落成物品**。</p>
+     *
+     * <h2>顺序：先掉落，后清空</h2>
+     * <p>与上面三个槽一致 —— 先 {@code copy()} 进 drops，再清空内部。
+     * 反过来的话，一次 {@code setStackInSlot(EMPTY)} 触发的连带逻辑
+     * （{@code onContentsChanged} 等）会让物品在「已经掉出去」和「还在账上」
+     * 之间出现一个窗口。</p>
+     *
+     * <h2>无法解析的物品 id</h2>
+     * <p>缓冲区用字符串 id 存物品（零 MC 依赖的代价）。若某个 id 已经解析不出来
+     * （整合包换过），那件物品<b>确实救不回来</b> —— 记一条 ERROR 并计入
+     * {@code clear()}，绝不静默丢掉：「有一件东西没了」必须留下痕迹。</p>
      */
     @Override
     public void addAdditionalDrops(Level level, BlockPos pos, java.util.List<ItemStack> drops) {
         super.addAdditionalDrops(level, pos, drops);
+
+        // ---- ① 先收拾「合成侧」的两件在途状态 ----
+        //
+        // 【为什么必须在这里、且在掉落之前】
+        // 方块正在被拆：这一颗核心不会再收到 tick，{@code flushIngestBuffer} 也不会再跑。
+        // 若此刻还挂着一个后台计算或一张活跃 link，它们会随 BE 一起消失，
+        // 而 AE2 那边的 CPU 仍在按那张旧 link 扣料、投料 —— 投到一棵已经不存在的
+        // 请求方上，产物直接蒸发，且没有任何日志（因为 jobStateChange 也到不了了）。
+        //
+        // 顺序：先作废进行中的计算（它可能马上会提交），再取消已提交的单。
+        // 反过来说，chunk 卸载<b>不</b>走这里 —— 那时方块还在，重载后 AE2 会重新认领
+        // 已提交的单，必须继续保留（见 onChunkUnloaded 与 cancelCraftsOnDestruction 的说明）。
+        cancelCraftsOnDestruction();
+
+        // ---- ② 再掉落玩家资产（卡 / 燃料 / 奇点 / 产物缓冲区）----
         ItemStack card = this.cardHandler.getStackInSlot(0);
         if (!card.isEmpty()) {
             drops.add(card.copy());
@@ -2429,6 +2877,123 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             this.quantumSingularityHandler.setStackInSlot(0, ItemStack.EMPTY);
             drops.add(dropped);
         }
+        dropIngestBuffer(drops);
+    }
+
+    /**
+     * 方块真的被拆时收拾合成侧的状态：作废进行中的计算 + 取消当前活动单。
+     *
+     * <h2>为什么它必须是最先做的</h2>
+     * <p>{@link #addAdditionalDrops} 被调用时，这颗 BE 已经不会再 tick 了：
+     * {@code flushIngestBuffer} 不再跑、{@code jobStateChange} 若迟到也无处落地。
+     * 于是任何「活着时才有意义」的状态都必须在这里清掉，否则它会随着 BE 一起消失，
+     * 而外部世界（AE2 的 CPU、合成单存档）还保留着它的影子。</p>
+     *
+     * <h2>两件事、两个理由</h2>
+     * <ol>
+     *   <li><b>作废进行中的计算</b>：那个后台 Future 仍在算一棵配方树，而它算完之后
+     *       会走 {@code tickCrafting} → {@code submitJob}。方块都没了，那次提交
+     *       要么被 {@code CORE_GONE} 拒（白算），要么在竞态边缘真的提交成功 ——
+     *       后者会留下一张无人跟踪的合成（材料照扣、产物投给一个不存在的 requester）。
+     *       作废（清槽让 token 过期 + {@code cancel(true)}）把这条路彻底堵死。</li>
+     *   <li><b>取消当前活动单</b>：那张 link 还挂在 AE2 的 CPU 上，材料已被扣住。
+     *       不取消的话它会继续跑完并把产物投给已消失的 requester —— 产物直接丢失且无日志。
+     *       取消之后 CPU 会把中间产物 dump 回网络，材料账最终自己平掉。</li>
+     * </ol>
+     *
+     * <h2>为什么<b>不</b>在这里清 registry</h2>
+     * <p>活动槽的释放只由 AE2 的权威回调（{@code jobStateChange}）与人工确认两条路负责
+     * （见 {@code CraftTicketRegistry} 的裁决）。方块被拆之后那个回调可能到不了，
+     * 但那不是「我们应该自己伪造一个终局」的理由 —— 伪造会让「退款是否已到」
+     * 这个问题永远失去答案。这里只发取消请求，收尾交给 nexus。
+     * 落盘时 {@code saveToTag} 仍会把这张单写进存档，下次恢复时它会被如实读出，
+     * 由孤儿诊断流程接手。</p>
+     *
+     * <h2>与 chunk 卸载的分界</h2>
+     * <p>{@code onChunkUnloaded} / {@code setRemoved} <b>不</b>取消已提交的单：
+     * 区块卸载时方块依然存在，重载后 AE2 会通过 {@code getRequestedJobs} 重新认领那张 link
+     * （见 {@code CoreCraftingRequester#invalidateRecovery} 的说明）。
+     * 只有「真的被拆」才会走到本方法，所以本方法才是该放弃旧单的那一处。</p>
+     */
+    private void cancelCraftsOnDestruction() {
+        // ① 作废进行中的计算。它同时清槽（让迟到的结果 token 过期）与 cancel Future。
+        //    why 写清场景：这条日志是「为什么那次计算没了」的唯一线索。
+        this.craftingRequester.abandonPendingCalculation("核心方块被破坏");
+
+        // ② 取消活动单（两段式：这里只发请求，槽要等 AE2 的权威回调才释放）。
+        var active = this.craftTickets.activeTicket();
+        if (active == null) {
+            return;   // 绝大多数情况：没有单在跑
+        }
+        boolean requested = this.craftingRequester.cancelActiveCraft(active.craftId());
+        VoidCore.LOGGER.info(
+                "[voidcore] 核心被破坏，已请求取消活动合成单（craftId={}，{}，请求{}）",
+                active.craftId(), active.describe(),
+                requested ? "已发出" : "未发出（该单已非活动）");
+    }
+
+    /**
+     * 把产物缓冲区里的物品加入掉落列表并清空它。
+     *
+     * <p>抽成独立方法是为了让「破坏了就必须掉出来」这条规则有<b>一个</b>实现点，
+     * 也让它能在测试与诊断里被单独说明。调用点只有 {@link #addAdditionalDrops}。</p>
+     *
+     * @param drops 掉落列表（非 {@code null}）
+     */
+    private void dropIngestBuffer(java.util.List<ItemStack> drops) {
+        if (this.ingestBuffer.isEmpty()) {
+            return;   // 绝大多数情况：缓冲区是空的，零成本返回
+        }
+        for (var entry : this.ingestBuffer.snapshot()) {
+            net.minecraft.world.item.Item item = itemOf(entry.itemId());
+            if (item == null) {
+                // 解析不出来（物品被移除 / id 写错）：这件物品救不回来了。
+                // 记 ERROR 而不是静默丢弃 —— 玩家资产少了必须有痕迹。
+                VoidCore.LOGGER.error(
+                        "[voidcore] 核心被破坏时，产物缓冲区里的 {} x {} 无法解析成物品，"
+                                + "这部分已丢失（缓冲区 {}）",
+                        entry.amount(), entry.itemId(), this.ingestBuffer.describe());
+                continue;
+            }
+            // 按最大堆叠拆成多个 ItemStack：一条缓冲记录可能是 300 个物品，
+            // 直接 new ItemStack(item, 300) 会得到一个非法栈（>64），
+            // 而 Platform.spawnDrops 对非法栈的行为不确定（可能只掉一个）。
+            int maxStack = Math.max(1, new ItemStack(item).getMaxStackSize());
+            long remaining = entry.amount();
+            while (remaining > 0L) {
+                int chunk = (int) Math.min((long) maxStack, remaining);
+                drops.add(new ItemStack(item, chunk));
+                remaining -= chunk;
+            }
+            VoidCore.LOGGER.info("[voidcore] 核心被破坏，产物缓冲区里的 {} x {} 已加入掉落",
+                    entry.amount(), entry.itemId());
+        }
+        // 掉完再清空：清空之后 flushIngestBuffer 不再看到它们，
+        // 而它们已经在 drops 里等着被生成成实体。
+        this.ingestBuffer.clear();
+    }
+
+    /**
+     * 物品 id → {@code Item}；非法 id 或 {@code AIR} 返回 {@code null}。
+     *
+     * <p>与 {@code PowerCoreCraftEnvironment#itemKeyOf} 的口径一致：
+     * 空 id / 解析失败 / {@code AIR} 都不该被当成「能掉出来的物品」。</p>
+     */
+    @Nullable
+    private static net.minecraft.world.item.Item itemOf(String itemId) {
+        if (itemId == null || itemId.isBlank()) {
+            return null;
+        }
+        var rl = net.minecraft.resources.ResourceLocation.tryParse(itemId);
+        if (rl == null) {
+            return null;
+        }
+        net.minecraft.world.item.Item item =
+                net.minecraft.core.registries.BuiltInRegistries.ITEM.get(rl);
+        if (item == null || item == net.minecraft.world.item.Items.AIR) {
+            return null;
+        }
+        return item;
     }
 
     // ---- 存档（§7.2）----------------------------------------------------------------------
@@ -2476,6 +3041,22 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         }
         // M2-001-B：FE 缓冲改 double，必须用 putDouble。旧存档里的同键 INT 值在 loadTag 里升级。
         tag.putDouble(NBT_FE, this.feStored);
+
+        // ---- 结晶账本 ----
+        //
+        // 【只写一个复合键，且只在有非默认值时才写】
+        // ① 「一个复合键」是掉落表的硬依赖：copy_custom_data 的 op 按路径复制，
+        //    写成四个平铺键就得四条 op，以后加字段还得同步改 loot json；
+        // ② 「有非默认值才写」与上面「空槽不写键」同一风格：新核心零字节产生，
+        //    读档侧的「缺键 = 全默认」正好接住。
+        //
+        // 键名由 CoreProgression 的四个常量给出（unlocked / residue / pending / invested），
+        // 掉落表里的路径字符串必须与它们逐字一致 —— 合约测试在
+        // PowerCoreLootContractTest 里锁这条。
+        if (this.crystalReturnUnlocked || this.crystalResidueHundredths != 0
+                || this.pendingCrystals != 0L || this.weavingInvested != 0) {
+            tag.put(NBT_PROGRESSION, saveProgression());
+        }
 
         // M2-005：面配置已删除（固定「顶面进、四周出」）。这里**什么都不写**，
         // 旧存档里遗留的 "sides" 键在 loadTag 里被显式忽略（不再读取），
@@ -2568,6 +3149,18 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             }
         }
 
+        // ---- 结晶账本（必须在 this.contact 已被读完之后）----
+        //
+        CoreProgression loaded = readProgression(tag);
+        this.crystalResidueHundredths = loaded.residueHundredths();
+        this.pendingCrystals = loaded.pendingCrystals();
+        this.weavingInvested = loaded.weavingInvested();
+        // 已达门槛的旧核心在载入时解锁，结晶从下一批实际消耗开始结算。
+        this.crystalReturnUnlocked = loaded.unlocked() || CrystalReturn.unlockedAt(this.contact);
+
+        // nextCrystalInsertTick 不落盘：运行期事实，重载后立即允许尝试（0 = 现在就可以）。
+        this.nextCrystalInsertTick = 0L;
+
         // M2-005：旧存档里的 "sides" 键已被忽略 —— 面语义改成固定的「顶面进、四周出」，
         // 玩家不再配置，所以这个键读进来也没有去处。刻意**不删**旧键、也不报错：
         // 万一玩家降级回旧版本，旧代码仍能读到它（虽然值已无意义），不会崩。
@@ -2622,6 +3215,123 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         //
         // 代价是玩家可能发现「我删过的项又回来了」。但那最多是一次重复操作，
         // 而永久卡死的项是不可恢复的。两害相权，选择可重复操作的那一侧。
+    }
+
+    /**
+     * 把当前四个字段打包成 {@code progression} 复合键（唯一写入口）。
+     *
+     * <p>走 {@link CoreProgression} 的 {@code toMap()} 而不是手写四个 {@code put}：
+     * 存档键名与纯逻辑层用的是同一批常量，掉落表里那三条 op 的路径才有唯一来源。</p>
+     */
+    private CompoundTag saveProgression() {
+        CoreProgression current = new CoreProgression(this.crystalReturnUnlocked,
+                this.crystalResidueHundredths, this.pendingCrystals, this.weavingInvested);
+        Map<String, Long> map = current.toMap();
+        CompoundTag out = new CompoundTag();
+        // 用布尔/整数/long 的**原生类型**写，而不是统一写成 long：
+        // 这样 NBT 在游戏内调试器里可直接读，且 unlocked 是真正的 TAG_BYTE。
+        out.putBoolean(CoreProgression.KEY_UNLOCKED,
+                map.getOrDefault(CoreProgression.KEY_UNLOCKED, 0L) != 0L);
+        out.putInt(CoreProgression.KEY_RESIDUE,
+                toInt(map.getOrDefault(CoreProgression.KEY_RESIDUE, 0L)));
+        out.putLong(CoreProgression.KEY_PENDING,
+                map.getOrDefault(CoreProgression.KEY_PENDING, 0L));
+        out.putInt(CoreProgression.KEY_INVESTED,
+                toInt(map.getOrDefault(CoreProgression.KEY_INVESTED, 0L)));
+        return out;
+    }
+
+    /**
+     * 从存档 tag 里读 {@code progression} 复合键（缺键 / 类型不符 → 全默认）。
+     *
+     * <p>读的时候刻意**不在这里**做漂移的老档引导 —— 那一步需要 {@code this.contact}，
+     * 放在 {@code loadTag} 里紧挨着调用点，顺序才不会被人挪乱。</p>
+     */
+    private static CoreProgression readProgression(CompoundTag tag) {
+        if (tag == null || !tag.contains(NBT_PROGRESSION, Tag.TAG_COMPOUND)) {
+            return CoreProgression.initial();
+        }
+        return CoreProgression.fromMap(mapOfProgression(tag.getCompound(NBT_PROGRESSION)));
+    }
+
+    /** long → int 的夹取收窄（存档里的值可能被手改成越界）。 */
+    private static int toInt(long value) {
+        return (int) Math.max((long) Integer.MIN_VALUE, Math.min((long) Integer.MAX_VALUE, value));
+    }
+
+    /**
+     * 从<b>物品上</b>恢复账本与升级等级（放置核心时调用，见同一个包里的
+     * {@code PowerCoreBlock#setPlacedBy}）。
+     *
+     * <h2>只搬两样：progression + 等级</h2>
+     * <p>{@code progression} 是这台机器的「已发生历史」（解锁、余数、待领、编织进度），
+     * 等级是玩家花钱买的进度 —— 两者都是<b>没有别的载体</b>的东西：
+     * 卡槽 / 输入槽 / 奇点 / 产物缓冲区都由 {@code addAdditionalDrops} 掉成物品，
+     * AE 节点与队列归属由 AE2 自己的生命周期负责。这里搬它们等于凭空复制资产。</p>
+     *
+     * <h2>为什么这里<b>不</b>做「10% 老档引导」</h2>
+     * <p>物品上带着的 {@code unlocked} 就是权威：它是从同一台核心的整体账本复制下来的。
+     * 若这里再看 {@code this.contact}（新建方块时刻恒为 0），会把一个已解锁核心的
+     * 解锁位按「当前无联系度」判成假 —— 玩家会看到「拆了重放，返还率从 10% 掉回 0」。</p>
+     *
+     * @param progression 物品 {@code CUSTOM_DATA} 里的 {@code progression} 复合键（可为 {@code null}）
+     * @param levelsNew   物品里的 {@code upg2} 复合键（可为 {@code null}）
+     * @param legacyLevels 物品里的旧格式 {@code upg} int[]（可为 {@code null}，字节级保管）
+     */
+    public void restoreFromItem(@Nullable CompoundTag progression,
+                                @Nullable CompoundTag levelsNew,
+                                @Nullable int[] legacyLevels) {
+        boolean changed = false;
+
+        if (progression != null) {
+            // 覆盖当前值：这是同一台核心搬过来的权威账本，不是「与现有值取并集」。
+            CoreProgression restored = CoreProgression.fromMap(mapOfProgression(progression));
+            this.crystalReturnUnlocked = restored.unlocked();
+            this.crystalResidueHundredths = restored.residueHundredths();
+            this.pendingCrystals = restored.pendingCrystals();
+            this.weavingInvested = restored.weavingInvested();
+            changed = true;
+        }
+
+        if (levelsNew != null || legacyLevels != null) {
+            CompoundTag wrapper = new CompoundTag();
+            if (levelsNew != null) {
+                wrapper.put(dev.voidcore.logic.UpgradeLevelData.NBT_NEW, levelsNew);
+            }
+            if (legacyLevels != null) {
+                this.legacyLevels = legacyLevels.clone();
+                wrapper.putIntArray(NBT_LEVELS_LEGACY, this.legacyLevels);
+            }
+            this.levels = UpgradeLevels.load(wrapper);
+            changed = true;
+        }
+
+        if (changed) {
+            setChanged();
+        }
+    }
+
+    /**
+     * 物品 {@code CUSTOM_DATA} 里的 {@code progression} 复合键 → 纯逻辑层的 map。
+     *
+     * <p>与 {@link #readProgression} 同一套「存在才读」的口径，但入参是<b>已经取出来的</b>
+     * 内层 tag（物品上的那个），不是整个 BE 存档根。</p>
+     */
+    private static Map<String, Long> mapOfProgression(CompoundTag inner) {
+        Map<String, Long> map = new java.util.LinkedHashMap<>();
+        if (inner.contains(CoreProgression.KEY_UNLOCKED)) {
+            map.put(CoreProgression.KEY_UNLOCKED, inner.getBoolean(CoreProgression.KEY_UNLOCKED) ? 1L : 0L);
+        }
+        if (inner.contains(CoreProgression.KEY_RESIDUE)) {
+            map.put(CoreProgression.KEY_RESIDUE, (long) inner.getInt(CoreProgression.KEY_RESIDUE));
+        }
+        if (inner.contains(CoreProgression.KEY_PENDING)) {
+            map.put(CoreProgression.KEY_PENDING, inner.getLong(CoreProgression.KEY_PENDING));
+        }
+        if (inner.contains(CoreProgression.KEY_INVESTED)) {
+            map.put(CoreProgression.KEY_INVESTED, (long) inner.getInt(CoreProgression.KEY_INVESTED));
+        }
+        return map;
     }
 
     /**
@@ -2839,17 +3549,22 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     }
 
     /**
-     * 写入 FE 缓冲（仅供 {@link FeEnergyHandler#extractEnergy} 扣账用）。
+     * 写入 FE 缓冲（仅供 {@link FeEnergyHandler#extractEnergy} 与直存结账扣账用）。
      *
-     * <p>夹到 {@code [0, feBufferCapacity]}：不信任调用方传入的数值，防止 NaN/负数破坏核算。
-     * <b>不要</b>在拔卡时调它清零（不变式 3）。</p>
+     * <p><b>为什么不再夹到 {@code feBufferCapacity}</b>：容量是「还能不能再进」的门槛，
+     * 不是「账上最多能有多少」的上限。玩家把 {@code economy.feBufferCapacity} 改小之后，
+     * 缓冲里合法存在高于新上限的<b>遗留存量</b>；若在这里夹掉，
+     * 下一次任何提取（哪怕只抽 1 FE）都会把超出部分静默没收 —— 玩家看到的是「调小配置就丢电」。
+     * 遗留存量应当仍然可被邻居抽走、也可被 ME 直存取走。</p>
+     *
+     * <p>净增长由 {@link dev.voidcore.logic.FeRouting#settle} 负责（它只把<b>新发电量</b>
+     * 夹到剩余空间），所以本方法只做「不信任调用方」的清洗：NaN / 负数归零，{@code +∞} 夹到上限。</p>
      */
     public void setFeStoredExact(double value) {
         if (Double.isNaN(value) || value <= 0.0D) {
             this.feStored = 0.0D;
         } else {
-            double capacity = Math.max(0.0D, (double) VoidCoreConfig.feBufferCapacity());
-            this.feStored = Math.min(value, capacity);
+            this.feStored = Math.min(value, MAX_FE_STORED);
         }
         setChanged();
     }
