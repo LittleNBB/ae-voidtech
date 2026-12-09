@@ -576,7 +576,7 @@
   "voidcore.tooltip.void_armor.module.phase.desc": "Walk through solid blocks like a spectator",
   "voidcore.tooltip.void_armor.module.erosion.name": "Void Erosion Module",
   "voidcore.tooltip.void_armor.module.erosion.desc": "Press R to deploy a 16-block void field; press R again to retract it from the outside in. Maintaining costs 1 void crystal per tick",
-  "voidcore.tooltip.void_armor.module.install_hint": "Right-click a Void Cuirass to install",
+  "voidcore.tooltip.void_armor.module.install_hint": "Install at a Void Component Workbench",
   "key.categories.voidcore": "Void Core",
   "key.voidcore.portal_create": "Form Void Gate Pair",
   "key.voidcore.portal_fix": "Anchor Void Gate Pair",
@@ -604,5 +604,8 @@
   "voidcore.msg.armor.portal.exit_blocked": "The exit is blocked, so the pair was dismissed",
   "voidcore.msg.armor.phase.on": "Void phase engaged",
   "voidcore.msg.armor.phase.off": "Void phase disengaged",
-  "voidcore.msg.armor.phase.unavailable": "Void phase needs full Void Armor with the phase module"
+  "voidcore.msg.armor.phase.unavailable": "Void phase needs full Void Armor with the phase module",
+  "block.voidcore.void_component_workbench": "Void Component Workbench",
+  "gui.voidcore.component_workbench.title": "Void Component Workbench",
+  "gui.voidcore.component_workbench.empty": "Place an item to configure"
 }

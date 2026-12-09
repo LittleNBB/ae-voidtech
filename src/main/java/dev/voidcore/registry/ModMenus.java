@@ -3,6 +3,7 @@ package dev.voidcore.registry;
 import dev.voidcore.VoidCore;
 import dev.voidcore.menu.PowerCoreMenu;
 import dev.voidcore.menu.UpgradeTreeMenu;
+import dev.voidcore.menu.VoidComponentWorkbenchMenu;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.inventory.MenuType;
 import net.neoforged.neoforge.common.extensions.IMenuTypeExtension;
@@ -54,4 +55,15 @@ public final class ModMenus {
         return IMenuTypeExtension.create((containerId, inventory, buf) -> new UpgradeTreeMenu(
                 UPGRADE_TREE.get(), containerId, inventory, buf));
     }
+
+    /**
+     * 虚空元件工作台 GUI。
+     *
+     * <p>显式写 lambda 而不是方法引用：{@code VoidComponentWorkbenchMenu} 有两个三参构造器
+     * （服务端收方块实体、客户端收 buffer），方法引用会在这两个之间产生歧义。</p>
+     */
+    public static final DeferredHolder<MenuType<?>, MenuType<VoidComponentWorkbenchMenu>>
+            VOID_COMPONENT_WORKBENCH = REGISTER.register("void_component_workbench",
+                    () -> IMenuTypeExtension.create((containerId, inventory, buf) ->
+                            new VoidComponentWorkbenchMenu(containerId, inventory, buf)));
 }

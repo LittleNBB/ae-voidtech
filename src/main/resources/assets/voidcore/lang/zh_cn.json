@@ -576,7 +576,7 @@
   "voidcore.tooltip.void_armor.module.phase.desc": "像旁观者一样穿过固体方块",
   "voidcore.tooltip.void_armor.module.erosion.name": "虚空侵蚀模块",
   "voidcore.tooltip.void_armor.module.erosion.desc": "按 R 展开直径 16 格的虚空领域，再按 R 由外向内收回；维持每 tick 消耗 1 颗虚空结晶",
-  "voidcore.tooltip.void_armor.module.install_hint": "右键虚空胸甲安装",
+  "voidcore.tooltip.void_armor.module.install_hint": "在虚空元件工作台中安装",
   "key.categories.voidcore": "虚空核心",
   "key.voidcore.portal_create": "生成虚空门对",
   "key.voidcore.portal_fix": "固定虚空门对",
@@ -604,5 +604,8 @@
   "voidcore.msg.armor.portal.exit_blocked": "出口被堵塞，门对已拆除",
   "voidcore.msg.armor.phase.on": "虚空相位已开启",
   "voidcore.msg.armor.phase.off": "虚空相位已关闭",
-  "voidcore.msg.armor.phase.unavailable": "虚空相位需要整套虚空装甲并安装虚空相位模块"
+  "voidcore.msg.armor.phase.unavailable": "虚空相位需要整套虚空装甲并安装虚空相位模块",
+  "block.voidcore.void_component_workbench": "虚空元件工作台",
+  "gui.voidcore.component_workbench.title": "虚空元件工作台",
+  "gui.voidcore.component_workbench.empty": "放入要配置的物品"
 }

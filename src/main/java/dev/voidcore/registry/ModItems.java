@@ -73,6 +73,11 @@ public final class ModItems {
     public static final DeferredHolder<Item, BlockItem> VOID_TNT = REGISTER.register("void_tnt",
             () -> new BlockItem(ModBlocks.VOID_TNT.get(), new Item.Properties()));
 
+    /** 虚空元件工作台方块物品。 */
+    public static final DeferredHolder<Item, BlockItem> VOID_COMPONENT_WORKBENCH =
+            REGISTER.register("void_component_workbench",
+                    () -> new BlockItem(ModBlocks.VOID_COMPONENT_WORKBENCH.get(), new Item.Properties()));
+
     public static final DeferredHolder<Item, VoidWandItem> VOID_WAND = REGISTER.register("void_wand",
             () -> new VoidWandItem(new Item.Properties().stacksTo(1)));
 

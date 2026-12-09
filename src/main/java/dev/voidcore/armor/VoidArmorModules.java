@@ -138,14 +138,4 @@ public record VoidArmorModules(List<VoidArmorModule> modules) {
         next.remove(module);
         return new VoidArmorModules(next);
     }
-
-    /**
-     * 最后一个模块（拆卸时优先拿出它）；空集返回 {@code null}。
-     *
-     * <p>「最后一个」= 枚举序号最大者。定死这个规则，拆模块才是确定性的 ——
-     * 否则玩家无法预测装了两个模块的胸甲会先拆出哪一个。</p>
-     */
-    public VoidArmorModule last() {
-        return this.modules.isEmpty() ? null : this.modules.get(this.modules.size() - 1);
-    }
 }

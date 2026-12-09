@@ -2,6 +2,7 @@ package dev.voidcore;
 
 import com.mojang.logging.LogUtils;
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
+import dev.voidcore.blockentity.VoidComponentWorkbenchBlockEntity;
 import dev.voidcore.registry.ModArmorMaterials;
 import dev.voidcore.registry.ModAttachments;
 import dev.voidcore.registry.ModBlockEntities;
@@ -100,6 +101,15 @@ public final class VoidCore {
                     ModBlockEntities.POWER_CORE.get(),
                     null,
                     PowerCoreBlockEntity::serverTick);
+        });
+
+        // 工作台同理必须注入 BE 类型，但不注册 ticker —— 它不做每 tick 的事。
+        modEventBus.addListener((FMLCommonSetupEvent event) -> {
+            ModBlocks.VOID_COMPONENT_WORKBENCH.get().setBlockEntity(
+                    VoidComponentWorkbenchBlockEntity.class,
+                    ModBlockEntities.VOID_COMPONENT_WORKBENCH.get(),
+                    null,
+                    null);
         });
 
         // 配置自检（M2-001-D）：commonSetup 时 COMMON 配置已加载，可以安全读值。

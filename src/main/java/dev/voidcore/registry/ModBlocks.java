@@ -4,6 +4,7 @@ import dev.voidcore.VoidCore;
 import dev.voidcore.block.MatterConversionControllerBlock;
 import dev.voidcore.block.MatterConversionDirectionalBlock;
 import dev.voidcore.block.PowerCoreBlock;
+import dev.voidcore.block.VoidComponentWorkbenchBlock;
 import dev.voidcore.block.VoidMembraneBlock;
 import dev.voidcore.block.VoidSpaceBlock;
 import dev.voidcore.block.VoidTntBlock;
@@ -298,6 +299,15 @@ public final class ModBlocks {
     public static final DeferredHolder<Block, VoidWeavingControllerBlock> VOID_WEAVING_CONTROLLER =
             REGISTER.register("void_weaving_controller", () -> new VoidWeavingControllerBlock(
                     ringHardwareProps(MapColor.COLOR_BLACK)));
+
+    /** 虚空元件工作台：本模组物品、装备、工具的唯一配置入口。 */
+    public static final DeferredHolder<Block, VoidComponentWorkbenchBlock> VOID_COMPONENT_WORKBENCH =
+            REGISTER.register("void_component_workbench", () -> new VoidComponentWorkbenchBlock(
+                    BlockBehaviour.Properties.of()
+                            .mapColor(MapColor.COLOR_PURPLE)
+                            .strength(5.0F, 30.0F)
+                            .sound(SoundType.METAL)
+                            .requiresCorrectToolForDrops()));
 
     private static BlockBehaviour.Properties ringHardwareProps(MapColor mapColor) {
         return BlockBehaviour.Properties.of()

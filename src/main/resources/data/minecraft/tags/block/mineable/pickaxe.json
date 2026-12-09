@@ -18,6 +18,7 @@
     "voidcore:void_weaving_filament",
     "voidcore:void_weaving_coupler",
     "voidcore:void_weaving_phase_aligner",
-    "voidcore:void_weaving_controller"
+    "voidcore:void_weaving_controller",
+    "voidcore:void_component_workbench"
   ]
 }
