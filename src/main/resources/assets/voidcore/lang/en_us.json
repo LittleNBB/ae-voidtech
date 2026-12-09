@@ -610,5 +610,16 @@
   "voidcore.msg.armor.phase.unavailable": "Void phase needs full Void Armor with the phase module",
   "block.voidcore.void_component_workbench": "Void Component Workbench",
   "gui.voidcore.component_workbench.title": "Void Component Workbench",
-  "gui.voidcore.component_workbench.empty": "Place an item to configure"
+  "gui.voidcore.component_workbench.empty": "Place an item to configure",
+  "item.voidcore.void_wand_plugin_range": "Void Wand · Range Plugin",
+  "item.voidcore.void_wand_plugin_freeze": "Void Wand · Freeze Plugin",
+  "item.voidcore.void_wand_plugin_damage": "Void Wand · Damage Plugin",
+  "voidcore.tooltip.void_wand.plugin.range.name": "Range Plugin",
+  "voidcore.tooltip.void_wand.plugin.range.desc": "Each one extends the slash by 4 blocks; 4 of them reach 16. With none the slash cannot be fired",
+  "voidcore.tooltip.void_wand.plugin.freeze.name": "Freeze Plugin",
+  "voidcore.tooltip.void_wand.plugin.freeze.desc": "Makes slash blocks freeze entities (max 1)",
+  "voidcore.tooltip.void_wand.plugin.damage.name": "Damage Plugin",
+  "voidcore.tooltip.void_wand.plugin.damage.desc": "Each one adds 4 damage per tick; base 4, capped at 20",
+  "voidcore.tooltip.void_wand.plugin.install_hint": "Install into a Void Wand at a Void Component Workbench",
+  "block.voidcore.void_slash": "Void Slash"
 }

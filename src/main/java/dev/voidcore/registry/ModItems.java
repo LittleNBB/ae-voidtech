@@ -10,6 +10,8 @@ import dev.voidcore.item.VoidCompatCardItem;
 import dev.voidcore.item.VoidTerminalPartItem;
 import dev.voidcore.item.VoidWandItem;
 import dev.voidcore.parts.VoidTerminalPart;
+import dev.voidcore.wand.VoidWandPlugin;
+import dev.voidcore.wand.VoidWandPluginItem;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.BlockItem;
@@ -282,4 +284,23 @@ public final class ModItems {
     public static final DeferredHolder<Item, VoidArmorModuleItem> VOID_SIPHON_MODULE =
             REGISTER.register("void_siphon_module",
                     () -> new VoidArmorModuleItem(VoidArmorModule.SIPHON, new Item.Properties()));
+
+    // =========================================================================
+    // 虚空手杖插件（在虚空元件工作台里装）
+    // =========================================================================
+
+    /** 距离插件：每个 +4 格射程，最多 4 个；0 个不能放斩波。 */
+    public static final DeferredHolder<Item, VoidWandPluginItem> VOID_WAND_PLUGIN_RANGE =
+            REGISTER.register("void_wand_plugin_range",
+                    () -> new VoidWandPluginItem(VoidWandPlugin.RANGE, new Item.Properties()));
+
+    /** 冻结插件：开关式，最多 1 个，让斩波方块冻结实体。 */
+    public static final DeferredHolder<Item, VoidWandPluginItem> VOID_WAND_PLUGIN_FREEZE =
+            REGISTER.register("void_wand_plugin_freeze",
+                    () -> new VoidWandPluginItem(VoidWandPlugin.FREEZE, new Item.Properties()));
+
+    /** 伤害插件：每级 +4 点/tick，基础 4，封顶 20（4 个封顶）。 */
+    public static final DeferredHolder<Item, VoidWandPluginItem> VOID_WAND_PLUGIN_DAMAGE =
+            REGISTER.register("void_wand_plugin_damage",
+                    () -> new VoidWandPluginItem(VoidWandPlugin.DAMAGE, new Item.Properties()));
 }

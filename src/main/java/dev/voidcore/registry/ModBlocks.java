@@ -6,6 +6,7 @@ import dev.voidcore.block.MatterConversionDirectionalBlock;
 import dev.voidcore.block.PowerCoreBlock;
 import dev.voidcore.block.VoidComponentWorkbenchBlock;
 import dev.voidcore.block.VoidMembraneBlock;
+import dev.voidcore.block.VoidSlashBlock;
 import dev.voidcore.block.VoidSpaceBlock;
 import dev.voidcore.block.VoidTntBlock;
 import dev.voidcore.block.VoidWeavingControllerBlock;
@@ -308,6 +309,24 @@ public final class ModBlocks {
                             .strength(5.0F, 30.0F)
                             .sound(SoundType.METAL)
                             .requiresCorrectToolForDrops()));
+
+    /**
+     * 虚空斩波方块：斩波扫过空气时生成的临时格，寿命 3 tick。
+     *
+     * <p>属性与 {@code void_space} 同类（无碰撞、不遮挡、不掉落），但它<b>不写</b>
+     * {@code VOID_TERRAIN} 快照 —— 寿命到了直接回到原状，不需要还原路径。</p>
+     */
+    public static final DeferredHolder<Block, VoidSlashBlock> VOID_SLASH = REGISTER.register("void_slash",
+            () -> new VoidSlashBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.COLOR_BLACK)
+                    .noCollission()
+                    .noOcclusion()
+                    .forceSolidOn()
+                    .strength(-1.0F, 3600000.0F)
+                    .pushReaction(PushReaction.BLOCK)
+                    .sound(SoundType.EMPTY)
+                    .noLootTable()
+                    .noTerrainParticles()));
 
     private static BlockBehaviour.Properties ringHardwareProps(MapColor mapColor) {
         return BlockBehaviour.Properties.of()

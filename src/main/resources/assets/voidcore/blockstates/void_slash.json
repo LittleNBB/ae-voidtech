@@ -1,0 +1,94 @@
+{
+  "variants": {
+    "damage=0,freeze=false,stage=0": {
+      "model": "voidcore:block/void_slash_0"
+    },
+    "damage=0,freeze=false,stage=1": {
+      "model": "voidcore:block/void_slash_1"
+    },
+    "damage=0,freeze=false,stage=2": {
+      "model": "voidcore:block/void_slash_2"
+    },
+    "damage=0,freeze=true,stage=0": {
+      "model": "voidcore:block/void_slash_0"
+    },
+    "damage=0,freeze=true,stage=1": {
+      "model": "voidcore:block/void_slash_1"
+    },
+    "damage=0,freeze=true,stage=2": {
+      "model": "voidcore:block/void_slash_2"
+    },
+    "damage=1,freeze=false,stage=0": {
+      "model": "voidcore:block/void_slash_0"
+    },
+    "damage=1,freeze=false,stage=1": {
+      "model": "voidcore:block/void_slash_1"
+    },
+    "damage=1,freeze=false,stage=2": {
+      "model": "voidcore:block/void_slash_2"
+    },
+    "damage=1,freeze=true,stage=0": {
+      "model": "voidcore:block/void_slash_0"
+    },
+    "damage=1,freeze=true,stage=1": {
+      "model": "voidcore:block/void_slash_1"
+    },
+    "damage=1,freeze=true,stage=2": {
+      "model": "voidcore:block/void_slash_2"
+    },
+    "damage=2,freeze=false,stage=0": {
+      "model": "voidcore:block/void_slash_0"
+    },
+    "damage=2,freeze=false,stage=1": {
+      "model": "voidcore:block/void_slash_1"
+    },
+    "damage=2,freeze=false,stage=2": {
+      "model": "voidcore:block/void_slash_2"
+    },
+    "damage=2,freeze=true,stage=0": {
+      "model": "voidcore:block/void_slash_0"
+    },
+    "damage=2,freeze=true,stage=1": {
+      "model": "voidcore:block/void_slash_1"
+    },
+    "damage=2,freeze=true,stage=2": {
+      "model": "voidcore:block/void_slash_2"
+    },
+    "damage=3,freeze=false,stage=0": {
+      "model": "voidcore:block/void_slash_0"
+    },
+    "damage=3,freeze=false,stage=1": {
+      "model": "voidcore:block/void_slash_1"
+    },
+    "damage=3,freeze=false,stage=2": {
+      "model": "voidcore:block/void_slash_2"
+    },
+    "damage=3,freeze=true,stage=0": {
+      "model": "voidcore:block/void_slash_0"
+    },
+    "damage=3,freeze=true,stage=1": {
+      "model": "voidcore:block/void_slash_1"
+    },
+    "damage=3,freeze=true,stage=2": {
+      "model": "voidcore:block/void_slash_2"
+    },
+    "damage=4,freeze=false,stage=0": {
+      "model": "voidcore:block/void_slash_0"
+    },
+    "damage=4,freeze=false,stage=1": {
+      "model": "voidcore:block/void_slash_1"
+    },
+    "damage=4,freeze=false,stage=2": {
+      "model": "voidcore:block/void_slash_2"
+    },
+    "damage=4,freeze=true,stage=0": {
+      "model": "voidcore:block/void_slash_0"
+    },
+    "damage=4,freeze=true,stage=1": {
+      "model": "voidcore:block/void_slash_1"
+    },
+    "damage=4,freeze=true,stage=2": {
+      "model": "voidcore:block/void_slash_2"
+    }
+  }
+}

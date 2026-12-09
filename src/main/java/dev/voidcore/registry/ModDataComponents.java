@@ -3,6 +3,7 @@ package dev.voidcore.registry;
 import dev.voidcore.VoidCore;
 import dev.voidcore.armor.VoidArmorModules;
 import dev.voidcore.logic.CoreLink;
+import dev.voidcore.wand.VoidWandPlugins;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.Registries;
 import net.neoforged.neoforge.registries.DeferredHolder;
@@ -45,5 +46,18 @@ public final class ModDataComponents {
             REGISTER.register("void_armor_modules", () -> DataComponentType.<VoidArmorModules>builder()
                     .persistent(VoidArmorModules.CODEC)
                     .networkSynchronized(VoidArmorModules.STREAM_CODEC)
+                    .build());
+
+    /**
+     * 虚空手杖已装插件计数（{@code voidcore:void_wand_plugins}）。
+     *
+     * <p>与装甲的集合不同：手杖插件是<b>按类型计数</b>的（伤害插件可叠多颗），
+     * 所以值是带数量的 {@link VoidWandPlugins}。同样不设默认值 ——
+     * 没装插件时组件不存在。</p>
+     */
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<VoidWandPlugins>> VOID_WAND_PLUGINS =
+            REGISTER.register("void_wand_plugins", () -> DataComponentType.<VoidWandPlugins>builder()
+                    .persistent(VoidWandPlugins.CODEC)
+                    .networkSynchronized(VoidWandPlugins.STREAM_CODEC)
                     .build());
 }

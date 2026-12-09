@@ -24,6 +24,7 @@ public final class VoidWorkbenchAdapters {
         register("void_armor_chestplate", ArmorWorkbenchAdapter.INSTANCE);
         register("void_armor_leggings", ArmorWorkbenchAdapter.INSTANCE);
         register("void_armor_boots", ArmorWorkbenchAdapter.INSTANCE);
+        register("void_wand", WandWorkbenchAdapter.INSTANCE);
     }
 
     private VoidWorkbenchAdapters() {

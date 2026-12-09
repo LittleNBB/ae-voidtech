@@ -53,6 +53,10 @@ public final class ModCreativeTabs {
                         output.accept(ModItems.VOID_TERMINAL.get());
                         output.accept(ModItems.VOID_TNT.get());
                         output.accept(ModItems.VOID_WAND.get());
+                        // 手杖插件：在虚空元件工作台里装进手杖。
+                        output.accept(ModItems.VOID_WAND_PLUGIN_RANGE.get());
+                        output.accept(ModItems.VOID_WAND_PLUGIN_FREEZE.get());
+                        output.accept(ModItems.VOID_WAND_PLUGIN_DAMAGE.get());
                         // 虚空装甲：本轮无配方，创造页是唯一获取入口。
                         // 四件按「头盔→胸甲→护腿→靴」顺序，模块紧跟在胸甲后面。
                         output.accept(ModItems.VOID_ARMOR_HELMET.get());
