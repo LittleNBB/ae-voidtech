@@ -226,6 +226,10 @@ public final class VoidPortalRenderer {
 
         rendering = true;
         try {
+            // 模板缓冲每帧都要清：模板值不会自己失效，上一帧的门洞位置会残留，
+            // 表现为「门移开后那块区域仍然是门洞、云依然被裁掉」。
+            // 清在门面绘制之前、且只清一次（守卫保证这里每帧进一次）。
+            PortalStencil.clear();
             renderPortalScene(event);
         } catch (Throwable throwable) {
             // 渲染线程上任何未捕获异常都会让客户端直接退出，所以这里一律吞掉并降级。
@@ -233,7 +237,30 @@ public final class VoidPortalRenderer {
         } finally {
             // 硬要求：守卫必须复位，否则门「一帧之后再也不画了」而且没有任何报错。
             rendering = false;
+            // 注意：这里<b>不</b>解除模板限制。门面画完到帧末之间正是云与天气的绘制区间，
+            // 限制需要一直有效。解除发生在 AFTER_LEVEL 阶段（见 onFrameEnd）。
         }
+    }
+
+    /**
+     * 帧末解除门洞保护，并顺手清掉本帧的模板标记。
+     *
+     * <p>为什么必须有一个独立的收尾点：门洞限制从「门面画完」一直持续到本帧所有绘制结束，
+     * 中间跨过了云、天气、世界边界等多个 pass。若在 {@code onRenderStage} 的 finally 里
+     * 就解除，那些 pass 又会盖回门洞上（云的问题会原样复现）。</p>
+     *
+     * <p>挂在 {@code AFTER_LEVEL}：它是世界渲染的最后一个阶段，
+     * 之后画的是 GUI（在另一条 framebuffer/流程上），此时解除最安全。</p>
+     *
+     * <p>{@code endMask()} 是幂等的（关一个已关的测试不报错），
+     * 所以即使本帧没有门、也照常调用，不留状态。</p>
+     */
+    @SubscribeEvent
+    public static void onFrameEnd(RenderLevelStageEvent event) {
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL) {
+            return;
+        }
+        PortalStencil.endMask();
     }
 
     /**
@@ -390,6 +417,16 @@ public final class VoidPortalRenderer {
             // 硬要求：矩阵不恢复会让整个世界渲染错位，见类注释。
             poses.popPose();
         }
+
+        // ---- 进门洞保护：之后的云/天气等 pass 不许覆盖门洞像素 ----
+        //
+        // 必须放在白框绘制<b>之后</b>：白框本身就在门洞边缘、部分像素落在模板标记区内，
+        // 若先开限制，门框会被自己裁掉一块。
+        //
+        // 开启后不复原——由 onRenderStage 的 finally 在本帧结束前调用 endMask()。
+        // 这样「从门面画完」到「帧末」之间的所有绘制（正是云、雨雪、世界边界的区间）
+        // 都被这段限制覆盖，而本类不需要知道那些 pass 具体在哪个阶段。
+        PortalStencil.beginMask();
     }
 
     /**
@@ -622,21 +659,16 @@ public final class VoidPortalRenderer {
             shader.setSampler("DiffuseSampler", textureId);
             shader.apply();
 
-            // ---- 深度写入：让门面之后画的东西（云、雨雪）被正确挡住 ----
+            // ---- 深度写入 + 模板标记：让门面之后画的东西被正确挡住 ----
             //
-            // 原来这里是 depthMask(false)（门面不写深度）。后果是：本阶段之后原版才画云，
-            // 云做深度测试时门面根本没留深度值，于是云直接<b>盖在门洞上</b>——
-            // 实机表现就是「云没有被传送门视角截断」。
-            //
-            // 改成写深度后：门面在深度缓冲里占住自己那一片，之后画的云在那片像素上
-            // 会被 LEQUAL 测试拒掉，于是云只在门洞外出现。
-            //
-            // 代价与边界：门面自己会挡住在它<b>后面</b>的半透明物。但因为门面是在
-            // AFTER_TRANSLUCENT_BLOCKS（半透明方块之后）才画的，此时世界里的半透明物
-            // 已经画完了，所以不会互相打架。真正受影响的只有云/天气这类在本阶段之后画的层，
-            // 而它们本来就该被门面遮住。
+            // 深度写入（depthMask(true)）能挡住<b>参与深度测试</b>的东西。
+            // 模板标记（stencil = 1）是给那些<b>不参与</b>或自己重设状态的东西兜底——
+            // 尤其是云：原版 renderClouds 按主相机坐标做视差、自己设置渲染状态，
+            // 光靠门面深度挡不住它（实机验证过：门里出现的仍是主视角的云）。
+            // 云与天气的 pass 会用 stencil 测试跳过门洞区域，见 PortalStencil。
             RenderSystem.enableBlend();
             RenderSystem.depthMask(true);
+            PortalStencil.markPortalArea();
 
             double[][] corners = PortalPerspective.frameCorners(door, DOOR_HALF_WIDTH, DOOR_HEIGHT);
             Tesselator tesselator = Tesselator.getInstance();
