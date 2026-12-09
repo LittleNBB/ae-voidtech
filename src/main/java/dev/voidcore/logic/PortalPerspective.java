@@ -389,6 +389,98 @@ public final class PortalPerspective {
         return Math.abs(offset) <= halfWidth;
     }
 
+    /**
+     * 视线从 {@code eye} 看向 {@code target} 时，是否<b>穿过</b> {@code through} 的门面矩形。
+     *
+     * <p>用途：判定一扇门此刻是否正被「隔着另一扇门」看到。若为真，那扇门的门框
+     * 就不该画出来 —— 因为门洞里显示的是「站在它那个位置的视角」，
+     * 它自己理应落在画面之外，否则会在门洞里露出一个多余的门框。</p>
+     *
+     * <h2>为什么不是「离哪扇门近」</h2>
+     *
+     * <p>按距离判断会让远处的门从世界里彻底消失：玩家绕到侧面、或者退后几步，
+     * 那扇门就凭空不见了。这里只在<b>视线真的从门洞里穿过去</b>时才成立，
+     * 其余任何视角都返回 {@code false}，门照常绘制。</p>
+     *
+     * <h2>判定步骤</h2>
+     *
+     * <ol>
+     *   <li>取 {@code through} 的门面四角，构造宽轴 / 高轴 / 法线三根正交轴；</li>
+     *   <li>眼睛与目标门必须分居门平面<b>两侧</b>，否则连线不穿门面，直接返回 {@code false}；</li>
+     *   <li>求连线与门平面的交点，换算到门面局部坐标，落在 [0,1]×[0,1] 内才算穿过门洞。
+     *       这一步不能省：光看「分居两侧」会把门框旁边擦过去的情形也判成穿过。</li>
+     * </ol>
+     *
+     * @param eye     视点
+     * @param through 视线可能要穿过的门
+     * @param target  被看向的门
+     * @param halfWidth 门面半宽
+     * @param height    门面高度
+     * @return 视线确实穿过 {@code through} 的门面矩形返回 {@code true}
+     */
+    public static boolean isSeenThrough(
+            Pose eye, Door through, Door target, double halfWidth, double height
+    ) {
+        if (eye == null || through == null || target == null) {
+            return false;
+        }
+        double[][] corners = frameCorners(through, halfWidth, height);
+        double[] leftBottom = corners[CORNER_LEFT_BOTTOM];
+        double[] rightBottom = corners[CORNER_RIGHT_BOTTOM];
+        double[] leftTop = corners[CORNER_LEFT_TOP];
+
+        // 宽轴（左下→右下）与高轴（左下→左上）。门面是矩形，两轴天然正交。
+        double wx = rightBottom[0] - leftBottom[0];
+        double wy = rightBottom[1] - leftBottom[1];
+        double wz = rightBottom[2] - leftBottom[2];
+        double hx = leftTop[0] - leftBottom[0];
+        double hy = leftTop[1] - leftBottom[1];
+        double hz = leftTop[2] - leftBottom[2];
+
+        double wLenSqr = wx * wx + wy * wy + wz * wz;
+        double hLenSqr = hx * hx + hy * hy + hz * hz;
+        if (wLenSqr < 1.0E-9D || hLenSqr < 1.0E-9D) {
+            return false;
+        }
+
+        // 法线 = 宽轴 × 高轴，归一化。门是平面，法线就是它的朝向。
+        double nx = wy * hz - wz * hy;
+        double ny = wz * hx - wx * hz;
+        double nz = wx * hy - wy * hx;
+        double nLen = Math.sqrt(nx * nx + ny * ny + nz * nz);
+        if (nLen < 1.0E-9D) {
+            return false;
+        }
+        nx /= nLen;
+        ny /= nLen;
+        nz /= nLen;
+
+        // 眼睛与目标门到门平面的有符号距离。同号 = 同一侧，连线不穿门面。
+        double eyeSide = (eye.x() - leftBottom[0]) * nx
+                + (eye.y() - leftBottom[1]) * ny
+                + (eye.z() - leftBottom[2]) * nz;
+        double targetSide = (target.x() - leftBottom[0]) * nx
+                + (target.y() - leftBottom[1]) * ny
+                + (target.z() - leftBottom[2]) * nz;
+        if (eyeSide * targetSide >= 0.0D) {
+            return false;
+        }
+
+        // 连线与门平面的交点，参数化到 t ∈ (0,1)。
+        double t = eyeSide / (eyeSide - targetSide);
+        double px = eye.x() + t * (target.x() - eye.x());
+        double py = eye.y() + t * (target.y() - eye.y());
+        double pz = eye.z() + t * (target.z() - eye.z());
+
+        // 交点换算到门面局部坐标，落在 [0,1]×[0,1] 内才算真的穿过门洞。
+        double dx = px - leftBottom[0];
+        double dy = py - leftBottom[1];
+        double dz = pz - leftBottom[2];
+        double u = (dx * wx + dy * wy + dz * wz) / wLenSqr;
+        double v = (dx * hx + dy * hy + dz * hz) / hLenSqr;
+        return u > 0.0D && u < 1.0D && v > 0.0D && v < 1.0D;
+    }
+
     private static void requireFinite(double value, String name) {
         if (!Double.isFinite(value)) {
             throw new IllegalArgumentException(name + "必须是有限值，收到 " + value);

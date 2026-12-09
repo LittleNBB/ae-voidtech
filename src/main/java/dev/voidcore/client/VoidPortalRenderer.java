@@ -367,24 +367,22 @@ public final class VoidPortalRenderer {
                 buffers.endBatch(FACE);
             }
 
-            // 只画玩家所在那一侧的门框，<b>不画对侧门框</b>。
+            // 两扇门的白框都画 —— 它们在世界里是实体存在的门，任何视角看过去都该在。
+            // 唯一例外：这扇门正被<b>隔着另一扇门</b>看时（视线穿过对面门洞），
+            // 它的门框不该出现在门洞画面里。见 isSeenThrough 的说明。
             //
-            // 为什么：两扇门的白框是分别画在各自世界坐标上的。玩家站在 A 门这边透过去看，
-            // 对侧的 B 门框也会被画出来，于是门洞里会出现「另一个门框」——
-            // 正确的空间感应该是「你在 A 门处，透过它看到的是 B 门外的世界」，
-            // 而 B 门本身在那一侧应该不可见（你相当于就站在它上面）。
-            //
-            // 判据用眼睛到两门底点的水平距离：近的那扇是「本侧」，远的是「对侧」。
-            // 不用 sideOf（那判的是法线正负侧），因为两门朝向可以任意摆，
-            // 而距离在任意摆法下都能稳定区分玩家当前靠哪扇门。
-            boolean playerNearerToA = eye == null
-                    || horizontalDistanceSqr(eye, doorA) <= horizontalDistanceSqr(eye, doorB);
+            // 注意这不是「删掉对侧门」：站到旁边、绕到侧面、或者不透过门看时，
+            // 两扇门的白框都照常绘制。
+            boolean bSeenThroughA = PortalPerspective.isSeenThrough(
+                    eye, doorA, doorB, DOOR_HALF_WIDTH, DOOR_HEIGHT);
+            boolean aSeenThroughB = PortalPerspective.isSeenThrough(
+                    eye, doorB, doorA, DOOR_HALF_WIDTH, DOOR_HEIGHT);
 
             VertexConsumer mist = buffers.getBuffer(MIST);
-            if (visibleA && playerNearerToA) {
+            if (visibleA && !aSeenThroughB) {
                 drawMistFrame(poses, mist, doorA);
             }
-            if (visibleB && !playerNearerToA) {
+            if (visibleB && !bSeenThroughA) {
                 drawMistFrame(poses, mist, doorB);
             }
             buffers.endBatch(MIST);
@@ -636,20 +634,6 @@ public final class VoidPortalRenderer {
             RenderSystem.setShaderTexture(0, previousSlotZero);
         }
         return drew;
-    }
-
-    /**
-     * 眼睛到门底点的<b>水平</b>距离平方（忽略 Y）。
-     *
-     * <p>忽略 Y 的理由：门可以搭在不同高度，竖直落差会让「玩家更靠哪扇门」判断失真——
-     * 站在 A 门正下方的高台上时，竖直距离可能大于到 B 门的水平距离。</p>
-     *
-     * <p>返回平方值而非开方：只用于比较大小，省一次 sqrt。</p>
-     */
-    private static double horizontalDistanceSqr(PortalPerspective.Pose eye, PortalPerspective.Door door) {
-        double dx = eye.x() - door.x();
-        double dz = eye.z() - door.z();
-        return dx * dx + dz * dz;
     }
 
     /** 往 QUADS 里写一个带 UV 的顶点（坐标是相对相机的世界坐标，由 pose 的平移负责）。 */

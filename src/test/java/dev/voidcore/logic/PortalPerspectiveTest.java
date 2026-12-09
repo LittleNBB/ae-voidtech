@@ -266,4 +266,65 @@ class PortalPerspectiveTest {
         PortalPerspective.Pose high = new PortalPerspective.Pose(-4.0D, 80.0D, 0.0D, -90.0F, 0.0F);
         assertFalse(PortalPerspective.looksThroughDoor(A_YAW0, high, halfWidth, height));
     }
+
+    @Test
+    @DisplayName("isSeenThrough：视线穿过门洞才算「隔着门看到」，擦门框边或同侧都不算")
+    void isSeenThroughRequiresActualPassThrough() {
+        double halfWidth = 0.7D;
+        double height = 2.2D;
+
+        // 两扇平行反向的门：A 在 x=0 朝 +X，B 在 x=10 朝 -X。
+        // 门面宽轴沿 Z，所以站位沿 Z 偏移会改变「是否从门洞里看过去」。
+        PortalPerspective.Door doorA = new PortalPerspective.Door(0.0D, 64.0D, 0.0D, -90.0F);
+        PortalPerspective.Door doorB = new PortalPerspective.Door(10.0D, 64.0D, 0.0D, 90.0F);
+
+        // ① 正对着门洞看 B：眼睛在 A 的背面（x<0），B 在 A 的另一侧 → 穿过。
+        PortalPerspective.Pose inFront = new PortalPerspective.Pose(-3.0D, 65.0D, 0.0D, -90.0F, 0.0F);
+        assertTrue(PortalPerspective.isSeenThrough(inFront, doorA, doorB, halfWidth, height),
+                "站在 A 门正前方看向 B，视线应穿过 A 的门洞");
+
+        // ② 横向偏到门洞外（Z 偏 3 格，远超半宽 0.7）→ 不穿过，门框该照常画。
+        PortalPerspective.Pose offside = new PortalPerspective.Pose(-3.0D, 65.0D, 3.0D, -90.0F, 0.0F);
+        assertFalse(PortalPerspective.isSeenThrough(offside, doorA, doorB, halfWidth, height),
+                "从门侧面看过去时不该判定为隔着门看，否则 B 门会凭空消失");
+
+        // ③ 玩家在 A 与 B 之间（x=5）：眼睛与 B 同在 A 的同一侧 → 不穿过。
+        PortalPerspective.Pose between = new PortalPerspective.Pose(5.0D, 65.0D, 0.0D, -90.0F, 0.0F);
+        assertFalse(PortalPerspective.isSeenThrough(between, doorA, doorB, halfWidth, height),
+                "站在两门之间时没有穿过门面");
+
+        // ④ 眼睛在 A 的更外侧（x=20，B 之后）→ 与 B 同侧 → 不穿过。
+        PortalPerspective.Pose beyond = new PortalPerspective.Pose(20.0D, 65.0D, 0.0D, -90.0F, 0.0F);
+        assertFalse(PortalPerspective.isSeenThrough(beyond, doorA, doorB, halfWidth, height),
+                "站在 B 之外看时，连线不穿 A");
+
+        // ⑤ 竖直方向偏高：眼睛在门顶之上，连线从门上方掠过 → 不穿过。
+        PortalPerspective.Pose above = new PortalPerspective.Pose(-3.0D, 68.0D, 0.0D, -90.0F, 0.0F);
+        assertFalse(PortalPerspective.isSeenThrough(above, doorA, doorB, halfWidth, height),
+                "从门顶上方向下看时，交点高于门顶，不算穿过门洞");
+
+        // ⑥ null 与退化输入一律安全返回 false，不抛异常。
+        assertFalse(PortalPerspective.isSeenThrough(null, doorA, doorB, halfWidth, height));
+        assertFalse(PortalPerspective.isSeenThrough(inFront, null, doorB, halfWidth, height));
+        assertFalse(PortalPerspective.isSeenThrough(inFront, doorA, null, halfWidth, height));
+    }
+
+    @Test
+    @DisplayName("isSeenThrough 双向对称：A 看 B 与 B 看 A 各自独立成立")
+    void isSeenThroughIsSymmetricForBothSides() {
+        double halfWidth = 0.7D;
+        double height = 2.2D;
+        PortalPerspective.Door doorA = new PortalPerspective.Door(0.0D, 64.0D, 0.0D, -90.0F);
+        PortalPerspective.Door doorB = new PortalPerspective.Door(10.0D, 64.0D, 0.0D, 90.0F);
+
+        // 站在 A 前：B 被 A 遮挡（也即隔着 A 看 B），而 A 不被 B 遮挡。
+        PortalPerspective.Pose atA = new PortalPerspective.Pose(-3.0D, 65.0D, 0.0D, -90.0F, 0.0F);
+        assertTrue(PortalPerspective.isSeenThrough(atA, doorA, doorB, halfWidth, height));
+        assertFalse(PortalPerspective.isSeenThrough(atA, doorB, doorA, halfWidth, height));
+
+        // 换到 B 前：关系必须反过来，证明判定不是单向写死的。
+        PortalPerspective.Pose atB = new PortalPerspective.Pose(13.0D, 65.0D, 0.0D, 90.0F, 0.0F);
+        assertTrue(PortalPerspective.isSeenThrough(atB, doorB, doorA, halfWidth, height));
+        assertFalse(PortalPerspective.isSeenThrough(atB, doorA, doorB, halfWidth, height));
+    }
 }
