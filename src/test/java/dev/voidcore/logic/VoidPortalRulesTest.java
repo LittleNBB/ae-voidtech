@@ -110,8 +110,7 @@ class VoidPortalRulesTest {
 
         @Test
         @DisplayName("记录路径同样拒绝零距离与超上限")
-        void anchorRangeBounds() {
-            assertFalse(VoidPortalRules.withinAnchorPairRange(0.0D), "零距离仍是自己穿自己");
+        void anchorRangeBounds() {            assertFalse(VoidPortalRules.withinAnchorPairRange(0.0D), "零距离仍是自己穿自己");
             assertTrue(VoidPortalRules.withinAnchorPairRange(
                     VoidPortalRules.MAX_ANCHOR_PAIR_DISTANCE * VoidPortalRules.MAX_ANCHOR_PAIR_DISTANCE),
                     "刚好到上限应通过");
@@ -315,6 +314,34 @@ class VoidPortalRulesTest {
         void exitPointRejectsNullBase() {
             assertThrows(IllegalArgumentException.class,
                     () -> VoidPortalRules.exitPoint(null, 0.0D, 1.0D));
+        }
+
+        @Test
+        @DisplayName("yawToward 与 forward 互为逆运算：朝该 yaw 走一步，恰好落在目标方向上")
+        void yawTowardInvertsForward() {
+            // 四个基本方向：forward 是 (-sin, cos)，所以
+            //   yaw 0   → +Z ;  yaw 90 → -X ;  yaw 180 → -Z ;  yaw -90 → +X
+            assertEquals(0.0D, VoidPortalRules.yawToward(0.0D, 0.0D, 0.0D, 5.0D), 1.0E-9D,
+                    "向 +Z 看应是 yaw 0");
+            assertEquals(-90.0D, VoidPortalRules.yawToward(0.0D, 0.0D, 5.0D, 0.0D), 1.0E-9D,
+                    "向 +X 看应是 yaw -90");
+            assertEquals(180.0D, Math.abs(VoidPortalRules.yawToward(0.0D, 0.0D, 0.0D, -5.0D)), 1.0E-9D,
+                    "向 -Z 看应是 yaw ±180");
+
+            // 逆运算性质：对任意 yaw，沿 forward 方向取一点，再求 yaw 应回到原值。
+            for (double yaw : new double[] {0.0D, 37.0D, -63.0D, 120.0D, 179.0D, -179.0D}) {
+                double[] f = VoidPortalRules.forward(yaw);
+                double recovered = VoidPortalRules.yawToward(0.0D, 0.0D, f[0] * 3.0D, f[1] * 3.0D);
+                assertEquals(0.0D, PortalPerspective.yawDelta((float) yaw, (float) recovered), 1.0E-6D,
+                        "yaw=" + yaw + " 经 forward→yawToward 往返后应回到原值");
+            }
+        }
+
+        @Test
+        @DisplayName("yawToward 拒绝两点重合（方向未定义）")
+        void yawTowardRejectsCoincidentPoints() {
+            assertThrows(IllegalArgumentException.class,
+                    () -> VoidPortalRules.yawToward(1.0D, 2.0D, 1.0D, 2.0D));
         }
     }
 }

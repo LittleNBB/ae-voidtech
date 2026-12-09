@@ -233,6 +233,28 @@ public final class VoidPortalRules {
         return new double[] {-Math.sin(radians), Math.cos(radians)};
     }
 
+    /**
+     * 从 {@code from} 看向 {@code to} 的水平 yaw（度）。
+     *
+     * <p>{@link #forward(double)} 的逆运算：{@code forward(yaw) = (-sin, cos)}，
+     * 所以 {@code yaw = atan2(-dx, dz)}。两处必须互为逆运算，改一处就要改另一处——
+     * 这条对称性由测试钉住。</p>
+     *
+     * <p>用于「按两点架门」时让两扇门正对传送方向：玩家穿过去是继续往前走，
+     * 而不是穿完还面朝门板。</p>
+     *
+     * @return yaw（度，未归一化；MC 的 yaw 可以直接取任意实数）
+     * @throws IllegalArgumentException 两点重合时方向未定义
+     */
+    public static double yawToward(double fromX, double fromZ, double toX, double toZ) {
+        double dx = toX - fromX;
+        double dz = toZ - fromZ;
+        if (dx * dx + dz * dz < 1.0E-12D) {
+            throw new IllegalArgumentException("两点重合，方向未定义");
+        }
+        return Math.toDegrees(Math.atan2(-dx, dz));
+    }
+
     /** 将水平速度按 Minecraft yaw 正方向旋转，返回 {@code {x, z}}。 */
     public static double[] rotateHorizontal(double x, double z, double yawDegrees) {
         if (!Double.isFinite(x) || !Double.isFinite(z) || !Double.isFinite(yawDegrees)) {

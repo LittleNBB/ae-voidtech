@@ -142,7 +142,15 @@ public final class VoidPortalService {
         }
         ServerLevel level = player.serverLevel();
 
-        // ① 入口：玩家身前固定距离、贴脚底高度。
+        // ① 若已有两个记录落点，站立按 V 就是「架门」——不再走准星路径。
+        //    这是「蹲+V 记两点 → 按 V 架门」三步操作里的第三步，不额外占按键。
+        //    只有一个点时不算：那时架出来的门只连到脚下同一处，显然是误触。
+        java.util.List<Vec3> anchors = ANCHORS.get(player.getUUID());
+        if (anchors != null && anchors.size() >= 2) {
+            return buildFromAnchors(player, level, anchors);
+        }
+
+        // ② 入口：玩家身前固定距离、贴脚底高度。
         Vec3 look = player.getLookAngle();
         Vec3 flat = new Vec3(look.x, 0.0D, look.z);
         if (flat.lengthSqr() < 1.0E-4D) {
@@ -205,6 +213,10 @@ public final class VoidPortalService {
         if (previous != null && previous.fixed()) {
             VoidPortalSavedData.get(player.getServer()).remove(player.getUUID());
         }
+        // 准星路径成功架门后，把可能残留的单个落点清掉：
+        // 否则玩家记了一点就改用准星开门，那个孤立点会一直留着，
+        // 等他下次想重新开始时「按 V 不记录，直接架门连到旧点」，非常费解。
+        ANCHORS.remove(player.getUUID());
 
         level.playSound(null, entryBase.x, entryBase.y, entryBase.z,
                 SoundEvents.ENDERMAN_TELEPORT, SoundSource.PLAYERS, 0.7F, 0.6F);
@@ -217,25 +229,28 @@ public final class VoidPortalService {
     }
 
     /**
-     * 蹲下按 V：记录<b>脚下</b>为一个待用端点；第二次调用则用两个记录点架门。
+     * 蹲下按 V：记录<b>脚下</b>为一个待用落点。
      *
-     * <h2>为什么分成「记录」与「架门」两个动作而不是一个</h2>
+     * <h2>落点槽位只有两个，且第二点可反复覆盖</h2>
      *
-     * <p>一个动作意味着要区分「这是第几次按」。让服务端按「已有几个点」自己判断，
-     * 客户端就仍然只发意图、不发坐标 —— 与 {@code VoidPortalActionPayload} 的既有安全边界一致。
-     * 副作用是两侧各有两条消息文案，但这比在包里塞坐标划算得多。</p>
+     * <p>玩家可能记错位置，所以必须能改。这里不提供「取消」动作——多一个动作就多一个
+     * 要记的按键。改用<b>覆盖语义</b>：已有一个点时，再记录就填第二个点；
+     * 两个点都有了，再记录就覆盖第二个点。于是：</p>
+     *
+     * <ul>
+     *   <li>记错第一点 → 站立按 V 先架一次门（会清空记录），再重新记；</li>
+     *   <li>记错第二点 → 直接在想去的正确位置再按一次蹲+V 覆盖即可。</li>
+     * </ul>
+     *
+     * <p>覆盖第二个点而不是第一个，是因为玩家的行进路线天然是「起点已定、终点在变」：
+     * 起点通常是他站定的地方，终点则是在探索中逐渐确定的。</p>
      *
      * <h2>落点为什么是「脚下」而不是准星</h2>
      *
      * <p>这条路径的用途是<b>在视野之外布置门</b>：玩家走到某处、就地记一个点。
      * 若仍取准星射线，就得看着那个位置才能记，又退回了「必须在视野内」。</p>
      *
-     * <h2>朝向取玩家当前 yaw</h2>
-     *
-     * <p>门面朝向决定玩家穿过去时面朝哪边。用玩家按下按键那一刻的水平朝向，
-     * 玩家自己就是「我正在看这个方向」的直观对应，不需要额外操作。</p>
-     *
-     * @return 是否完成了一次记录（第一次记录也返回 {@code true}，只是还没架门）
+     * @return 是否完成了一次记录
      */
     public static boolean requestAnchor(ServerPlayer player) {
         if (player == null || player.level().isClientSide()) {
@@ -247,7 +262,7 @@ public final class VoidPortalService {
         }
         ServerLevel level = player.serverLevel();
 
-        // 落点：玩家脚下（脚底高度），门面朝玩家当前水平朝向。
+        // 落点：玩家脚下（脚底高度）。
         Vec3 base = new Vec3(player.getX(), player.getY(), player.getZ());
         if (!isStandableAt(level, player, base)) {
             player.displayClientMessage(Component.translatable("voidcore.msg.armor.portal.blocked"), true);
@@ -257,33 +272,43 @@ public final class VoidPortalService {
         java.util.List<Vec3> anchors = ANCHORS.computeIfAbsent(player.getUUID(),
                 key -> new java.util.ArrayList<>(2));
 
-        if (anchors.size() < 2) {
-            // ---- 记录一个端点 ----
+        if (anchors.isEmpty()) {
             anchors.add(base);
-            if (anchors.size() == 1) {
-                player.displayClientMessage(
-                        Component.translatable("voidcore.msg.armor.portal.anchor_first",
-                                coordText(base)), true);
-            } else {
-                player.displayClientMessage(
-                        Component.translatable("voidcore.msg.armor.portal.anchor_second",
-                                coordText(base)), true);
-            }
-            level.playSound(null, base.x, base.y, base.z,
-                    SoundEvents.ENDERMAN_TELEPORT, SoundSource.PLAYERS, 0.4F, 1.8F);
-            return true;
+            player.displayClientMessage(
+                    Component.translatable("voidcore.msg.armor.portal.anchor_first", coordText(base)), true);
+        } else if (anchors.size() == 1) {
+            anchors.add(base);
+            player.displayClientMessage(
+                    Component.translatable("voidcore.msg.armor.portal.anchor_second", coordText(base)), true);
+        } else {
+            // 两点已满：覆盖第二个点。这是「记错了」的唯一修正入口，所以不拒绝、不累加。
+            anchors.set(1, base);
+            player.displayClientMessage(
+                    Component.translatable("voidcore.msg.armor.portal.anchor_replaced", coordText(base)), true);
         }
 
-        // ---- 两个点都有了：架门 ----
+        level.playSound(null, base.x, base.y, base.z,
+                SoundEvents.ENDERMAN_TELEPORT, SoundSource.PLAYERS, 0.4F, 1.8F);
+        return true;
+    }
+
+    /**
+     * 用已记录的两个落点架门。
+     *
+     * <p>由 {@link #requestCreate} 在检测到「已有两个落点」时调用，
+     * 因此玩家侧的操作是「蹲+V 记两点 → 站立按 V 架门」，不需要第三个动作。</p>
+     *
+     * @return 是否成功架门
+     */
+    private static boolean buildFromAnchors(ServerPlayer player, ServerLevel level,
+                                            java.util.List<Vec3> anchors) {
         Vec3 first = anchors.get(0);
         Vec3 second = anchors.get(1);
 
-        // 两次必须在同一维度。跨越维度是传送门模组的另一套能力，本模组当前不支持，
-        // 与其让玩家架出一对「一头在别的维度」的坏门，不如直接拒绝并说明。
         double sepSqr = first.distanceToSqr(second);
         if (!VoidPortalRules.separatedEnough(sepSqr)) {
             player.displayClientMessage(Component.translatable("voidcore.msg.armor.portal.too_close"), true);
-            // 不清记录：玩家可能只是想换个地方补第二点，清掉反而要他重记第一点。
+            // 不清记录：玩家走到远处再按一次 V 就能成功，清掉反而要他重记。
             return false;
         }
         if (!VoidPortalRules.withinAnchorPairRange(sepSqr)) {
@@ -292,11 +317,11 @@ public final class VoidPortalService {
             return false;
         }
 
+        // 朝向由「入口指向出口」的水平方向求得：两扇门正对传送方向，
+        // 玩家穿过去时是「继续往前走」，不会出现穿完还面朝门板的情况。
         VoidPortalPair candidate = new VoidPortalPair(
                 player.getUUID(),
                 level.dimension().location(),
-                // 第一点作入口、第二点作出口；朝向都用玩家记录那一刻的 yaw 不方便回溯，
-                // 这里统一用「从入口指向出口」的水平方向，让门面正对传送方向。
                 new VoidPortalPair.Side(first.x, first.y, first.z, yawToward(first, second)),
                 new VoidPortalPair.Side(second.x, second.y, second.z, yawToward(second, first)),
                 level.getGameTime(),
@@ -318,12 +343,9 @@ public final class VoidPortalService {
         return true;
     }
 
-    /** 由两点求「从 from 看向 to」的水平 yaw（MC 约定：0 面向 +Z，90 面向 -X）。 */
+    /** 由两点求「从 from 看向 to」的水平 yaw。委托给纯逻辑层，便于单测。 */
     private static float yawToward(Vec3 from, Vec3 to) {
-        double dx = to.x - from.x;
-        double dz = to.z - from.z;
-        // forward(yaw) = (-sin, cos)，反解得 yaw = atan2(-dx, dz)。
-        return (float) Math.toDegrees(Math.atan2(-dx, dz));
+        return (float) VoidPortalRules.yawToward(from.x, from.z, to.x, to.z);
     }
 
     /** 把坐标格式化成「x, y, z」整数串，用于提示消息。 */
