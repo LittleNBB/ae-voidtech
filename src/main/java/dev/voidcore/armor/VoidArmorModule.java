@@ -4,44 +4,59 @@ import com.mojang.serialization.Codec;
 import dev.voidcore.registry.ModItems;
 import javax.annotation.Nullable;
 import net.minecraft.util.StringRepresentable;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
 /**
  * 虚空装甲模块的种类枚举（唯一权威来源）。
  *
- * <p>本轮只有两种胸甲模块，<b>每种在胸甲上最多装 1 个</b>：</p>
+ * <p><b>模块按槽位归属</b>：每种模块只装得进它 {@link #slot() 所属槽位}的那一件装甲，
+ * 每件装甲上每种模块最多 1 个。</p>
  * <ul>
- *   <li>{@link #PORTAL} —— {@code voidcore:void_portal_module}（虚空传送模块）；</li>
- *   <li>{@link #PHASE} —— {@code voidcore:void_phase_module}（虚空相位模块）。</li>
+ *   <li>{@link #PORTAL} —— {@code voidcore:void_portal_module}（虚空传送模块），胸甲；</li>
+ *   <li>{@link #PHASE} —— {@code voidcore:void_phase_module}（虚空相位模块），胸甲；</li>
+ *   <li>{@link #EROSION} —— {@code voidcore:void_erosion_module}（虚空侵蚀模块），<b>头盔</b>。</li>
  * </ul>
  *
- * <p>枚举给两样东西：稳定的存档编码（{@link #CODEC}，按名字）和稳定的网络编码序号
- * （{@link #ordinal()}，由 {@link VoidArmorModules} 使用）。</p>
+ * <p>枚举给三样东西：稳定的存档编码（{@link #CODEC}，按名字）、稳定的网络编码序号
+ * （{@link #ordinal()}，由 {@link VoidArmorModules} 使用）和<b>槽位归属</b>（{@link #slot()}）。</p>
  *
  * <p><b>加新模块只能在末尾追加</b>：序号是网络码流的一部分，中间插入或删除会让所有
  * 已装模块错位。存档用名字，所以存档侧不受影响 —— 这正是两套编码分开的原因。</p>
  *
  * <p>枚举<b>不放行为</b>：模块效果由 {@link VoidArmorItem#isModuleActive} 的调用方决定，
- * 这样「齐套 + 胸甲带模块」的判定只有一处，不会随模块数量增加而分裂成 N 份条件。</p>
+ * 这样「齐套 + 对应槽位带模块」的判定只有一处，不会随模块数量增加而分裂成 N 份条件。</p>
  */
 public enum VoidArmorModule implements StringRepresentable {
 
-    /** 虚空传送模块。 */
-    PORTAL("void_portal_module", "voidcore.tooltip.void_armor.module.portal"),
+    /** 虚空传送模块（胸甲）。 */
+    PORTAL("void_portal_module", "voidcore.tooltip.void_armor.module.portal", EquipmentSlot.CHEST),
 
-    /** 虚空相位模块。 */
-    PHASE("void_phase_module", "voidcore.tooltip.void_armor.module.phase");
+    /** 虚空相位模块（胸甲）。 */
+    PHASE("void_phase_module", "voidcore.tooltip.void_armor.module.phase", EquipmentSlot.CHEST),
+
+    /**
+     * 虚空侵蚀模块（<b>头盔</b>）。
+     *
+     * <p>按新按键后以玩家当前位置为球心，启动半径 8 格（直径 16 格）的球形侵蚀脉冲：
+     * 按离球心距离从内到外逐层把可转化方块变成 {@code voidcore:void_space}，
+     * <b>半径每 2 tick 增加 1 格，半径 8 共 16 tick 完成</b>，脉冲只触发一次，
+     * 结束后地形保留为虚空。实现见 {@code dev.voidcore.armor.erosion.VoidErosionService}。</p>
+     */
+    EROSION("void_erosion_module", "voidcore.tooltip.void_armor.module.erosion", EquipmentSlot.HEAD);
 
     /** 按名字的持久化编码（存档 / JSON）。 */
     public static final Codec<VoidArmorModule> CODEC = StringRepresentable.fromValues(VoidArmorModule::values);
 
     private final String serializedName;
     private final String tooltipKey;
+    private final EquipmentSlot slot;
 
-    VoidArmorModule(String serializedName, String tooltipKey) {
+    VoidArmorModule(String serializedName, String tooltipKey, EquipmentSlot slot) {
         this.serializedName = serializedName;
         this.tooltipKey = tooltipKey;
+        this.slot = slot;
     }
 
     @Override
@@ -54,11 +69,24 @@ public enum VoidArmorModule implements StringRepresentable {
         return this.tooltipKey;
     }
 
+    /**
+     * 本模块只能装进哪个槽位的那一件装甲。
+     *
+     * <p>这是「按槽位兼容」的唯一真相：{@code VoidArmorItem} 拿自己的
+     * {@code ArmorItem.Type#getSlot()} 与这里比对，不在别处维护第二张映射表 ——
+     * 两张表迟早会漂移成「装得上但永远不生效」。</p>
+     */
+    public EquipmentSlot slot() {
+        return this.slot;
+    }
+
     /** 该模块对应的物品实例（用于把模块装回玩家光标）。 */
     public Item moduleItem() {
-        return this == PORTAL
-                ? ModItems.VOID_PORTAL_MODULE.get()
-                : ModItems.VOID_PHASE_MODULE.get();
+        return switch (this) {
+            case PORTAL -> ModItems.VOID_PORTAL_MODULE.get();
+            case PHASE -> ModItems.VOID_PHASE_MODULE.get();
+            case EROSION -> ModItems.VOID_EROSION_MODULE.get();
+        };
     }
 
     /** 新建一个数量为 1 的模块物品栈。 */
@@ -77,11 +105,10 @@ public enum VoidArmorModule implements StringRepresentable {
         if (item == null) {
             return null;
         }
-        if (item == ModItems.VOID_PORTAL_MODULE.get()) {
-            return PORTAL;
-        }
-        if (item == ModItems.VOID_PHASE_MODULE.get()) {
-            return PHASE;
+        for (VoidArmorModule module : values()) {
+            if (item == module.moduleItem()) {
+                return module;
+            }
         }
         return null;
     }

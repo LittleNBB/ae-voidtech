@@ -61,6 +61,8 @@ public final class ModCreativeTabs {
                         output.accept(ModItems.VOID_ARMOR_BOOTS.get());
                         output.accept(ModItems.VOID_PORTAL_MODULE.get());
                         output.accept(ModItems.VOID_PHASE_MODULE.get());
+                        // 虚空侵蚀模块：装在头盔上，按 R 启动球形侵蚀脉冲。
+                        output.accept(ModItems.VOID_EROSION_MODULE.get());
                     })
                     .build());
 }

@@ -3,6 +3,7 @@ package dev.voidcore.client;
 import com.mojang.blaze3d.platform.InputConstants;
 
 import dev.voidcore.VoidCore;
+import dev.voidcore.armor.net.VoidErosionPayload;
 import dev.voidcore.armor.net.VoidPhaseTogglePayload;
 import dev.voidcore.armor.net.VoidPortalActionPayload;
 import net.minecraft.client.KeyMapping;
@@ -94,6 +95,22 @@ public final class VoidArmorKeys {
             GLFW.GLFW_KEY_P,
             CATEGORY);
 
+    /**
+     * 启动虚空侵蚀脉冲（{@code R}）。
+     *
+     * <p>默认键选 {@code R}：{@code V}/{@code B}/{@code N} 已被传送门三个动作占用、
+     * {@code P} 是相位，而 {@code R} 在原版默认绑定里没有主用途（{@code F3+R} 之类是组合键，
+     * 不冲突）。玩家仍可在「控制」里改。</p>
+     *
+     * <p>与其它四个键一样：<b>只发意图，不发坐标</b>。球心由服务端读玩家真实位置。</p>
+     */
+    public static final KeyMapping EROSION_PULSE = new KeyMapping(
+            "key.voidcore.erosion_pulse",
+            KeyConflictContext.IN_GAME,
+            InputConstants.Type.KEYSYM,
+            GLFW.GLFW_KEY_R,
+            CATEGORY);
+
     private VoidArmorKeys() {
     }
 
@@ -111,6 +128,7 @@ public final class VoidArmorKeys {
         event.register(PORTAL_FIX);
         event.register(PORTAL_CLEAR);
         event.register(PHASE_TOGGLE);
+        event.register(EROSION_PULSE);
     }
 
     /**
@@ -158,6 +176,11 @@ public final class VoidArmorKeys {
         while (PHASE_TOGGLE.consumeClick()) {
             // 空包：只能表达「按了一下」，最终状态由服务端能力判定决定。
             PacketDistributor.sendToServer(new VoidPhaseTogglePayload());
+        }
+
+        while (EROSION_PULSE.consumeClick()) {
+            // 空包：球心与全部前置校验都在服务端，客户端只说「我按了」。
+            PacketDistributor.sendToServer(new VoidErosionPayload());
         }
     }
 }

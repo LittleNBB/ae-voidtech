@@ -1,6 +1,7 @@
 package dev.voidcore.armor;
 
 import dev.voidcore.VoidCore;
+import dev.voidcore.armor.erosion.VoidErosionService;
 import dev.voidcore.armor.net.VoidArmorNetHandler;
 import dev.voidcore.armor.phase.VoidPhaseService;
 import dev.voidcore.armor.portal.VoidPortalService;
@@ -35,7 +36,8 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
  * <h2>六个时机</h2>
  * <ol>
  *   <li><b>登录</b> —— 把权威初值推给客户端，覆盖它可能残留的旧标志；</li>
- *   <li><b>胸甲槽变化</b> —— 拆模块 / 脱胸甲 / 整套拆散，都要立刻停；</li>
+ *   <li><b>装备变化</b> —— 拆模块 / 脱胸甲 / 脱头盔 / 整套拆散，都要立刻停；
+ *       侵蚀领域在这一步<b>只脱钩不丢状态</b>，由领域自己在随后 tick 里无晶体收回；</li>
  *   <li><b>死亡</b> —— 状态不跨死亡保留；</li>
  *   <li><b>断线</b> —— 运行时 Map 里的条目不能留给下一个登录会话；</li>
  *   <li><b>重生（Clone）</b> —— 旧实体被新实体替换，旧 UUID 的相位必须还原；</li>
@@ -93,6 +95,14 @@ public final class VoidArmorCleanup {
         if (!(event.getEntity() instanceof ServerPlayer player) || player.level().isClientSide()) {
             return;
         }
+
+        // 侵蚀领域只关心「头盔」这一个槽（EROSION 模块在 HEAD 上），
+        // 但「整套拆散」也可能从胸甲/靴子/护腿开始，所以先做领域判定。
+        // 一旦头盔被摘或整套失效，领域立刻失去维持资格 → 走无晶体收回（不直接丢状态）。
+        if (!VoidArmorItem.isModuleActive(player, VoidArmorModule.EROSION)) {
+            VoidErosionService.cancelFor(player.getUUID());
+        }
+
         if (event.getSlot() != EquipmentSlot.CHEST) {
             return;
         }
@@ -124,6 +134,10 @@ public final class VoidArmorCleanup {
         if (VoidPortalService.removeTransientFor(player.getUUID(), player.getServer()) != null) {
             VoidArmorNetHandler.sendPortalSync(player);
         }
+        // 侵蚀领域：施法状态不跨死亡保留，但**不能直接丢状态** ——
+        // 直接丢会让半个球永久留在世界里。cancelFor 只做「脱钩」，领域随后
+        // 因付不出晶体自动转收回，由服务器时钟逐层还原（见 VoidErosionService）。
+        VoidErosionService.cancelFor(player.getUUID());
         VoidArmorRuntime.forget(player.getUUID());
     }
 
@@ -141,6 +155,7 @@ public final class VoidArmorCleanup {
         }
         VoidPhaseService.onPlayerRemoved(player);
         VoidPortalService.removeTransientFor(player.getUUID(), player.getServer());
+        VoidErosionService.cancelFor(player.getUUID());
         VoidArmorRuntime.forget(player.getUUID());
     }
 
@@ -178,6 +193,9 @@ public final class VoidArmorCleanup {
         VoidPhaseService.onPlayerRemoved(player);
         VoidPortalService.removeTransientFor(player.getUUID(), player.getServer());
         VoidArmorNetHandler.sendPortalSync(player);
+        // 换维度：施法状态不跟着走（规格明确）。领域本体留在原维度，
+        // 因「玩家不在本维度」而付不出维持费 → 自动逐层收回，不会丢下半个洞。
+        VoidErosionService.cancelFor(player.getUUID());
         // reset() 而不是 forget()：玩家仍然在线，运行时条目留着（省一次分配），
         // 但模块生效集/相位意图/穿门冷却全部回到初值，避免旧维度的事实泄漏到新维度。
         VoidArmorRuntime.of(player).reset();

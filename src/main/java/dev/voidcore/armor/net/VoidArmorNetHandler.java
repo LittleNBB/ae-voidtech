@@ -1,6 +1,7 @@
 package dev.voidcore.armor.net;
 
 import dev.voidcore.VoidCore;
+import dev.voidcore.armor.erosion.VoidErosionService;
 import dev.voidcore.armor.phase.VoidPhaseFlags;
 import dev.voidcore.armor.phase.VoidPhaseService;
 import dev.voidcore.armor.portal.VoidPortalPair;
@@ -154,6 +155,28 @@ public final class VoidArmorNetHandler {
         sendPhaseState(sp, flipped && after);
         VoidCore.LOGGER.debug("[voidcore] 相位意图 {} by {}：{} → {}（toggle 返回 {}）",
                 payload.describe(), sp.getGameProfile().getName(), before, after, reported);
+    }
+
+    // =========================================================================
+    // 客户端 → 服务端：球形虚空侵蚀脉冲
+    // =========================================================================
+
+    /**
+     * 处理侵蚀意图（按了一下侵蚀键）。
+     *
+     * <p><b>包里没有坐标</b>：球心由 {@link VoidErosionService#requestPulse} 在服务端读
+     * {@code player.blockPosition()} 得到。所有前置校验（活着 / 非旁观 / 齐套 /
+     * 头盔带侵蚀模块 / 没有已在跑的脉冲）也都在服务端那一侧，
+     * 这里不做任何二次判定 —— 两份判定迟早会漂移成两套真相。</p>
+     */
+    public static void handleErosionPulse(VoidErosionPayload payload, IPayloadContext context) {
+        if (!(context.player() instanceof ServerPlayer sp)) {
+            VoidCore.LOGGER.warn("[voidcore] 侵蚀意图包在非服务端玩家上被处理：{}", payload.describe());
+            return;
+        }
+        boolean started = VoidErosionService.requestPulse(sp);
+        VoidCore.LOGGER.debug("[voidcore] 侵蚀意图 {} by {}：{}",
+                payload.describe(), sp.getGameProfile().getName(), started ? "已启动" : "未生效");
     }
 
     // =========================================================================

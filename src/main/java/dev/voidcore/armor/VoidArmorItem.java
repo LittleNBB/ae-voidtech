@@ -3,6 +3,7 @@ package dev.voidcore.armor;
 import dev.voidcore.registry.ModArmorMaterials;
 import dev.voidcore.registry.ModDataComponents;
 import java.util.List;
+import javax.annotation.Nullable;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
@@ -25,9 +26,24 @@ import net.minecraft.world.item.TooltipFlag;
  * <ol>
  *   <li><b>对外判定 API</b> —— {@link #isFullSet(Player)} 与
  *       {@link #isModuleActive(Player, VoidArmorModule)}，供其它系统直接复用；</li>
- *   <li><b>模块装卸</b> —— 覆盖原版背包的「抓起模块右键胸甲 / 空手右键拿出模块」，
+ *   <li><b>模块装卸</b> —— 覆盖原版背包的「抓起模块右键对应装甲 / 空手右键拿出模块」，
  *       模块集合存在 {@link ModDataComponents#VOID_ARMOR_MODULES} 里。</li>
  * </ol>
+ *
+ * <h2>模块按槽位归属（2026-12 虚空侵蚀模块带来的扩展）</h2>
+ *
+ * <p>最初只有胸甲承载模块，所以「能不能装」是一个 {@code boolean}。加入虚空侵蚀模块
+ * （装在<b>头盔</b>上）之后，「能不能装」不再是一个布尔值，而是
+ * <b>「这件装甲的槽位 == 这个模块的槽位」</b>（{@link VoidArmorModule#slot()}）。
+ * 三处都从这一条派生，不再各自维护映射表：</p>
+ * <ul>
+ *   <li>{@link #accepts(VoidArmorModule)} —— 装卸钩子的准入判断；</li>
+ *   <li>{@link #isModuleActive(Player, VoidArmorModule)} —— 读<b>该模块所属槽位</b>的那一件；</li>
+ *   <li>{@link #appendHoverText} —— 非空模块集才画「已装模块」标题。</li>
+ * </ul>
+ * <p>注意「读哪个槽位」必须跟着模块走，而不是跟着「当前这件物品」走：
+ * 判定是从玩家出发的（{@code isModuleActive(player, module)}），
+ * 若固定读胸甲，头盔上的侵蚀模块就永远不生效 —— 而且这种错<b>编译不报错</b>。</p>
  *
  * <h2>模块装卸为什么用 overrideOtherStackedOnMe</h2>
  *
@@ -56,7 +72,8 @@ import net.minecraft.world.item.TooltipFlag;
  *   <li>{@code item.voidcore.void_armor.set_bonus} —— 齐套说明；</li>
  *   <li>{@code voidcore.tooltip.void_armor.modules} —— 「已装模块」标题；</li>
  *   <li>{@code voidcore.tooltip.void_armor.module.portal.name/.desc}、</li>
- *   <li>{@code voidcore.tooltip.void_armor.module.phase.name/.desc}。</li>
+ *   <li>{@code voidcore.tooltip.void_armor.module.phase.name/.desc}、</li>
+ *   <li>{@code voidcore.tooltip.void_armor.module.erosion.name/.desc}。</li>
  * </ul>
  */
 public class VoidArmorItem extends ArmorItem {
@@ -67,18 +84,30 @@ public class VoidArmorItem extends ArmorItem {
     /** 齐套说明键。 */
     public static final String TOOLTIP_SET_BONUS = "item.voidcore.void_armor.set_bonus";
 
-    /** 该件是否可装模块（本轮只有胸甲为 {@code true}）。 */
-    private final boolean moduleCapable;
+    /** 该件所属槽位（由 {@link ArmorItem.Type#getSlot()} 决定，模块归属比对用）。 */
+    private final EquipmentSlot slot;
 
     public VoidArmorItem(Type type, Properties properties) {
         super(ModArmorMaterials.VOID_ARMOR, type, properties.stacksTo(1).fireResistant());
-        // 只有胸甲承载模块；其它三件拿到的模块集恒为空，钩子直接让给原版。
-        this.moduleCapable = type == Type.CHESTPLATE;
+        // 槽位来自 ArmorItem.Type，不在本类里重写一遍映射：
+        // 头盔承载侵蚀模块、胸甲承载传送/相位模块，全部由 VoidArmorModule#slot() 对齐。
+        this.slot = type.getSlot();
     }
 
-    /** 该件是否可装模块。 */
-    public boolean isModuleCapable() {
-        return this.moduleCapable;
+    /** 该件所属的装备槽位。 */
+    public EquipmentSlot armorSlot() {
+        return this.slot;
+    }
+
+    /**
+     * 该件能否装这个模块（装卸钩子的准入判断）。
+     *
+     * <p>唯一规则：<b>模块的归属槽位等于本件的槽位</b>。于是「虚空侵蚀模块只能进头盔、
+     * 传送/相位模块只能进胸甲」不需要任何额外分支；将来加护腿/靴模块也只要在枚举里
+     * 声明槽位，这里一行都不用改。</p>
+     */
+    public boolean accepts(@Nullable VoidArmorModule module) {
+        return module != null && module.slot() == this.slot;
     }
 
     // =========================================================================
@@ -108,13 +137,16 @@ public class VoidArmorItem extends ArmorItem {
     /**
      * 该模块是否<b>正在生效</b>。
      *
-     * <p>语义按规格：<b>齐套 + 胸甲上装着这个模块</b>。这样「只穿胸甲带模块」不会白送能力，
-     * 玩家必须凑齐四件 —— 这是「虚空装甲」作为一整套的设计意图。</p>
+     * <p>语义按规格：<b>齐套 + 模块所属槽位的那一件上装着这个模块</b>。这样「只穿一件带模块」
+     * 不会白送能力，玩家必须凑齐四件 —— 这是「虚空装甲」作为一整套的设计意图。</p>
+     *
+     * <p><b>读哪个槽位跟着模块走</b>（{@link VoidArmorModule#slot()}），不写死胸甲：
+     * 虚空侵蚀模块在头盔上，写死 {@code EquipmentSlot.CHEST} 会让它永远判定为未生效。</p>
      */
     public static boolean isModuleActive(Player player, VoidArmorModule module) {
         return module != null
                 && isFullSet(player)
-                && hasModule(player.getItemBySlot(EquipmentSlot.CHEST), module);
+                && hasModule(player.getItemBySlot(module.slot()), module);
     }
 
     /** 任意一件虚空装甲是否装着该模块（不看是否齐套 / 是否穿在身上）。 */
@@ -168,10 +200,6 @@ public class VoidArmorItem extends ArmorItem {
     @Override
     public boolean overrideOtherStackedOnMe(ItemStack selfStack, ItemStack carriedStack, Slot slot,
                                             ClickAction action, Player player, SlotAccess carriedAccess) {
-        // 只有胸甲承载模块；其它三件把钩子让给原版（右键仍是正常的装备/交换行为）。
-        if (!this.moduleCapable) {
-            return false;
-        }
         // 只接管右键。左键（PRIMARY）留给原版做「拿起 / 放下」，否则玩家的基本操作会被吃掉。
         if (action != ClickAction.SECONDARY) {
             return false;
@@ -188,15 +216,16 @@ public class VoidArmorItem extends ArmorItem {
     }
 
     /**
-     * 装一个模块：光标上的模块物品 → 胸甲。
+     * 装一个模块：光标上的模块物品 → 本件装甲。
      *
      * <p>返回 {@code false} 表示「这次点击不该被我们接管」，原版会继续按普通点击处理 ——
-     * 例如光标拿的不是模块、或胸甲已经装着同一种。刻意<b>不</b>返回 {@code true}
-     * 来「假装处理了」，否则玩家会看到点了没反应、还以为物品被吞了。</p>
+     * 例如光标拿的不是模块、模块不属于本件槽位、或本件已经装着同一种。刻意<b>不</b>返回
+     * {@code true} 来「假装处理了」，否则玩家会看到点了没反应、还以为物品被吞了。</p>
      */
     private boolean installOne(ItemStack selfStack, ItemStack carriedStack, Slot slot, Player player) {
         VoidArmorModule module = VoidArmorModule.fromItem(carriedStack.getItem());
-        if (module == null) {
+        // 槽位不匹配（例如拿侵蚀模块右键胸甲）：交回原版，不吞物品。
+        if (!accepts(module)) {
             return false;
         }
         VoidArmorModules current = readModules(selfStack);
@@ -228,7 +257,7 @@ public class VoidArmorItem extends ArmorItem {
         VoidArmorModules current = readModules(selfStack);
         VoidArmorModule module = current.last();
         if (module == null) {
-            // 胸甲上没有模块：交回原版，右键就是普通的拿起半组行为。
+            // 本件上没有模块：交回原版，右键就是普通的拿起半组行为。
             return false;
         }
 
@@ -256,11 +285,6 @@ public class VoidArmorItem extends ArmorItem {
 
         tooltip.add(Component.translatable(TOOLTIP_SET_BONUS).withStyle(ChatFormatting.DARK_PURPLE));
 
-        if (!this.moduleCapable) {
-            return;
-        }
-
-        // 已装模块：每个一行「· <模块名>」，键 voidcore.tooltip.void_armor.module.<id>.name
         VoidArmorModules modules = readModules(stack);
         if (!modules.isEmpty()) {
             tooltip.add(Component.translatable(TOOLTIP_HEADER).withStyle(ChatFormatting.GRAY));

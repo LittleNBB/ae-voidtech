@@ -6,6 +6,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.BakedModel;
@@ -20,6 +21,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.client.ChunkRenderTypeSet;
 import net.neoforged.neoforge.client.model.BakedModelWrapper;
 import net.neoforged.neoforge.client.model.IQuadTransformer;
+import net.neoforged.neoforge.client.model.QuadTransformers;
 import net.neoforged.neoforge.client.model.data.ModelData;
 import net.neoforged.neoforge.client.model.data.ModelProperty;
 import org.jetbrains.annotations.Nullable;
@@ -53,8 +55,30 @@ final class VoidSpaceModel extends BakedModelWrapper<BakedModel> {
         }
     }
 
+    /**
+     * 材质切换（2026-12）：主资源现在是<b>白面黑边</b>，所以两边的光照策略必须分开处理。
+     *
+     * <h2>面（mist）不能发黑</h2>
+     *
+     * <p>白面靠贴图本身的亮度，但方块光照会把它<b>乘暗</b>。若沿用模型 JSON 里的
+     * {@code block_light: 6 / sky_light: 6}，在暗处白面会被压成灰 —— 玩家看到的是
+     * 「雾面发黑」，正是规格要避免的。所以这里给 mist 的每个四边形强制写
+     * {@link LightTexture#FULL_BRIGHT}：白面永远按满亮度渲染，与所处光照无关。</p>
+     *
+     * <h2>棱边（rim）要保持黑</h2>
+     *
+     * <p>rim 贴图本身是纯黑 + 少量渐隐，任何提亮都会让它变灰、失去「黑边」的识别度。
+     * 所以 rim <b>保持模型 JSON 里给的 12/12</b>（不拉满），并且<b>不</b>做任何颜色乘算 ——
+     * 黑色乘以亮度仍然是黑，但若把亮度拉到 15 再叠上雾色，边缘会泛出雾的亮色。
+     * 这里用「rim 走原样、mist 走满亮」这一组非对称处理，让黑边在任何雾色下都是黑的。</p>
+     *
+     * <p>为什么不用 {@code QuadTransformers.applyingColor} 把 rim 涂黑：
+     * 那会把渐隐部分也一起涂成不透明黑，边缘从「雾化消失」变成「硬黑块」。
+     * 贴图已经承载了正确的明暗，这里只控制光照强度。</p>
+     */
     private VoidSpaceModel(BakedModel space, BakedModel rim) {
         super(space);
+        IQuadTransformer brighten = QuadTransformers.applyingLightmap(LightTexture.FULL_BRIGHT);
         for (Direction face : FACES) {
             List<BakedQuad> original = space.getQuads(null, face, RandomSource.create(0), ModelData.EMPTY, null);
             List<List<BakedQuad>> tiles = new ArrayList<>(TILES * TILES);
@@ -62,10 +86,15 @@ final class VoidSpaceModel extends BakedModelWrapper<BakedModel> {
                 for (int u = 0; u < TILES; u++) {
                     int column = u;
                     int row = v;
-                    tiles.add(original.stream().map(quad -> mistTile(quad, column, row)).toList());
+                    // 先切 UV，再统一提亮：顺序无关，但放在一起读更清楚。
+                    tiles.add(original.stream()
+                            .map(quad -> mistTile(quad, column, row))
+                            .map(brighten::process)
+                            .toList());
                 }
             }
             mist.put(face, List.copyOf(tiles));
+            // rim 不做任何光照变换：保持模型 JSON 里的 12/12，让黑色棱边维持黑。
             rims.put(face, List.copyOf(rim.getQuads(null, face, RandomSource.create(0), ModelData.EMPTY, null)));
         }
     }

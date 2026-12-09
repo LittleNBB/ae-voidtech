@@ -76,6 +76,12 @@ public final class VoidArmorNet {
                 VoidPhaseTogglePayload.STREAM_CODEC,
                 VoidArmorNetHandler::handlePhaseToggle);
 
+        // 侵蚀意图：空包，球心由服务端读玩家真实位置（见 VoidErosionPayload）。
+        reg.playToServer(
+                VoidErosionPayload.TYPE,
+                VoidErosionPayload.STREAM_CODEC,
+                VoidArmorNetHandler::handleErosionPulse);
+
         // ---- 服务端 → 客户端 ----
         // 相位是否生效：写到两端可加载的 VoidPhaseFlags，不碰任何 client 包。
         reg.playToClient(
@@ -89,7 +95,7 @@ public final class VoidArmorNet {
                 VoidPortalSyncPayload.STREAM_CODEC,
                 VoidArmorNetHandler::handlePortalSync);
 
-        VoidCore.LOGGER.debug("[voidcore] 已注册虚空装甲网络包（2 个 playToServer / 2 个 playToClient, version={}）",
+        VoidCore.LOGGER.debug("[voidcore] 已注册虚空装甲网络包（3 个 playToServer / 2 个 playToClient, version={}）",
                 VoidPortalActionPayload.PROTOCOL_VERSION);
     }
 }

@@ -36,7 +36,6 @@ public final class ClientSetup {
         event.register(ModMenus.POWER_CORE.get(), PowerCoreScreen::new);
         // 虚空升级终端（M2-046）：升级树 GUI
         event.register(ModMenus.UPGRADE_TREE.get(), UpgradeTreeScreen::new);
-        event.register(ModMenus.VOID_MASS_CORE.get(), VoidMassCoreScreen::new);
     }
 
     @SubscribeEvent

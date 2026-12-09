@@ -252,4 +252,19 @@ public final class ModItems {
     public static final DeferredHolder<Item, VoidArmorModuleItem> VOID_PHASE_MODULE =
             REGISTER.register("void_phase_module",
                     () -> new VoidArmorModuleItem(VoidArmorModule.PHASE, new Item.Properties()));
+
+    /**
+     * 虚空侵蚀模块（只能装进<b>虚空头盔</b>，每种最多 1 个）。
+     *
+     * <p>装上后按 {@code key.voidcore.erosion_pulse}（默认 {@code R}）启动一次球形侵蚀脉冲：
+     * 以玩家当前位置为球心、半径 8 格（直径 16 格），按离球心距离从内到外逐层推进，
+     * <b>半径每 2 tick 增加 1 格，半径 8 共 16 tick 完成</b>。
+     * 脉冲只触发一次，结束后地形保留为虚空。</p>
+     *
+     * <p>注册 id 与 {@link VoidArmorModule#EROSION} 的 {@code serializedName}
+     * <b>必须一致</b>（{@code VoidArmorModule#moduleItem} 靠 {@code ModItems} 反查）。</p>
+     */
+    public static final DeferredHolder<Item, VoidArmorModuleItem> VOID_EROSION_MODULE =
+            REGISTER.register("void_erosion_module",
+                    () -> new VoidArmorModuleItem(VoidArmorModule.EROSION, new Item.Properties()));
 }
