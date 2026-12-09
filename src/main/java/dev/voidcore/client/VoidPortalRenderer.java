@@ -367,11 +367,24 @@ public final class VoidPortalRenderer {
                 buffers.endBatch(FACE);
             }
 
+            // 只画玩家所在那一侧的门框，<b>不画对侧门框</b>。
+            //
+            // 为什么：两扇门的白框是分别画在各自世界坐标上的。玩家站在 A 门这边透过去看，
+            // 对侧的 B 门框也会被画出来，于是门洞里会出现「另一个门框」——
+            // 正确的空间感应该是「你在 A 门处，透过它看到的是 B 门外的世界」，
+            // 而 B 门本身在那一侧应该不可见（你相当于就站在它上面）。
+            //
+            // 判据用眼睛到两门底点的水平距离：近的那扇是「本侧」，远的是「对侧」。
+            // 不用 sideOf（那判的是法线正负侧），因为两门朝向可以任意摆，
+            // 而距离在任意摆法下都能稳定区分玩家当前靠哪扇门。
+            boolean playerNearerToA = eye == null
+                    || horizontalDistanceSqr(eye, doorA) <= horizontalDistanceSqr(eye, doorB);
+
             VertexConsumer mist = buffers.getBuffer(MIST);
-            if (visibleA) {
+            if (visibleA && playerNearerToA) {
                 drawMistFrame(poses, mist, doorA);
             }
-            if (visibleB) {
+            if (visibleB && !playerNearerToA) {
                 drawMistFrame(poses, mist, doorB);
             }
             buffers.endBatch(MIST);
@@ -596,10 +609,15 @@ public final class VoidPortalRenderer {
             BufferBuilder buffer = tesselator.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
             PoseStack.Pose pose = poses.last();
             // 左下 → 右下 → 右上 → 左上，与 drawFace 完全同一绕序，只是把颜色换成 UV。
-            addTexturedVertex(buffer, pose, corners[PortalPerspective.CORNER_LEFT_BOTTOM], 1.0F, 0.0F);
-            addTexturedVertex(buffer, pose, corners[PortalPerspective.CORNER_RIGHT_BOTTOM], 0.0F, 0.0F);
-            addTexturedVertex(buffer, pose, corners[PortalPerspective.CORNER_RIGHT_TOP], 0.0F, 1.0F);
-            addTexturedVertex(buffer, pose, corners[PortalPerspective.CORNER_LEFT_TOP], 1.0F, 1.0F);
+            //
+            // U 的方向：framebuffer 颜色纹理的原点在<b>左下</b>，u 沿 +X 递增。
+            // 所以门面的「左」角必须取 u=0、「右」角取 u=1。
+            // （曾写成左角 u=1 / 右角 u=0，等于水平整体翻转，实机表现为
+            //   「放在对侧门右边的东西，从这侧看跑到了左边」——纯镜像。）
+            addTexturedVertex(buffer, pose, corners[PortalPerspective.CORNER_LEFT_BOTTOM], 0.0F, 0.0F);
+            addTexturedVertex(buffer, pose, corners[PortalPerspective.CORNER_RIGHT_BOTTOM], 1.0F, 0.0F);
+            addTexturedVertex(buffer, pose, corners[PortalPerspective.CORNER_RIGHT_TOP], 1.0F, 1.0F);
+            addTexturedVertex(buffer, pose, corners[PortalPerspective.CORNER_LEFT_TOP], 0.0F, 1.0F);
 
             MeshData mesh = buffer.buildOrThrow();
             BufferUploader.draw(mesh);
@@ -618,6 +636,20 @@ public final class VoidPortalRenderer {
             RenderSystem.setShaderTexture(0, previousSlotZero);
         }
         return drew;
+    }
+
+    /**
+     * 眼睛到门底点的<b>水平</b>距离平方（忽略 Y）。
+     *
+     * <p>忽略 Y 的理由：门可以搭在不同高度，竖直落差会让「玩家更靠哪扇门」判断失真——
+     * 站在 A 门正下方的高台上时，竖直距离可能大于到 B 门的水平距离。</p>
+     *
+     * <p>返回平方值而非开方：只用于比较大小，省一次 sqrt。</p>
+     */
+    private static double horizontalDistanceSqr(PortalPerspective.Pose eye, PortalPerspective.Door door) {
+        double dx = eye.x() - door.x();
+        double dz = eye.z() - door.z();
+        return dx * dx + dz * dz;
     }
 
     /** 往 QUADS 里写一个带 UV 的顶点（坐标是相对相机的世界坐标，由 pose 的平移负责）。 */
