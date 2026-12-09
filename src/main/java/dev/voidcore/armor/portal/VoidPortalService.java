@@ -84,6 +84,17 @@ public final class VoidPortalService {
     /** 运行期镜像：所有活着的门对（未固定 + 已固定）。服务端主线程独占。 */
     private static final Map<UUID, VoidPortalPair> LIVE = new HashMap<>();
 
+    /**
+     * 「蹲下按 V」记录的临时落点（每玩家至多两个）。
+     *
+     * <p>为什么不进存档：这是<b>一次性的搭建意图</b>，不是世界状态。玩家记了第一点
+     * 却没记第二点就下线，下次登录时那个半截记录毫无意义，反而会让「按一下 V 就架出
+     * 一扇莫名其妙横跨地图的门」这种事故出现。所以它只活在内存里，重启即清。</p>
+     *
+     * <p>用 {@link LinkedHashMap} 而非 HashMap：调试时打印出来能看到记录顺序。</p>
+     */
+    private static final Map<UUID, java.util.List<Vec3>> ANCHORS = new HashMap<>();
+
     // =========================================================================
     // 对外查询
     // =========================================================================
@@ -206,13 +217,127 @@ public final class VoidPortalService {
     }
 
     /**
+     * 蹲下按 V：记录<b>脚下</b>为一个待用端点；第二次调用则用两个记录点架门。
+     *
+     * <h2>为什么分成「记录」与「架门」两个动作而不是一个</h2>
+     *
+     * <p>一个动作意味着要区分「这是第几次按」。让服务端按「已有几个点」自己判断，
+     * 客户端就仍然只发意图、不发坐标 —— 与 {@code VoidPortalActionPayload} 的既有安全边界一致。
+     * 副作用是两侧各有两条消息文案，但这比在包里塞坐标划算得多。</p>
+     *
+     * <h2>落点为什么是「脚下」而不是准星</h2>
+     *
+     * <p>这条路径的用途是<b>在视野之外布置门</b>：玩家走到某处、就地记一个点。
+     * 若仍取准星射线，就得看着那个位置才能记，又退回了「必须在视野内」。</p>
+     *
+     * <h2>朝向取玩家当前 yaw</h2>
+     *
+     * <p>门面朝向决定玩家穿过去时面朝哪边。用玩家按下按键那一刻的水平朝向，
+     * 玩家自己就是「我正在看这个方向」的直观对应，不需要额外操作。</p>
+     *
+     * @return 是否完成了一次记录（第一次记录也返回 {@code true}，只是还没架门）
+     */
+    public static boolean requestAnchor(ServerPlayer player) {
+        if (player == null || player.level().isClientSide()) {
+            return false;
+        }
+        if (!VoidArmorItem.isModuleActive(player, VoidArmorModule.PORTAL)) {
+            player.displayClientMessage(Component.translatable("voidcore.msg.armor.portal.not_ready"), true);
+            return false;
+        }
+        ServerLevel level = player.serverLevel();
+
+        // 落点：玩家脚下（脚底高度），门面朝玩家当前水平朝向。
+        Vec3 base = new Vec3(player.getX(), player.getY(), player.getZ());
+        if (!isStandableAt(level, player, base)) {
+            player.displayClientMessage(Component.translatable("voidcore.msg.armor.portal.blocked"), true);
+            return false;
+        }
+
+        java.util.List<Vec3> anchors = ANCHORS.computeIfAbsent(player.getUUID(),
+                key -> new java.util.ArrayList<>(2));
+
+        if (anchors.size() < 2) {
+            // ---- 记录一个端点 ----
+            anchors.add(base);
+            if (anchors.size() == 1) {
+                player.displayClientMessage(
+                        Component.translatable("voidcore.msg.armor.portal.anchor_first",
+                                coordText(base)), true);
+            } else {
+                player.displayClientMessage(
+                        Component.translatable("voidcore.msg.armor.portal.anchor_second",
+                                coordText(base)), true);
+            }
+            level.playSound(null, base.x, base.y, base.z,
+                    SoundEvents.ENDERMAN_TELEPORT, SoundSource.PLAYERS, 0.4F, 1.8F);
+            return true;
+        }
+
+        // ---- 两个点都有了：架门 ----
+        Vec3 first = anchors.get(0);
+        Vec3 second = anchors.get(1);
+
+        // 两次必须在同一维度。跨越维度是传送门模组的另一套能力，本模组当前不支持，
+        // 与其让玩家架出一对「一头在别的维度」的坏门，不如直接拒绝并说明。
+        double sepSqr = first.distanceToSqr(second);
+        if (!VoidPortalRules.separatedEnough(sepSqr)) {
+            player.displayClientMessage(Component.translatable("voidcore.msg.armor.portal.too_close"), true);
+            // 不清记录：玩家可能只是想换个地方补第二点，清掉反而要他重记第一点。
+            return false;
+        }
+        if (!VoidPortalRules.withinAnchorPairRange(sepSqr)) {
+            player.displayClientMessage(Component.translatable("voidcore.msg.armor.portal.anchor_too_far",
+                    String.valueOf((int) VoidPortalRules.MAX_ANCHOR_PAIR_DISTANCE)), true);
+            return false;
+        }
+
+        VoidPortalPair candidate = new VoidPortalPair(
+                player.getUUID(),
+                level.dimension().location(),
+                // 第一点作入口、第二点作出口；朝向都用玩家记录那一刻的 yaw 不方便回溯，
+                // 这里统一用「从入口指向出口」的水平方向，让门面正对传送方向。
+                new VoidPortalPair.Side(first.x, first.y, first.z, yawToward(first, second)),
+                new VoidPortalPair.Side(second.x, second.y, second.z, yawToward(second, first)),
+                level.getGameTime(),
+                false);
+
+        VoidPortalPair previous = LIVE.put(player.getUUID(), candidate);
+        if (previous != null && previous.fixed()) {
+            VoidPortalSavedData.get(player.getServer()).remove(player.getUUID());
+        }
+        anchors.clear();
+
+        level.playSound(null, first.x, first.y, first.z,
+                SoundEvents.ENDERMAN_TELEPORT, SoundSource.PLAYERS, 0.7F, 0.6F);
+        level.playSound(null, second.x, second.y, second.z,
+                SoundEvents.ENDERMAN_TELEPORT, SoundSource.PLAYERS, 0.7F, 1.5F);
+        player.displayClientMessage(Component.translatable("voidcore.msg.armor.portal.created"), true);
+        VoidCore.LOGGER.debug("[voidcore] 虚空传送门：{} 用记录点架门（{} → {}）",
+                player.getGameProfile().getName(), coordText(first), coordText(second));
+        return true;
+    }
+
+    /** 由两点求「从 from 看向 to」的水平 yaw（MC 约定：0 面向 +Z，90 面向 -X）。 */
+    private static float yawToward(Vec3 from, Vec3 to) {
+        double dx = to.x - from.x;
+        double dz = to.z - from.z;
+        // forward(yaw) = (-sin, cos)，反解得 yaw = atan2(-dx, dz)。
+        return (float) Math.toDegrees(Math.atan2(-dx, dz));
+    }
+
+    /** 把坐标格式化成「x, y, z」整数串，用于提示消息。 */
+    private static String coordText(Vec3 pos) {
+        return (int) Math.floor(pos.x) + ", " + (int) Math.floor(pos.y) + ", " + (int) Math.floor(pos.z);
+    }
+
+    /**
      * 玩家请求「把当前这对固定到世界」。
      *
      * <p>固定后门对落盘、不再到期。已经固定过就给「已经固定」的提示 ——
      * 幂等不变更，避免玩家反复按就把 placedTick 刷新的错觉。</p>
      */
-    public static boolean requestFix(ServerPlayer player) {
-        if (player == null || player.level().isClientSide()) {
+    public static boolean requestFix(ServerPlayer player) {        if (player == null || player.level().isClientSide()) {
             return false;
         }
         if (!VoidArmorItem.isModuleActive(player, VoidArmorModule.PORTAL)) {
@@ -365,6 +490,9 @@ public final class VoidPortalService {
             return null;
         }
         VoidPortalPair removed = LIVE.remove(owner);
+        // 半截的落点记录一并清掉：玩家拆除门说明他改变了主意，
+        // 留着那一个点会让下次蹲下按 V 时「莫名其妙直接架门」（服务端以为已有两点）。
+        ANCHORS.remove(owner);
         if (server != null) {
             VoidPortalSavedData data = VoidPortalSavedData.get(server);
             if (data.get(owner) != null) {

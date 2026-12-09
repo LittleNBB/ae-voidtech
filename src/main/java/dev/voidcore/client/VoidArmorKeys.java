@@ -129,8 +129,20 @@ public final class VoidArmorKeys {
         }
 
         while (PORTAL_CREATE.consumeClick()) {
-            PacketDistributor.sendToServer(
-                    new VoidPortalActionPayload(VoidPortalActionPayload.Action.CREATE));
+            // 同一个 V 键承载两种意图，按「是否蹲下」区分：
+            //   站立 → CREATE（身前 + 准星所指处开一对，受 64 格上限约束）
+            //   蹲下 → ANCHOR（记录脚下为新端点，第二次则用两点架门，上限 256 格）
+            //
+            // 为什么复用 V 而不新增按键：玩家的心智模型是「V 是开门键」，
+            // 蹲下是同一个动作的修饰，符合 MC 里蹲下常作"备用功能"的惯例；
+            // 且不占「控制」界面里本就拥挤的键位。
+            //
+            // 用 isShiftKeyDown() 而不是 isCrouching()：后者在飞行、骑乘、
+            // 或刚松开蹲键的那一 tick 会短暂为 false，导致玩家按了却被当成站立。
+            boolean recording = minecraft.player != null && minecraft.player.isShiftKeyDown();
+            PacketDistributor.sendToServer(new VoidPortalActionPayload(
+                    recording ? VoidPortalActionPayload.Action.ANCHOR
+                              : VoidPortalActionPayload.Action.CREATE));
         }
 
         while (PORTAL_FIX.consumeClick()) {

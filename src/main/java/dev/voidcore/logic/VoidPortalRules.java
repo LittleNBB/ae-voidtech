@@ -30,7 +30,20 @@ package dev.voidcore.logic;
 public final class VoidPortalRules {
 
     /** 两端最大间距（格）。超过这个距离选择器不把两个门配成一对，避免跨半个地图乱连。 */
-    public static final double MAX_PAIR_DISTANCE = 48.0D;
+    public static final double MAX_PAIR_DISTANCE = 64.0D;
+
+    /**
+     * 用「蹲下按 V 记录两点」方式架门时的最大间距（格）。
+     *
+     * <p>比 {@link #MAX_PAIR_DISTANCE} 宽得多，因为这条路径的目的就是<b>在视野之外布置门</b>：
+     * 玩家先在一处记录、走到很远的地方再记录，两地之间才架门。若沿用 48/64 格上限，
+     * 这个功能的核心用途（跨远距离）就不成立了。</p>
+     *
+     * <p>为什么不是「无上限」：门对触发时会做传送，两端若相距数万格，服务端要同时
+     * 加载两处的区块，成本不可控。256 格既覆盖了「视野之外」，也不至于让
+     * 一次传送跨越过多未加载区域。</p>
+     */
+    public static final double MAX_ANCHOR_PAIR_DISTANCE = 256.0D;
 
     /**
      * 两端最小间距（格）。防止出入口重叠：重叠时玩家从出口出来就站在入口触发盒里，
@@ -129,6 +142,18 @@ public final class VoidPortalRules {
      */
     public static boolean withinPairRange(double distanceSqr) {
         return distanceSqr > 0.0D && distanceSqr <= MAX_PAIR_DISTANCE * MAX_PAIR_DISTANCE;
+    }
+
+    /**
+     * 「蹲下按 V 记录两点」路径的间距判定：{@code 0 < d² <= MAX_ANCHOR_PAIR_DISTANCE²}。
+     *
+     * <p>与 {@link #withinPairRange} 并列而不是替换：两条路径的意图不同，
+     * 准星开门要求两端都在视野内（短），记录开门允许跨越视野（长）。
+     * 合成一个带阈值参数的方法会让调用方必须显式传常量，反而容易传错。</p>
+     */
+    public static boolean withinAnchorPairRange(double distanceSqr) {
+        return distanceSqr > 0.0D
+                && distanceSqr <= MAX_ANCHOR_PAIR_DISTANCE * MAX_ANCHOR_PAIR_DISTANCE;
     }
 
     /** 两端是否离得够远：{@code d² >= MIN_PAIR_SEPARATION²}（等于边界算通过）。 */

@@ -81,17 +81,43 @@ class VoidPortalRulesTest {
         }
 
         @Test
-        @DisplayName("刚好 48 格仍在范围内")
+        @DisplayName("刚好到上限仍在范围内")
         void exactlyMaxAccepted() {
             assertTrue(VoidPortalRules.withinPairRange(
                     VoidPortalRules.MAX_PAIR_DISTANCE * VoidPortalRules.MAX_PAIR_DISTANCE));
         }
 
         @Test
-        @DisplayName("超过 48 格一点点就不成对")
+        @DisplayName("超过上限一点点就不成对")
         void slightlyOverMaxRejected() {
             double over = VoidPortalRules.MAX_PAIR_DISTANCE * VoidPortalRules.MAX_PAIR_DISTANCE + 0.01D;
             assertFalse(VoidPortalRules.withinPairRange(over));
+        }
+
+        @Test
+        @DisplayName("蹲+记录路径的上限比准星路径宽，且两者互不干扰")
+        void anchorRangeIsWiderThanAimRange() {
+            // 记录路径的上限必须更宽，否则「视野之外布置门」这个用途不成立。
+            assertTrue(VoidPortalRules.MAX_ANCHOR_PAIR_DISTANCE > VoidPortalRules.MAX_PAIR_DISTANCE,
+                    "记录路径上限必须大于准星路径上限");
+
+            // 取一个「准星路径拒绝、记录路径接受」的距离，证明两条判定确实分开。
+            double between = VoidPortalRules.MAX_PAIR_DISTANCE * VoidPortalRules.MAX_PAIR_DISTANCE
+                    + 100.0D;
+            assertFalse(VoidPortalRules.withinPairRange(between), "准星路径应拒绝这个距离");
+            assertTrue(VoidPortalRules.withinAnchorPairRange(between), "记录路径应接受这个距离");
+        }
+
+        @Test
+        @DisplayName("记录路径同样拒绝零距离与超上限")
+        void anchorRangeBounds() {
+            assertFalse(VoidPortalRules.withinAnchorPairRange(0.0D), "零距离仍是自己穿自己");
+            assertTrue(VoidPortalRules.withinAnchorPairRange(
+                    VoidPortalRules.MAX_ANCHOR_PAIR_DISTANCE * VoidPortalRules.MAX_ANCHOR_PAIR_DISTANCE),
+                    "刚好到上限应通过");
+            double over = VoidPortalRules.MAX_ANCHOR_PAIR_DISTANCE * VoidPortalRules.MAX_ANCHOR_PAIR_DISTANCE
+                    + 0.01D;
+            assertFalse(VoidPortalRules.withinAnchorPairRange(over), "超过上限应拒绝");
         }
 
         @Test

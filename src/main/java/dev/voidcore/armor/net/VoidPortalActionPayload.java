@@ -43,7 +43,22 @@ public record VoidPortalActionPayload(Action action) implements CustomPacketPayl
         FIX,
 
         /** 拆掉当前这对（未固定的也一并清）。 */
-        CLEAR;
+        CLEAR,
+
+        /**
+         * 蹲下按 V：记录<b>脚下</b>为一个待用端点；已有两个记录点时则用它们架门。
+         *
+         * <p>需求背景：普通 CREATE 要求出口在准星视野内（射线最多 32 格），
+         * 因此「想在视野之外布置门」做不到。蹲下按 V 分两次记录两个落点，
+         * 就能在任意两处之间架门（上限见 {@code VoidPortalRules.MAX_ANCHOR_PAIR_DISTANCE}）。</p>
+         *
+         * <p><b>仍然不传坐标</b>：包里只有意图，落点由服务端按玩家此刻真实位置取脚下。
+         * 改过的客户端最多只能「在自己脚下记录」，无法把玩家送到任意坐标。</p>
+         *
+         * <p>「记录」与「架门」是同一个动作：服务端按「已有几个点」自行分流，
+         * 这样客户端永远不需要知道当前处于第几步。</p>
+         */
+        ANCHOR;
 
         /**
          * 由序号还原意图，越界回落 {@link #CREATE}。

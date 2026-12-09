@@ -74,6 +74,9 @@ public final class VoidArmorNetHandler {
             case CREATE -> VoidPortalService.requestCreate(sp);
             case FIX -> VoidPortalService.requestFix(sp);
             case CLEAR -> VoidPortalService.requestClear(sp);
+            // 蹲下按 V：第一次记录端点、第二次架门，由服务端按「已有几个点」自行判断，
+            // 客户端始终只发意图、不发坐标。
+            case ANCHOR -> VoidPortalService.requestAnchor(sp);
         };
         // 无论成败都重发同步：失败时这对门（可能仍然存在、也可能已被拆掉）的真实形状
         // 要立刻覆盖客户端手里的旧值。CLEAR 成功时 pairOf 返回 null → 发 cleared()。
