@@ -272,4 +272,14 @@ public final class ModItems {
     public static final DeferredHolder<Item, VoidArmorModuleItem> VOID_EROSION_MODULE =
             REGISTER.register("void_erosion_module",
                     () -> new VoidArmorModuleItem(VoidArmorModule.EROSION, new Item.Properties()));
+
+    /**
+     * 虚空汲取模块（只能装进<b>虚空头盔</b>，每种最多 1 个）。
+     *
+     * <p>装上后，背包里没有虚空结晶时，结晶消耗改从头盔绑定的 ME 无线访问点所在网络抽取。
+     * 绑定方式与 AE2 无线终端一致：把头盔放进无线访问点界面的链接槽。</p>
+     */
+    public static final DeferredHolder<Item, VoidArmorModuleItem> VOID_SIPHON_MODULE =
+            REGISTER.register("void_siphon_module",
+                    () -> new VoidArmorModuleItem(VoidArmorModule.SIPHON, new Item.Properties()));
 }

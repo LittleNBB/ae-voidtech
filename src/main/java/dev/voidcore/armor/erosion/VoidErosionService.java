@@ -1,8 +1,14 @@
 package dev.voidcore.armor.erosion;
 
+import appeng.api.config.Actionable;
+import appeng.api.networking.IGrid;
+import appeng.api.networking.security.IActionSource;
+import appeng.api.stacks.AEItemKey;
+import appeng.api.storage.MEStorage;
 import dev.voidcore.VoidCore;
 import dev.voidcore.armor.VoidArmorItem;
 import dev.voidcore.armor.VoidArmorModule;
+import dev.voidcore.compat.ae2.VoidArmorWirelessLink;
 import dev.voidcore.logic.VoidErosionFieldState;
 import dev.voidcore.logic.VoidErosionRules;
 import dev.voidcore.registry.ModItems;
@@ -466,19 +472,34 @@ public final class VoidErosionService {
     }
 
     /**
-     * 把玩家背包适配成 {@link VoidErosionRules.Purse}。
+     * 把「背包 + 可选网络」适配成 {@link VoidErosionRules.Purse}。
      *
-     * <p>「怎么算结晶」与「创造是否免耗」沿用 {@code VoidWandItem} 的既有惯例：
-     * {@code inventory.getContainerSize()} 遍历 +
-     * {@code slot.is(ModItems.VOID_CORE.get())}。创造模式返回空栈占位、
-     * 不扣任何物品。</p>
+     * <p>背包侧沿用 {@code VoidWandItem} 的既有惯例：
+     * {@code inventory.getContainerSize()} 遍历 + {@code slot.is(ModItems.VOID_CORE.get())}。
+     * 创造模式返回空栈占位、不扣任何物品。</p>
+     *
+     * <h2>网络槽</h2>
+     *
+     * <p>装了虚空汲取模块且头盔绑定可达时，在背包槽位<b>之后</b>多出一个「网络槽」。
+     * {@link VoidErosionRules#pay} 按槽位顺序找第一个有结晶的槽，所以顺序天然是
+     * 「先背包、后网络」—— 玩家身上有结晶时不会去动网络里的库存。</p>
+     *
+     * <p>网络槽的 {@code count} 走 {@code SIMULATE}、{@code consume} 走 {@code MODULATE}，
+     * 语义与背包槽一致：先看有没有，再真的扣。</p>
      */
     private static final class PurseAdapter implements VoidErosionRules.Purse {
 
         private final ServerPlayer player;
+        @Nullable
+        private final IGrid grid;
 
         private PurseAdapter(ServerPlayer player) {
             this.player = player;
+            this.grid = VoidArmorWirelessLink.siphonGrid(player);
+        }
+
+        private int inventorySize() {
+            return this.player.getInventory().getContainerSize();
         }
 
         @Override
@@ -488,25 +509,47 @@ public final class VoidErosionService {
 
         @Override
         public int slotCount() {
-            return this.player.getInventory().getContainerSize();
+            return inventorySize() + (this.grid == null ? 0 : 1);
         }
 
         @Override
         public boolean isCrystal(int slot) {
-            ItemStack stack = this.player.getInventory().getItem(slot);
-            return !stack.isEmpty() && stack.is(ModItems.VOID_CORE.get());
+            if (slot < inventorySize()) {
+                ItemStack stack = this.player.getInventory().getItem(slot);
+                return !stack.isEmpty() && stack.is(ModItems.VOID_CORE.get());
+            }
+            // 网络槽有没有结晶由 count() 用 SIMULATE 判定，这里恒真。
+            return true;
         }
 
         @Override
         public int count(int slot) {
-            return this.player.getInventory().getItem(slot).getCount();
+            if (slot < inventorySize()) {
+                return this.player.getInventory().getItem(slot).getCount();
+            }
+            return extractFromNetwork(Integer.MAX_VALUE, Actionable.SIMULATE);
         }
 
         @Override
         public void consume(int slot, int amount) {
-            ItemStack stack = this.player.getInventory().getItem(slot);
-            stack.shrink(amount);
-            this.player.getInventory().setChanged();
+            if (slot < inventorySize()) {
+                ItemStack stack = this.player.getInventory().getItem(slot);
+                stack.shrink(amount);
+                this.player.getInventory().setChanged();
+                return;
+            }
+            extractFromNetwork(amount, Actionable.MODULATE);
+        }
+
+        private int extractFromNetwork(int amount, Actionable action) {
+            if (this.grid == null || amount <= 0) {
+                return 0;
+            }
+            MEStorage storage = this.grid.getStorageService().getInventory();
+            long extracted = storage.extract(
+                    AEItemKey.of(ModItems.VOID_CORE.get()), amount, action,
+                    IActionSource.ofPlayer(this.player));
+            return (int) Math.clamp(extracted, 0L, (long) amount);
         }
     }
 }

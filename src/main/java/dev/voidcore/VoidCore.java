@@ -3,6 +3,7 @@ package dev.voidcore;
 import com.mojang.logging.LogUtils;
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
 import dev.voidcore.blockentity.VoidComponentWorkbenchBlockEntity;
+import dev.voidcore.compat.ae2.VoidArmorWirelessLink;
 import dev.voidcore.registry.ModArmorMaterials;
 import dev.voidcore.registry.ModAttachments;
 import dev.voidcore.registry.ModBlockEntities;
@@ -111,6 +112,9 @@ public final class VoidCore {
                     null,
                     null);
         });
+
+        // 头盔的 ME 无线链接能力：必须在物品注册解析完成之后（common setup）才能取到物品实例。
+        modEventBus.addListener((FMLCommonSetupEvent event) -> VoidArmorWirelessLink.register());
 
         // 配置自检（M2-001-D）：commonSetup 时 COMMON 配置已加载，可以安全读值。
         // 只做诊断、不修改玩家配置 —— 但把"升级其实没生效"这种静默失效变成日志可见。

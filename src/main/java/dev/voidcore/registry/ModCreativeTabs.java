@@ -63,6 +63,8 @@ public final class ModCreativeTabs {
                         output.accept(ModItems.VOID_PHASE_MODULE.get());
                         // 虚空侵蚀模块：装在头盔上，按 R 启动球形侵蚀脉冲。
                         output.accept(ModItems.VOID_EROSION_MODULE.get());
+                        // 虚空汲取模块：装在头盔上，让结晶消耗可以走 ME 网络。
+                        output.accept(ModItems.VOID_SIPHON_MODULE.get());
                         // 虚空元件工作台：模块装卸的唯一入口。
                         output.accept(ModItems.VOID_COMPONENT_WORKBENCH.get());
                     })

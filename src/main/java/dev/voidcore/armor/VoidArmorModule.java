@@ -44,7 +44,17 @@ public enum VoidArmorModule implements StringRepresentable {
      * <b>半径每 2 tick 增加 1 格，半径 8 共 16 tick 完成</b>，脉冲只触发一次，
      * 结束后地形保留为虚空。实现见 {@code dev.voidcore.armor.erosion.VoidErosionService}。</p>
      */
-    EROSION("void_erosion_module", "voidcore.tooltip.void_armor.module.erosion", EquipmentSlot.HEAD);
+    EROSION("void_erosion_module", "voidcore.tooltip.void_armor.module.erosion", EquipmentSlot.HEAD),
+
+    /**
+     * 虚空汲取模块（<b>头盔</b>）。
+     *
+     * <p>让虚空结晶的消耗可以走 ME 网络：背包里没有结晶时，改从头盔绑定的
+     * ME 无线访问点所在网络抽取。绑定方式与 AE2 无线终端完全一致 —— 把头盔放进
+     * 无线访问点界面的链接槽；范围、在线与活跃判定都沿用访问点自己的口径，
+     * 本模组不另设一套。实现见 {@code dev.voidcore.compat.ae2.VoidArmorWirelessLink}。</p>
+     */
+    SIPHON("void_siphon_module", "voidcore.tooltip.void_armor.module.siphon", EquipmentSlot.HEAD);
 
     /** 按名字的持久化编码（存档 / JSON）。 */
     public static final Codec<VoidArmorModule> CODEC = StringRepresentable.fromValues(VoidArmorModule::values);
@@ -86,6 +96,7 @@ public enum VoidArmorModule implements StringRepresentable {
             case PORTAL -> ModItems.VOID_PORTAL_MODULE.get();
             case PHASE -> ModItems.VOID_PHASE_MODULE.get();
             case EROSION -> ModItems.VOID_EROSION_MODULE.get();
+            case SIPHON -> ModItems.VOID_SIPHON_MODULE.get();
         };
     }
 
