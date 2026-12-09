@@ -121,23 +121,30 @@ public final class VoidComponentWorkbenchMenu extends AbstractContainerMenu {
         }
     }
 
+    /** 「拆全部」的按钮 id 偏移：{@code id >= ALL_OFFSET} 表示拆光第 {@code id - ALL_OFFSET} 行。 */
+    public static final int ALL_OFFSET = 1000;
+
     /** 卸载界面上第 {@code id} 行的那颗模块，交给玩家。 */
     @Override
     public boolean clickMenuButton(Player player, int id) {
         if (this.workbench == null || player.isSpectator() || !stillValid(player)) {
             return false;
         }
+        boolean all = id >= ALL_OFFSET;
+        int index = all ? id - ALL_OFFSET : id;
         List<ItemStack> list = this.workbench.getModuleList();
-        if (id < 0 || id >= list.size()) {
+        if (index < 0 || index >= list.size()) {
             return false;
         }
         String typeId = this.workbench.currentAdapter()
-                .map(adapter -> adapter.moduleTypeId(list.get(id)))
+                .map(adapter -> adapter.moduleTypeId(list.get(index)))
                 .orElse("");
         if (typeId.isEmpty()) {
             return false;
         }
-        ItemStack removed = this.workbench.uninstallOneModule(typeId);
+        ItemStack removed = all
+                ? this.workbench.uninstallAllModule(typeId)
+                : this.workbench.uninstallOneModule(typeId);
         if (removed.isEmpty()) {
             return false;
         }
@@ -146,11 +153,15 @@ public final class VoidComponentWorkbenchMenu extends AbstractContainerMenu {
         return true;
     }
 
+    /** 按物品自己的堆叠上限拆开再给 —— 插件物品不可堆叠，数量超 1 的栈必须拆。 */
     private void giveToPlayer(Player player, ItemStack stack) {
-        if (player.getInventory().add(stack)) {
-            return;
+        int max = Math.max(1, stack.getMaxStackSize());
+        while (!stack.isEmpty()) {
+            ItemStack chunk = stack.split(Math.min(max, stack.getCount()));
+            if (!player.getInventory().add(chunk)) {
+                player.drop(chunk, false);
+            }
         }
-        player.drop(stack, false);
     }
 
     private void playSound(float pitch) {

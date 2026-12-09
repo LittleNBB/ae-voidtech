@@ -99,6 +99,19 @@ public class VoidComponentWorkbenchBlockEntity extends AENetworkedBlockEntity {
         return removed;
     }
 
+    /** 一次拆下该种的全部。 */
+    public ItemStack uninstallAllModule(String typeId) {
+        Optional<VoidWorkbenchAdapter> adapter = currentAdapter();
+        if (adapter.isEmpty()) {
+            return ItemStack.EMPTY;
+        }
+        ItemStack removed = adapter.get().uninstallAll(getDevice(), typeId);
+        if (!removed.isEmpty()) {
+            onModulesChanged(adapter.get());
+        }
+        return removed;
+    }
+
     private void onModulesChanged(VoidWorkbenchAdapter adapter) {
         adapter.onModulesChanged(getDevice());
         // 组件是原地改的，ItemStackHandler 不会自己通知；这里显式标脏让存档与界面跟上。

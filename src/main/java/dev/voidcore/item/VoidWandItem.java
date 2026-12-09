@@ -1,8 +1,8 @@
 package dev.voidcore.item;
 
 import dev.voidcore.registry.ModBlocks;
+import dev.voidcore.compat.ae2.VoidArmorWirelessLink;
 import dev.voidcore.registry.ModDataComponents;
-import dev.voidcore.registry.ModItems;
 import dev.voidcore.wand.VoidSlashService;
 import dev.voidcore.wand.VoidWandPlugins;
 import dev.voidcore.world.VoidTerrain;
@@ -78,9 +78,8 @@ public class VoidWandItem extends Item {
             target = adjacent;
         }
 
-        // 先找待扣的结晶：缺货直接拦下，不执行任何改动。
-        ItemStack crystal = findCrystal(player);
-        if (crystal == null) {
+        // 先确认付得起（背包或网络）：缺货直接拦下，不执行任何改动。
+        if (!VoidArmorWirelessLink.hasVoidCrystal((ServerPlayer) player)) {
             return fail(player, NEED_CRYSTAL);
         }
 
@@ -95,11 +94,8 @@ public class VoidWandItem extends Item {
             return fail(player, PROTECTED);
         }
 
-        // 只扣查过的那一栈；创造模式免耗。
-        if (!player.getAbilities().instabuild) {
-            crystal.shrink(1);
-            player.getInventory().setChanged();
-        }
+        // 改动成功才扣；创造模式不扣。
+        VoidArmorWirelessLink.consumeVoidCrystal((ServerPlayer) player);
         return InteractionResult.CONSUME;
     }
 
@@ -122,21 +118,6 @@ public class VoidWandItem extends Item {
             return false;
         }
         return level.getBlockState(pos).isAir();
-    }
-
-    /** 背包里第一颗待扣的结晶；创造模式返回空栈占位，缺货返回 {@code null}。 */
-    private ItemStack findCrystal(Player player) {
-        if (player.getAbilities().instabuild) {
-            return ItemStack.EMPTY;
-        }
-        var inventory = player.getInventory();
-        for (int i = 0; i < inventory.getContainerSize(); i++) {
-            ItemStack slot = inventory.getItem(i);
-            if (slot.is(ModItems.VOID_CORE.get())) {
-                return slot;
-            }
-        }
-        return null;
     }
 
     private InteractionResult fail(Player player, String messageKey) {

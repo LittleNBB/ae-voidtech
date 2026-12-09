@@ -41,6 +41,16 @@ public interface VoidWorkbenchAdapter {
      */
     ItemStack uninstallOne(ItemStack device, String typeId);
 
+    /**
+     * 一次拆下该种的全部模块并返回（数量 = 装了几颗）。
+     *
+     * <p>默认等价于拆一颗 —— 「每种最多 1 个」的物品（装甲）没有「全部」可言。
+     * 按类型计数的物品（手杖）要覆写它。</p>
+     */
+    default ItemStack uninstallAll(ItemStack device, String typeId) {
+        return uninstallOne(device, typeId);
+    }
+
     /** 这颗模块的归类键；不是模块则返回空串。 */
     String moduleTypeId(ItemStack stack);
 

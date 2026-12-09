@@ -1,10 +1,14 @@
 package dev.voidcore.compat.ae2;
 
+import appeng.api.config.Actionable;
 import appeng.api.features.GridLinkables;
 import appeng.api.features.IGridLinkableHandler;
 import appeng.api.ids.AEComponents;
 import appeng.api.implementations.blockentities.IWirelessAccessPoint;
 import appeng.api.networking.IGrid;
+import appeng.api.networking.security.IActionSource;
+import appeng.api.stacks.AEItemKey;
+import appeng.api.storage.MEStorage;
 import dev.voidcore.armor.VoidArmorItem;
 import dev.voidcore.armor.VoidArmorModule;
 import dev.voidcore.registry.ModItems;
@@ -102,5 +106,64 @@ public final class VoidArmorWirelessLink {
             return null;
         }
         return accessPoint.getGrid();
+    }
+
+    /**
+     * 这个玩家现在还有没有虚空结晶可扣（背包或网络）。
+     *
+     * <p>创造模式恒为 {@code true}。网络侧走 {@code SIMULATE}，不实际扣。</p>
+     */
+    public static boolean hasVoidCrystal(ServerPlayer player) {
+        if (player == null) {
+            return false;
+        }
+        if (player.getAbilities().instabuild) {
+            return true;
+        }
+        if (findInventoryCrystal(player) != null) {
+            return true;
+        }
+        IGrid grid = siphonGrid(player);
+        return grid != null && extractFromNetwork(grid, player, 1, Actionable.SIMULATE) >= 1;
+    }
+
+    /**
+     * 扣一颗虚空结晶：<b>先背包、后网络</b>。创造模式不扣任何东西、恒成功。
+     *
+     * <p>顺序与侵蚀领域一致：身上有结晶时不去动网络库存。</p>
+     */
+    public static boolean consumeVoidCrystal(ServerPlayer player) {
+        if (player == null) {
+            return false;
+        }
+        if (player.getAbilities().instabuild) {
+            return true;
+        }
+        ItemStack crystal = findInventoryCrystal(player);
+        if (crystal != null) {
+            crystal.shrink(1);
+            player.getInventory().setChanged();
+            return true;
+        }
+        IGrid grid = siphonGrid(player);
+        return grid != null && extractFromNetwork(grid, player, 1, Actionable.MODULATE) >= 1;
+    }
+
+    @Nullable
+    private static ItemStack findInventoryCrystal(ServerPlayer player) {
+        var inventory = player.getInventory();
+        for (int i = 0; i < inventory.getContainerSize(); i++) {
+            ItemStack slot = inventory.getItem(i);
+            if (slot.is(ModItems.VOID_CORE.get())) {
+                return slot;
+            }
+        }
+        return null;
+    }
+
+    private static long extractFromNetwork(IGrid grid, ServerPlayer player, int amount, Actionable action) {
+        MEStorage storage = grid.getStorageService().getInventory();
+        return storage.extract(AEItemKey.of(ModItems.VOID_CORE.get()), amount, action,
+                IActionSource.ofPlayer(player));
     }
 }

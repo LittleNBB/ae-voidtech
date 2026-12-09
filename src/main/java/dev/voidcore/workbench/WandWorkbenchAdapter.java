@@ -68,6 +68,23 @@ public final class WandWorkbenchAdapter implements VoidWorkbenchAdapter {
     }
 
     @Override
+    public ItemStack uninstallAll(ItemStack device, String typeId) {
+        VoidWandPlugins current = VoidWandItem.readPlugins(device);
+        for (VoidWandPlugin plugin : VoidWandPlugin.values()) {
+            if (!plugin.getSerializedName().equals(typeId)) {
+                continue;
+            }
+            int count = current.count(plugin);
+            if (count <= 0) {
+                return ItemStack.EMPTY;
+            }
+            VoidWandItem.writePlugins(device, current.with(plugin, 0));
+            return new ItemStack(plugin.moduleItem(), count);
+        }
+        return ItemStack.EMPTY;
+    }
+
+    @Override
     public String moduleTypeId(ItemStack stack) {
         VoidWandPlugin plugin = pluginOf(stack);
         return plugin == null ? "" : plugin.getSerializedName();

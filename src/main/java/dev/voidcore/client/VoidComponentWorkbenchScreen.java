@@ -53,7 +53,11 @@ public final class VoidComponentWorkbenchScreen extends AbstractContainerScreen<
             graphics.fill(LIST_X, y, LIST_X + LIST_WIDTH, y + ROW_HEIGHT - 2, 0xff282136);
             ItemStack module = modules.get(i);
             graphics.renderItem(module, LIST_X + 1, y + 1);
-            graphics.drawString(font, module.getHoverName(), LIST_X + 20, y + 5, 0xffefe8ff, false);
+            Component name = module.getHoverName();
+            if (module.getCount() > 1) {
+                name = name.copy().append(" ×" + module.getCount());
+            }
+            graphics.drawString(font, name, LIST_X + 20, y + 5, 0xffefe8ff, false);
         }
     }
 
@@ -65,7 +69,9 @@ public final class VoidComponentWorkbenchScreen extends AbstractContainerScreen<
                 int y = topPos + LIST_TOP + i * ROW_HEIGHT;
                 if (mouseX >= leftPos + LIST_X && mouseX < leftPos + LIST_X + LIST_WIDTH
                         && mouseY >= y && mouseY < y + ROW_HEIGHT - 2) {
-                    minecraft.gameMode.handleInventoryButtonClick(menu.containerId, i);
+                    // Shift+点击 = 一次拆光这一种。
+                    int id = hasShiftDown() ? i + VoidComponentWorkbenchMenu.ALL_OFFSET : i;
+                    minecraft.gameMode.handleInventoryButtonClick(menu.containerId, id);
                     return true;
                 }
             }

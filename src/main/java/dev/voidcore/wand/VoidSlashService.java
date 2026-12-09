@@ -1,9 +1,9 @@
 package dev.voidcore.wand;
 
 import dev.voidcore.block.VoidSlashBlock;
+import dev.voidcore.compat.ae2.VoidArmorWirelessLink;
 import dev.voidcore.item.VoidWandItem;
 import dev.voidcore.registry.ModBlocks;
-import dev.voidcore.registry.ModItems;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -109,9 +109,8 @@ public final class VoidSlashService {
         }
         charge.swept.add(target);
         // 每转化一格扣一颗：扫过 N 格就是 N 颗，发射后飞出去的方块不再额外扣。
-        if (!player.getAbilities().instabuild) {
-            consumeCrystal(player);
-        }
+        // 先背包后网络，与侵蚀领域同一套（头盔装汲取模块时可用）。
+        VoidArmorWirelessLink.consumeVoidCrystal(player);
     }
 
     /** 松开右键：按住够久就发射，否则（点按）什么都不做。 */
@@ -298,19 +297,6 @@ public final class VoidSlashService {
 
     private static boolean freeze(ItemStack wand) {
         return VoidWandItem.readPlugins(wand).count(VoidWandPlugin.FREEZE) > 0;
-    }
-
-    private static boolean consumeCrystal(ServerPlayer player) {
-        var inventory = player.getInventory();
-        for (int i = 0; i < inventory.getContainerSize(); i++) {
-            ItemStack slot = inventory.getItem(i);
-            if (slot.is(ModItems.VOID_CORE.get())) {
-                slot.shrink(1);
-                inventory.setChanged();
-                return true;
-            }
-        }
-        return false;
     }
 
     /**
