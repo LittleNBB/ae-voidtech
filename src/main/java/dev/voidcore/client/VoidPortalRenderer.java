@@ -35,6 +35,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
+import org.joml.Vector4f;
 
 /**
  * 虚空门对的<b>可见门体 + 对端透视</b>渲染器。
@@ -119,12 +120,12 @@ public final class VoidPortalRenderer {
     private static final float FACE_BLUE = 0.18F;
     private static final float FACE_ALPHA = 0.16F;
 
-    /** 门洞边缘的白雾带颜色，门洞中间不绘制雾面。 */
-    private static final float MIST_RED = 0.82F;
-    private static final float MIST_GREEN = 0.93F;
-    private static final float MIST_BLUE = 1.0F;
-    private static final float MIST_ALPHA = 0.78F;
-    private static final double MIST_WIDTH = 0.18D;
+    /** 门洞边缘的雾带颜色：降低亮度和不透明度，避免过于刺眼的发光相框感。 */
+    private static final float MIST_RED = 0.65F;
+    private static final float MIST_GREEN = 0.78F;
+    private static final float MIST_BLUE = 0.95F;
+    private static final float MIST_ALPHA = 0.45F;
+    private static final double MIST_WIDTH = 0.12D;
 
     /**
      * 门面 RenderType：无贴图纯色四边形。
@@ -545,9 +546,14 @@ public final class VoidPortalRenderer {
     /**
      * 把 {@code target} 的贴图<b>只画在门面四边形内</b>。
      *
-     * <p>UV 必须水平翻转（{@code u = 1 - u}）：framebuffer 纹理的原点在左下，而门面顶点顺序
-     * 是「左下 → 右下 → 右上 → 左上」，不翻转的话画面会左右镜像 —— 文字与不对称地形最明显。
-     * U 沿门宽方向、V 沿高度方向取 0/1；V 不翻转（底对底、顶对顶）。</p>
+     * <p>UV 计算：把门面四角的世界坐标（相对相机）分别变换到 NDC，
+     * 再把 NDC 映射成纹理坐标 {@code u = (ndcX+1)/2, v = (ndcY+1)/2}。
+     * 这样门面恰好采样到「它自己在屏幕上对应的那一块」离屏纹理，
+     * 不再把整张 1920×1080 纹理压缩进门面四边形（"TV 屏幕"效果）。</p>
+     *
+     * <p>完成透视贴图后，紧接着用 {@code colorMask(false)/depthMask(true)} 重画一遍门面，
+     * 把门面深度写进深度缓冲（IP §3.4 "深度写回"）。这样门前的水、玻璃等半透明方块
+     * 在深度测试时能正确遮挡门面，不会穿透或不正确地被门面压覆。</p>
      *
      * @return 画成功返回 {@code true}；贴图未就绪 / 着色器未加载返回 {@code false}（调用方绘制暗色兜底）
      */
@@ -587,19 +593,52 @@ public final class VoidPortalRenderer {
             shader.setSampler("DiffuseSampler", textureId);
             shader.apply();
 
-            // 只读深度、不写深度：门面不参与深度缓冲，后面的水/玻璃经过时不会被误剔。
+            // 只读深度、不写深度：门面贴图本身不参与深度缓冲，
+            // 深度写回由下面单独的第二遍 pass 完成（IP §3.4）。
             RenderSystem.enableBlend();
             RenderSystem.depthMask(false);
 
             double[][] corners = PortalPerspective.frameCorners(door, DOOR_HALF_WIDTH, DOOR_HEIGHT);
+
+            // ---- 计算每个门角的 NDC-based UV -----------------------------------------
+            // 把角点从世界坐标（已减去相机位置，由 poses 的平移承担）变换进 NDC：
+            //   1. poses.last().pose() 包含平移(-camera)，把角点转为相对相机坐标
+            //   2. cameraModelView 是相机旋转矩阵（无平移）
+            //   3. projection 是投影矩阵
+            // 组合后 ndc = projection × cameraModelView × (corner - camera)
+            // framebuffer 原点在左下，y 轴朝上，与 NDC 方向相同，不需要翻转 V。
+            // U/V 经透视除法后 ∈ [-1, 1]，映射到 [0, 1]: u=(x+1)/2, v=(y+1)/2。
+            Matrix4f mvp = new Matrix4f(projection).mul(cameraModelView);
+            // poses 的平移已把世界坐标转为相对相机坐标（see renderPortalScene translate）
+            // 我们需要的是 mvp × (corner - camera)，而 poses.last().pose() 包含那个平移
+            // 所以先乘 poses 再乘 mvp 等价于 mvp × M_pose × corner
+            Matrix4f fullMvp = new Matrix4f(mvp).mul(poses.last().pose());
+
+            float[] uvs = new float[8]; // [u0,v0, u1,v1, u2,v2, u3,v3] 对应 LB/RB/RT/LT
+            for (int i = 0; i < 4; i++) {
+                Vector4f v = new Vector4f(
+                        (float) corners[i][0],
+                        (float) corners[i][1],
+                        (float) corners[i][2],
+                        1.0F);
+                v.mul(fullMvp);
+                float w = v.w();
+                if (Math.abs(w) < 1.0E-6F) {
+                    // 角点在相机近平面后或正好在相机上，无法做透视除法，退出
+                    return false;
+                }
+                uvs[i * 2]     = (v.x() / w + 1.0F) * 0.5F;  // u
+                uvs[i * 2 + 1] = (v.y() / w + 1.0F) * 0.5F;  // v
+            }
+
             Tesselator tesselator = Tesselator.getInstance();
             BufferBuilder buffer = tesselator.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
             PoseStack.Pose pose = poses.last();
-            // 左下 → 右下 → 右上 → 左上，与 drawFace 完全同一绕序，只是把颜色换成 UV。
-            addTexturedVertex(buffer, pose, corners[PortalPerspective.CORNER_LEFT_BOTTOM], 1.0F, 0.0F);
-            addTexturedVertex(buffer, pose, corners[PortalPerspective.CORNER_RIGHT_BOTTOM], 0.0F, 0.0F);
-            addTexturedVertex(buffer, pose, corners[PortalPerspective.CORNER_RIGHT_TOP], 0.0F, 1.0F);
-            addTexturedVertex(buffer, pose, corners[PortalPerspective.CORNER_LEFT_TOP], 1.0F, 1.0F);
+            // 左下 → 右下 → 右上 → 左上，使用 NDC 推算出的 UV 而非硬编码 0/1。
+            addTexturedVertex(buffer, pose, corners[PortalPerspective.CORNER_LEFT_BOTTOM],  uvs[0], uvs[1]);
+            addTexturedVertex(buffer, pose, corners[PortalPerspective.CORNER_RIGHT_BOTTOM], uvs[2], uvs[3]);
+            addTexturedVertex(buffer, pose, corners[PortalPerspective.CORNER_RIGHT_TOP],    uvs[4], uvs[5]);
+            addTexturedVertex(buffer, pose, corners[PortalPerspective.CORNER_LEFT_TOP],     uvs[6], uvs[7]);
 
             MeshData mesh = buffer.buildOrThrow();
             BufferUploader.draw(mesh);
@@ -617,7 +656,68 @@ public final class VoidPortalRenderer {
             }
             RenderSystem.setShaderTexture(0, previousSlotZero);
         }
+
+        // ---- 深度写回 pass（IP §3.4）--------------------------------------------
+        // 重画门面几何，只写深度、不写颜色。
+        // 这样门面在深度缓冲里有了真实深度值，之后绘制的半透明方块（水、玻璃）
+        // 能正确在门面上遮挡，不会穿透门或被门面意外压住。
+        if (drew) {
+            drawDepthWriteBack(poses, door);
+        }
         return drew;
+    }
+
+    /**
+     * 深度写回 pass：用门面几何只写深度缓冲，不改颜色缓冲。
+     *
+     * <p>对应 Immersive Portals §3.4 {@code restoreDepthOfPortalViewArea}：
+     * 画完透视贴图后，把门面轮廓的真实深度写进深度缓冲，
+     * 使后续半透明物（水、玻璃）的深度测试按门面实际位置进行。</p>
+     */
+    private static void drawDepthWriteBack(PoseStack poses, PortalPerspective.Door door) {
+        ShaderInstance previousShader = RenderSystem.getShader();
+        try {
+            RenderSystem.setShader(GameRenderer::getPositionColorShader);
+            ShaderInstance shader = RenderSystem.getShader();
+            if (shader == null) {
+                return;
+            }
+
+            // 只写深度，不写颜色
+            RenderSystem.colorMask(false, false, false, false);
+            RenderSystem.depthMask(true);
+            // 使用 LEQUAL 深度测试，确保门面深度能被正确写入
+            RenderSystem.enableDepthTest();
+            shader.apply();
+
+            double[][] corners = PortalPerspective.frameCorners(door, DOOR_HALF_WIDTH, DOOR_HEIGHT);
+            Tesselator tesselator = Tesselator.getInstance();
+            BufferBuilder buffer = tesselator.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+            PoseStack.Pose pose = poses.last();
+            // 写入不可见的顶点（alpha=0），仅目的是写深度
+            buffer.addVertex(pose, (float) corners[PortalPerspective.CORNER_LEFT_BOTTOM][0],
+                    (float) corners[PortalPerspective.CORNER_LEFT_BOTTOM][1],
+                    (float) corners[PortalPerspective.CORNER_LEFT_BOTTOM][2]).setColor(0, 0, 0, 0);
+            buffer.addVertex(pose, (float) corners[PortalPerspective.CORNER_RIGHT_BOTTOM][0],
+                    (float) corners[PortalPerspective.CORNER_RIGHT_BOTTOM][1],
+                    (float) corners[PortalPerspective.CORNER_RIGHT_BOTTOM][2]).setColor(0, 0, 0, 0);
+            buffer.addVertex(pose, (float) corners[PortalPerspective.CORNER_RIGHT_TOP][0],
+                    (float) corners[PortalPerspective.CORNER_RIGHT_TOP][1],
+                    (float) corners[PortalPerspective.CORNER_RIGHT_TOP][2]).setColor(0, 0, 0, 0);
+            buffer.addVertex(pose, (float) corners[PortalPerspective.CORNER_LEFT_TOP][0],
+                    (float) corners[PortalPerspective.CORNER_LEFT_TOP][1],
+                    (float) corners[PortalPerspective.CORNER_LEFT_TOP][2]).setColor(0, 0, 0, 0);
+
+            MeshData mesh = buffer.buildOrThrow();
+            BufferUploader.draw(mesh);
+            shader.clear();
+        } finally {
+            // 还原颜色写入
+            RenderSystem.colorMask(true, true, true, true);
+            if (previousShader != null) {
+                RenderSystem.setShader(() -> previousShader);
+            }
+        }
     }
 
     /** 往 QUADS 里写一个带 UV 的顶点（坐标是相对相机的世界坐标，由 pose 的平移负责）。 */
