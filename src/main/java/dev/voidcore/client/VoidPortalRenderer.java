@@ -523,6 +523,30 @@ public final class VoidPortalRenderer {
             }
             renderer.voidcore$renderSectionLayer(RenderType.cutout(),
                     counterpart.x(), counterpart.y(), counterpart.z(), modelView, projection);
+
+            // ---- translucent：水、玻璃、本模组的透镜/界膜等半透明方块 ----
+            //
+            // 为什么原来不做：原版 renderSectionLayer 在画 translucent 时会
+            //   ① 用 xTransparentOld/y/z 判断相机是否移动超过 1 格；
+            //   ② 若移动了，对 visibleSections 逐个 resortTransparency() 重排透明顺序。
+            // 在没有门的情况下这两个字段只属于「主视角」一套值。
+            //
+            // 为什么现在补上：不画这一层，门户里的水、玻璃、透镜<b>完全消失</b>，
+            // 而这些东西往往是场景主体（实机截图里的机械透镜就是半透明方块）。
+            // 缺一整类方块的可见性，比顺序可能不准严重得多。
+            //
+            // 代价与边界（如实记录，未完全验证）：
+            //   - 这里传入的 visible 是<b>临时替换的列表</b>，resortTransparency 重排的是
+            //     那张临时表里的 RenderSection，之后会把原列表换回去，因此主视角的
+            //     visibleSections 顺序不受影响；
+            //   - 但 xTransparentOld/y/z 是 LevelRenderer 上的<b>实例字段</b>，会被写成
+            //     对端相机的位置。主视角下一次画 translucent 时会看到「相机挪过 1 格以上」，
+            //     于是多做一次重排 —— 这属于多做工，不是错序；
+            //   - resortTransparency 内部是否改共享状态<b>无法从源码确认</b>
+            //     （SectionRenderDispatcher 在 build/mc-src 下没有源文件），
+            //     所以这一层需要实机验证：重点看主视角的水面/玻璃是否有闪烁或错序。
+            renderer.voidcore$renderSectionLayer(RenderType.translucent(),
+                    counterpart.x(), counterpart.y(), counterpart.z(), modelView, projection);
         } finally {
             visible.clear();
             visible.addAll(visibleBackup);
@@ -598,9 +622,21 @@ public final class VoidPortalRenderer {
             shader.setSampler("DiffuseSampler", textureId);
             shader.apply();
 
-            // 只读深度、不写深度：门面不参与深度缓冲，后面的水/玻璃经过时不会被误剔。
+            // ---- 深度写入：让门面之后画的东西（云、雨雪）被正确挡住 ----
+            //
+            // 原来这里是 depthMask(false)（门面不写深度）。后果是：本阶段之后原版才画云，
+            // 云做深度测试时门面根本没留深度值，于是云直接<b>盖在门洞上</b>——
+            // 实机表现就是「云没有被传送门视角截断」。
+            //
+            // 改成写深度后：门面在深度缓冲里占住自己那一片，之后画的云在那片像素上
+            // 会被 LEQUAL 测试拒掉，于是云只在门洞外出现。
+            //
+            // 代价与边界：门面自己会挡住在它<b>后面</b>的半透明物。但因为门面是在
+            // AFTER_TRANSLUCENT_BLOCKS（半透明方块之后）才画的，此时世界里的半透明物
+            // 已经画完了，所以不会互相打架。真正受影响的只有云/天气这类在本阶段之后画的层，
+            // 而它们本来就该被门面遮住。
             RenderSystem.enableBlend();
-            RenderSystem.depthMask(false);
+            RenderSystem.depthMask(true);
 
             double[][] corners = PortalPerspective.frameCorners(door, DOOR_HALF_WIDTH, DOOR_HEIGHT);
             Tesselator tesselator = Tesselator.getInstance();
