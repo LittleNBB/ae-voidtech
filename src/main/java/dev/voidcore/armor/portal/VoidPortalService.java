@@ -272,24 +272,50 @@ public final class VoidPortalService {
         java.util.List<Vec3> anchors = ANCHORS.computeIfAbsent(player.getUUID(),
                 key -> new java.util.ArrayList<>(2));
 
+        Component message;
         if (anchors.isEmpty()) {
             anchors.add(base);
-            player.displayClientMessage(
-                    Component.translatable("voidcore.msg.armor.portal.anchor_first", coordText(base)), true);
+            message = Component.translatable("voidcore.msg.armor.portal.anchor_first", coordText(base));
         } else if (anchors.size() == 1) {
             anchors.add(base);
-            player.displayClientMessage(
-                    Component.translatable("voidcore.msg.armor.portal.anchor_second", coordText(base)), true);
+            message = Component.translatable("voidcore.msg.armor.portal.anchor_second", coordText(base));
         } else {
             // 两点已满：覆盖第二个点。这是「记错了」的唯一修正入口，所以不拒绝、不累加。
             anchors.set(1, base);
-            player.displayClientMessage(
-                    Component.translatable("voidcore.msg.armor.portal.anchor_replaced", coordText(base)), true);
+            message = Component.translatable("voidcore.msg.armor.portal.anchor_replaced", coordText(base));
         }
 
+        // 反馈四件套，缺一件玩家都会怀疑「刚才那下到底记上没有」：
+        //   ① 聊天栏文字（含坐标，可回溯核对）—— 用 false 进聊天栏而不是 true 的快捷栏上方：
+        //      快捷栏那条只停留两秒、且不显示坐标，玩家低头看脚下时正好错过。
+        //   ② 快捷栏摘要 —— 眼睛正看着准星区域时也能瞥到。
+        //   ③ 落点处的粒子里 —— 给「记在这里」一个<b>空间位置</b>上的确认，
+        //      这是文字给不了的：玩家能立刻看出记录点是否落在他以为的那一格。
+        //   ④ 音效 —— 不看屏幕也知道成功了。
+        player.displayClientMessage(message, false);
+        displayAnchorFeedback(player, level, base);
+
+        return true;
+    }
+
+    /**
+     * 在落点处播放粒子与音效，作为「已记录」的空间反馈。
+     *
+     * <p>粒子选 {@code REVERSE_PORTAL}：与门主题一致，且是竖直上升的窄条，
+     * 指向性强，玩家一眼能看出它标的是哪一格而不是一片区域。</p>
+     *
+     * <p>只发给该玩家（{@code sendParticles} 的重载带 {@code ServerPlayer} 参数时只发给指定玩家，
+     * 但那个重载对粒子数量的语义是 <b>每人</b>一份）。这里用广播版：
+     * 旁观的队友看到同伴在标记落点也是有意义的信息，且只发 12 个粒子，成本可忽略。</p>
+     */
+    private static void displayAnchorFeedback(ServerPlayer player, ServerLevel level, Vec3 base) {
+        level.sendParticles(net.minecraft.core.particles.ParticleTypes.REVERSE_PORTAL,
+                base.x, base.y + 0.2D, base.z,
+                12, 0.22D, 0.35D, 0.22D, 0.01D);
         level.playSound(null, base.x, base.y, base.z,
                 SoundEvents.ENDERMAN_TELEPORT, SoundSource.PLAYERS, 0.4F, 1.8F);
-        return true;
+        player.displayClientMessage(
+                Component.translatable("voidcore.msg.armor.portal.anchor_hint"), true);
     }
 
     /**
