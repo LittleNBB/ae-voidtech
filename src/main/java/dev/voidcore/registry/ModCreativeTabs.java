@@ -27,6 +27,7 @@ public final class ModCreativeTabs {
                     .icon(() -> new ItemStack(ModItems.POWER_CORE.get()))
                     .displayItems((parameters, output) -> {
                         output.accept(ModItems.VOID_CORE.get());
+                        output.accept(ModItems.VOID_SINGULARITY.get());
                         output.accept(ModItems.POWER_CORE.get());
                         // 中央球体结构方块：用户裁决「暂时只从创造模式物品栏获得」，
                         // 因此这里就是它们**唯一**的获取入口（没有配方）。

@@ -226,6 +226,7 @@
   "gui.voidcore.waste": "Wasted: %s AE/t",
   "item.voidcore.void_compat_card": "Void FE Compatibility Card",
   "item.voidcore.void_core": "Void Crystal",
+  "item.voidcore.void_singularity": "Void Singularity",
   "item.voidcore.void_compat_card.tooltip": "Installed in a Void Core: output becomes FE instead of AE. FE goes into an Applied Flux FE storage cell on the same powered ME network; a local buffer catches the rest",
   "item.voidcore.void_terminal": "Void Upgrade Terminal",
   "item.voidcore.void_terminal.tooltip": "Mount on an ME cable on the core's network",

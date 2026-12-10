@@ -111,6 +111,10 @@ public final class ModItems {
     public static final DeferredHolder<Item, Item> VOID_CORE = REGISTER.register("void_core",
             () -> new Item(new Item.Properties()));
 
+    /** 虚空浸染的奇点。 */
+    public static final DeferredHolder<Item, Item> VOID_SINGULARITY =
+            REGISTER.register("void_singularity", () -> new Item(new Item.Properties()));
+
     /**
      * 虚空核心（发电机器）。显示名由「发电核心」改为「虚空核心」，注册 id 不变。
      *

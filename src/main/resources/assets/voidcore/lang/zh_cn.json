@@ -226,6 +226,7 @@
   "gui.voidcore.waste": "浪费：%s AE/t",
   "item.voidcore.void_compat_card": "虚空兼容卡",
   "item.voidcore.void_core": "虚空结晶",
+  "item.voidcore.void_singularity": "虚空奇点",
   "item.voidcore.void_compat_card.tooltip": "装入虚空核心后，输出由 AE 转为 FE。FE 直接写入同一已供电 ME 网络上的 Applied Flux FE 存储元件，装不下的部分进入本地缓冲",
   "item.voidcore.void_terminal": "虚空升级终端",
   "item.voidcore.void_terminal.tooltip": "装在与虚空核心相连的 ME 线缆上",
