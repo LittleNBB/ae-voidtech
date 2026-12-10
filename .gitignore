@@ -46,10 +46,14 @@ desktop.ini
 # ---- 项目罗盘 / 本地分析缓存 ----------------------------------------------
 .project-compass/
 .cache/
-# 罗盘生成的原始数据（722 KB / 2.4 万行，机器产物，可随时用
-# `project_compass_report` 重新生成）。文档正文（ONBOARDING/ARCHITECTURE/
-# MODULE_MAP/KEY_FLOWS/GETTING_STARTED/VOIDCORE_ANALYSIS）要进版本库 ——
-# 它们是给人读的结论，且 VOIDCORE_ANALYSIS 含人工校准，不能丢。
+# 罗盘生成的原始数据（830 KB，机器产物，可随时用 `project_compass_report`
+# 重新生成）。文档正文（ONBOARDING/ARCHITECTURE/MODULE_MAP/KEY_FLOWS/
+# GETTING_STARTED）要进版本库 —— 它们是给人读的结论。
+#
+# 2026-12-10 迁移：工具产物从 docs/project-compass/ 移到 docs/generated/project-compass/，
+# 两份人工维护的权威文档（VOIDCORE_ANALYSIS / VOIDCORE_STRUCTURE_BASELINE）
+# 移到 docs/research/。旧路径规则保留一行兼容，避免旧缓存被误提交。
+docs/generated/project-compass/project-compass.json
 docs/project-compass/project-compass.json
 
 # ---- 其它 ------------------------------------------------------------------
