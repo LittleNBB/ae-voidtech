@@ -8,7 +8,7 @@
 - 日期：2026-11-30
 - 分支：`quality/arch-env`（基于 `main` 34715c7）
 - 授权边界：**只出方案，不写生产代码**。本文所有 Java 片段都是伪代码/骨架示意，不可直接编译。
-- 前置阅读：`docs/project-compass/VOIDCORE_STRUCTURE_BASELINE.md` §5.3（②「registry 解耦」为什么必须等一份注册顺序回归验证）、`docs/research/TEST_CLASSPATH_PROBE_RESULT.md` §四（test 源集能与不能碰 MC 的分界线）
+- 前置阅读：`docs/research/VOIDCORE_STRUCTURE_BASELINE.md` §5.3（②「registry 解耦」为什么必须等一份注册顺序回归验证）、`docs/research/TEST_CLASSPATH_PROBE_RESULT.md` §四（test 源集能与不能碰 MC 的分界线）
 
 ---
 

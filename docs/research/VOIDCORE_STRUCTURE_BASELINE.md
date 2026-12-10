@@ -514,4 +514,4 @@ for line in text.splitlines():
 
 ---
 
-*本文档是 `docs/project-compass/` 下唯一**手工维护**的文件，`project_compass_report` 重新生成时不会覆盖它。改动请直接编辑本文并更新页首时间戳。*
+*本文档原在 `docs/project-compass/`，2026-12-10 移入 `docs/research/`，是**手工维护**的文件，`project_compass_report` 重新生成时不会覆盖它。改动请直接编辑本文并更新页首时间戳。*

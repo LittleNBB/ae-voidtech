@@ -6,7 +6,7 @@
 
 
 - 日期：2026-11-30，分支 `quality/arch-env`（基于 `main` 34715c7）
-- 输入基线：`docs/project-compass/VOIDCORE_STRUCTURE_BASELINE.md` §5.2 / §5.2.1
+- 输入基线：`docs/research/VOIDCORE_STRUCTURE_BASELINE.md` §5.2 / §5.2.1
 - 方法：**逐条读代码核实基线描述**。凡与基线不符处，以代码为准并在 §1 明确列出
 - 纪律：本文只出改法，**不改生产代码**
 
