@@ -90,8 +90,8 @@ dev/voidcore → block → blockentity → compat/mekanism → item → logic
 
 | 想知道 | 读 |
 | --- | --- |
-| 项目怎么跑起来 | `docs/project-compass/GETTING_STARTED.md` |
-| 分层与模块依赖 | `docs/project-compass/ARCHITECTURE.md` |
-| 某个包干什么 | `docs/project-compass/MODULE_MAP.md` |
-| 某条业务流程 | `docs/project-compass/KEY_FLOWS.md`（注意：14 条流程里大半是 `tools/` 的 Python CLI，**核心玩法流程没有被识别出来**，需直接用 `project_compass_ask` 追问） |
+| 项目怎么跑起来 | `docs/generated/project-compass/GETTING_STARTED.md` |
+| 分层与模块依赖 | `docs/generated/project-compass/ARCHITECTURE.md` |
+| 某个包干什么 | `docs/generated/project-compass/MODULE_MAP.md` |
+| 某条业务流程 | `docs/generated/project-compass/KEY_FLOWS.md`（注意：14 条流程里大半是 `tools/` 的 Python CLI，**核心玩法流程没有被识别出来**，需直接用 `project_compass_ask` 追问） |
 | 带证据的代码提问 | `project_compass_ask`，用具体符号名（如 `CoreMath.applyFuel`），关键词越具体越准 |
