@@ -1,12 +1,27 @@
 {
   "parent": "minecraft:block/block",
+  "render_type": "minecraft:cutout",
   "textures": {
-    "particle": "voidcore:block/void_component_workbench_side",
+    "particle": "voidcore:block/void_component_workbench_top",
     "side": "voidcore:block/void_component_workbench_side",
     "top": "voidcore:block/void_component_workbench_top",
-    "bottom": "voidcore:block/void_component_workbench_side"
+    "bottom": "voidcore:block/void_component_workbench_top",
+    "void": "voidcore:block/void_space_mist"
   },
   "elements": [
+    {
+      "from": [2, 2, 2],
+      "to": [14, 11, 14],
+      "shade": false,
+      "faces": {
+        "down": {"texture": "#void"},
+        "up": {"texture": "#void"},
+        "north": {"texture": "#void"},
+        "south": {"texture": "#void"},
+        "west": {"texture": "#void"},
+        "east": {"texture": "#void"}
+      }
+    },
     {
       "from": [0, 0, 0],
       "to": [16, 12, 16],

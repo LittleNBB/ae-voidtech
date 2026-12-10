@@ -40,6 +40,7 @@ public final class VoidComponentWorkbenchMenu extends AbstractContainerMenu {
 
     private static final int DEVICE_SLOT = 0;
     private static final int INPUT_SLOT = 1;
+    private static final int INPUT_CONTAINER_SLOT = 0;
     private static final int FIRST_PLAYER_SLOT = 2;
     private static final int PLAYER_SLOT_COUNT = 36;
 
@@ -74,7 +75,7 @@ public final class VoidComponentWorkbenchMenu extends AbstractContainerMenu {
 
     private void addSlots(Inventory playerInventory, IItemHandler deviceHandler) {
         addSlot(new SlotItemHandler(deviceHandler, 0, 26, 18));
-        addSlot(new ModuleInputSlot(INPUT_SLOT, 134, 18));
+        addSlot(new ModuleInputSlot(INPUT_CONTAINER_SLOT, 134, 18));
         for (int row = 0; row < 3; row++) {
             for (int col = 0; col < 9; col++) {
                 addSlot(new Slot(playerInventory, col + row * 9 + 9, 8 + col * 18, 120 + row * 18));
@@ -227,8 +228,8 @@ public final class VoidComponentWorkbenchMenu extends AbstractContainerMenu {
     /** 模块输入槽：只收「此刻真的装得进去」的模块。 */
     private final class ModuleInputSlot extends Slot {
 
-        private ModuleInputSlot(int index, int x, int y) {
-            super(inputContainer, index, x, y);
+        private ModuleInputSlot(int containerIndex, int x, int y) {
+            super(inputContainer, containerIndex, x, y);
         }
 
         @Override
