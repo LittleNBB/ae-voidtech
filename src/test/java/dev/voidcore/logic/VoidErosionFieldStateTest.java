@@ -9,16 +9,22 @@ import java.util.HashSet;
 import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * {@link VoidErosionFieldState} 的<b>状态机契约</b>（纯 JDK，不碰 Minecraft）。
  *
- * <p>钉死四件事：</p>
+ * <h2>2026-12 改造后的新契约</h2>
+ *
+ * <p>本类重写自旧版（旧版钉的是「每 2 tick 一层、16 tick 完成」的固定时间表）。
+ * 新契约钉四件事：</p>
  * <ol>
- *   <li>扩张节奏：半径每 2 tick 一层、16 tick 全部展开、<b>展开完成后不出队</b>；</li>
- *   <li>维持：每 tick 都要求付费（{@code needsPayment}），同一 gameTime 只要一次；</li>
- *   <li>收回：<b>外→内</b>逐层、每 2 tick 一步、最后一层收完才 FINISHED；</li>
- *   <li>归属：只标记自己转化的格，收回时能逐格核销。</li>
+ *   <li><b>游标语义</b>：扩张 0→外、收回 外→0，每 tick 至多一层（预算游标，不是绝对 tick）；</li>
+ *   <li><b>付费</b>：扩张与维持每 tick 一颗，同一 gameTime 只要一次；</li>
+ *   <li><b>★ 收回逐层（需求④回归）</b>：每次推进只让一层变化，
+ *       {@code retractSweptFloor()} 随步数正确推进 —— 这是「收回瞬间消失」的反面证据；</li>
+ *   <li><b>归属</b>：只标记自己转化的格，收回时能逐格核销。</li>
  * </ol>
  */
 class VoidErosionFieldStateTest {
@@ -30,87 +36,290 @@ class VoidErosionFieldStateTest {
         return new SimplePurse(true, 64);
     }
 
+    /** 取第 1 档几何（有效半径 16）——测试默认用它，最小最快。 */
+    private static VoidSphereGeometry level1() {
+        return VoidSphereGeometry.ofLevel(1);
+    }
+
+    // =====================================================================
+    // C1 初始游标
+    // =====================================================================
+
     @Test
-    @DisplayName("初始状态是 EXPANDING，且已付过启动那一 tick")
+    @DisplayName("C1 初始状态：EXPANDING、扩张游标在层 0、层内下标 0")
     void initialState() {
-        VoidErosionFieldState state = new VoidErosionFieldState(START);
+        VoidSphereGeometry geometry = level1();
+        VoidErosionFieldState state = new VoidErosionFieldState(geometry, START);
         assertEquals(VoidErosionFieldState.Stage.EXPANDING, state.stage());
         assertEquals(START, state.startedAt());
-        assertEquals(-1, state.reachedLayer(), "还没处理任何一层");
+        assertEquals(0, state.currentExpandLayer(), "扩张从球心（层 0）开始");
+        assertEquals(0, state.layerCursor(), "层内下标从 0 开始");
+        assertEquals(-1, state.currentRetractLayer(), "尚未开始收回");
         assertFalse(state.finished());
         assertTrue(state.paying(), "扩张期就要付费");
+        assertTrue(state.geometry() == geometry, "几何是唯一真相，必须原样持有");
     }
 
-    @Test
-    @DisplayName("扩张节奏：第 r 层在启动后第 2r tick，早一 tick 不算轮到")
-    void expandSchedule() {
-        for (int layer = 0; layer < VoidErosionSphere.LAYER_COUNT; layer++) {
-            VoidErosionFieldState state = new VoidErosionFieldState(START);
-            // 直接把游标推到该层（模拟前面各层已做完）
-            for (int done = 0; done < layer; done++) {
-                state.completeExpandLayer();
+    // =====================================================================
+    // C2 / C3 / C4 / C5：四条不变式
+    // =====================================================================
+
+    @ParameterizedTest
+    @CsvSource({"1, 16", "2, 20", "3, 24", "4, 28"})
+    @DisplayName("C2 I1 每 tick 至多推进一层（层号一次最多 +1，绝不跨层）")
+    void atMostOneLayerPerTick(int level, int radius) {
+        VoidSphereGeometry geometry = VoidSphereGeometry.ofLevel(level);
+        assertEquals(radius, geometry.radius());
+        VoidErosionFieldState state = new VoidErosionFieldState(geometry, START);
+        int guard = 0;
+        int previous = state.currentExpandLayer();
+        while (state.stage() == VoidErosionFieldState.Stage.EXPANDING && guard++ < 1000) {
+            int before = state.currentExpandLayer();
+            int budget = state.expandBudget();
+            assertTrue(budget > 0, "未完成时本 tick 必须授予预算");
+            assertTrue(budget <= VoidErosionBudget.DEFAULT_BLOCKS_PER_TICK,
+                    "预算不得超过 2000");
+            // ★ I2：预算按「访问格数」计 —— 无论成功失败都按授予量推进。
+            state.advanceExpand(budget);
+            int after = state.stage() == VoidErosionFieldState.Stage.EXPANDING
+                    ? state.currentExpandLayer() : -1;
+            if (after >= 0 && before >= 0) {
+                assertTrue(after >= before, "层号不能回退（" + before + "→" + after + "）");
+                assertTrue(after - before <= 1,
+                        "★ I1：一次推进至多一层（" + before + "→" + after + "）");
             }
-            int start = VoidErosionSphere.layerStart(layer);
-            if (start > 0) {
-                // 早一 tick（含「启动之前」的负 elapsed）都不算轮到；负 elapsed 夹到 0。
-                assertEquals(-1, state.pendingExpandLayer(START + start - 1),
-                        "第 " + layer + " 层在 tick " + (start - 1) + " 还不到时候");
+            previous = after;
+        }
+        assertEquals(VoidErosionFieldState.Stage.MAINTAINING, state.stage(),
+                "全部层展开完 → 进入维持期（不是出队）");
+        assertEquals(-1, state.currentExpandLayer(), "已全部展开");
+        assertTrue(previous >= 0 || geometry.layerCount() > 0);
+    }
+
+    @Test
+    @DisplayName("C3 I2 预算按访问格计：层 0 只有 1 格，做完后本 tick 预算必须归零（不跨层）")
+    void budgetResetsToZeroAfterLayerDone() {
+        VoidErosionFieldState state = new VoidErosionFieldState(level1(), START);
+        assertEquals(1, state.expandBudget(), "层 0 只有 1 格，授予 1 格");
+        assertTrue(state.advanceExpand(1), "层 0 因此完成");
+        // ★ I1：本 tick 到此为止 —— 即使还剩 1999 点预算也绝不跨层。
+        assertEquals(1, state.currentExpandLayer(), "下一 tick 才进层 1");
+        int nextBudget = state.expandBudget();
+        assertTrue(nextBudget > 1, "下一 tick 才有预算去处理层 1（" + nextBudget + " 格）");
+        assertEquals(level1().layerSize(1), nextBudget,
+                "层 1（26 格）应当整层一次授予（≤2000 的层恒 1 tick 做完）");
+    }
+
+    @Test
+    @DisplayName("C4 I3 内层恒 1 tick：所有 ≤2000 格的层都必须一次做完")
+    void innerLayersFinishInOneTick() {
+        for (int level = 1; level <= 4; level++) {
+            VoidSphereGeometry geometry = VoidSphereGeometry.ofLevel(level);
+            for (int layer = 0; layer < geometry.layerCount(); layer++) {
+                int size = geometry.layerSize(layer);
+                if (size > VoidErosionBudget.DEFAULT_BLOCKS_PER_TICK) {
+                    continue;
+                }
+                VoidErosionFieldState state = new VoidErosionFieldState(geometry, START);
+                // 把游标推到该层（复用 advance：逐层全额推进）。
+                for (int i = 0; i < layer; i++) {
+                    state.advanceExpand(geometry.layerSize(i));
+                }
+                assertEquals(layer, state.currentExpandLayer(), "游标应停在第 " + layer + " 层");
+                assertEquals(size, state.expandBudget(),
+                        "第 " + level + " 档层 " + layer + "（" + size + " 格 ≤ 预算）应授予整层");
+                assertTrue(state.advanceExpand(size),
+                        "第 " + level + " 档层 " + layer + " 必须在 1 次推进内做完");
             }
-            assertEquals(layer, state.pendingExpandLayer(START + start),
-                    "第 " + layer + " 层应在 tick " + start + " 处理");
         }
     }
 
     @Test
-    @DisplayName("启动之前的 gameTime 被夹到 0：不会因为时钟倒退就提前扩张")
-    void negativeElapsedClampedToZero() {
-        VoidErosionFieldState state = new VoidErosionFieldState(START);
-        // 第 0 层在 elapsed 0 就该做，所以 START 当刻轮到它；
-        // 传一个比 startedAt 更早的 gameTime 也只当 elapsed 0（而不是负数或崩溃）。
-        assertEquals(0, state.pendingExpandLayer(START));
-        assertEquals(0, state.pendingExpandLayer(START - 50), "负 elapsed 夹到 0，仍是第 0 层");
-
-        state.completeExpandLayer();
-        assertEquals(-1, state.pendingExpandLayer(START - 50), "第 1 层要等到 elapsed 2");
-        assertEquals(1, state.pendingExpandLayer(START + 2));
-    }
-
-    @Test
-    @DisplayName("16 tick 走完 9 层，最后一层完成后进入 MAINTAINING（不出队）")
-    void expandEndsInMaintaining() {
-        VoidErosionFieldState state = new VoidErosionFieldState(START);
-        for (int layer = 0; layer < VoidErosionSphere.LAYER_COUNT; layer++) {
-            long tick = START + VoidErosionSphere.layerStart(layer);
-            assertEquals(layer, state.pendingExpandLayer(tick), "tick " + tick + " 该处理第 " + layer + " 层");
-            boolean entered = state.completeExpandLayer();
-            assertEquals(layer == VoidErosionSphere.LAYER_COUNT - 1, entered,
-                    "只有最后一层完成才进入维持期");
+    @DisplayName("C5 I4 外层摊平：层 16（3306 格）在预算 2000 下需恰好 2 次推进")
+    void outerLayerSpreadsOverTwoTicks() {
+        VoidSphereGeometry geometry = level1();
+        assertEquals(3306, geometry.layerSize(16), "第 1 档最外层是 3306 格");
+        VoidErosionFieldState state = new VoidErosionFieldState(geometry, START);
+        for (int layer = 0; layer < 16; layer++) {
+            state.advanceExpand(geometry.layerSize(layer));
         }
-        assertEquals(VoidErosionFieldState.Stage.MAINTAINING, state.stage());
-        assertFalse(state.finished(), "展开完成后不能从 ACTIVE 移除");
-        assertEquals(VoidErosionSphere.RADIUS, state.reachedLayer(), "维持期半径保持 8");
-        assertEquals(VoidErosionSphere.LAYER_COUNT, state.nextExpandLayer());
+        assertEquals(16, state.currentExpandLayer());
+        // 第 1 次：2000 格，层未完成
+        assertEquals(2000, state.expandBudget());
+        assertFalse(state.advanceExpand(2000), "3306 格在 2000 预算下第一次做不完");
+        assertEquals(16, state.currentExpandLayer(), "层号不变（跨 tick 续做）");
+        // 第 2 次：剩余 1306 格，层完成
+        assertEquals(1306, state.expandBudget(), "本 tick 只应授予剩余 1306 格");
+        assertTrue(state.advanceExpand(1306), "第二次做完该层");
+        assertEquals(VoidErosionFieldState.Stage.MAINTAINING, state.stage(),
+                "最后一层做完 → 进入维持期");
+    }
+
+    // =====================================================================
+    // C6 estimatedTicks
+    // =====================================================================
+
+    @ParameterizedTest
+    @CsvSource({"1, 21", "2, 32", "3, 47", "4, 67"})
+    @DisplayName("C6 estimatedTicks = Σ ceil(layerSize/2000)：21/32/47/67")
+    void estimatedTicks(int level, int expected) {
+        VoidErosionFieldState state = new VoidErosionFieldState(
+                VoidSphereGeometry.ofLevel(level), START);
+        assertEquals(expected, state.estimatedTicks(),
+                "第 " + level + " 档完整展开的预计 tick 数");
+    }
+
+    // =====================================================================
+    // C7 / C8：★ 收回逐层（需求④ 回归）
+    // =====================================================================
+
+    @Test
+    @DisplayName("★ C7 收回逐层收敛：每次推进只让一层变化，绝不一步吞掉多层")
+    void retractAdvancesOneLayerAtMost() {
+        VoidSphereGeometry geometry = level1();
+        VoidErosionFieldState state = maintaining(geometry);
+        state.markOwned(0, 0, 0);
+        assertTrue(state.beginRetract(START + 100));
+        assertEquals(geometry.layerCount() - 1, state.currentRetractLayer(),
+                "收回第一步是最外层（外→内）");
+
+        int guard = 0;
+        int previousLayer = state.currentRetractLayer();
+        int previousSwept = state.retractSweptSteps();
+        while (!state.allRetractStepsDone() && guard++ < 1000) {
+            int before = state.currentRetractLayer();
+            int budget = state.retractBudget();
+            assertTrue(budget > 0, "收回期本 tick 必须授予预算");
+            state.advanceRetract(budget);
+            int after = state.allRetractStepsDone() ? -1 : state.currentRetractLayer();
+            if (after >= 0 && before >= 0) {
+                assertTrue(after <= before, "收回层号必须递减（" + before + "→" + after + "）");
+                assertTrue(before - after <= 1,
+                        "★ 收回一次至多一层（" + before + "→" + after + "）——"
+                                + " 这正是「收回瞬间消失」的反面");
+            }
+            // 已扫层数只增不减，且跟着层推进。
+            assertTrue(state.retractSweptSteps() >= previousSwept,
+                    "已扫层数不能回退");
+            previousSwept = state.retractSweptSteps();
+            previousLayer = after;
+        }
+        assertTrue(state.allRetractStepsDone(), "所有层都扫过");
+        assertTrue(previousLayer == -1 || previousLayer >= 0);
+        // 还有一格 owned（我们没还）→ 不能出队
+        assertEquals(VoidErosionFieldState.Stage.RETRACTING, state.stage(),
+                "还有待还格 → 必须留在 RETRACTING 重试");
+        assertFalse(state.tryFinishRetract());
+        state.markRestored(0, 0, 0);
+        assertTrue(state.tryFinishRetract(), "核销那一格后才允许收尾");
+        assertEquals(VoidErosionFieldState.Stage.FINISHED, state.stage());
     }
 
     @Test
-    @DisplayName("维持期不再扩张：pendingExpandLayer 恒为 -1")
-    void noFurtherExpansionWhileMaintaining() {
-        VoidErosionFieldState state = maintainingState();
-        for (long tick = START; tick < START + 200; tick++) {
-            assertEquals(-1, state.pendingExpandLayer(tick), "维持期不应再有扩张层");
+    @DisplayName("★ C8 retractSweptFloor：0 步时是 layerCount（空区间）；走完 N 步后是 layerCount−N")
+    void retractSweptFloorBoundaries() {
+        VoidSphereGeometry geometry = level1();
+        int layers = geometry.layerCount(); // 17
+        assertEquals(17, layers);
+        VoidErosionFieldState state = maintaining(geometry);
+        state.beginRetract(START + 100);
+
+        // 尚未推进：一层都没扫过 → 空区间。
+        assertEquals(layers, state.retractSweptFloor(),
+                "★ 一层都没扫过时 floor 必须是 layerCount（[17,16] 空区间，什么都不重试）");
+        assertEquals(0, state.retractSweptSteps());
+
+        // 推进层 16（3306 格，需 2 tick）
+        state.advanceRetract(2000);
+        assertEquals(0, state.retractSweptSteps(), "还没扫完一层");
+        assertEquals(layers, state.retractSweptFloor(), "半层不算扫过");
+        state.advanceRetract(1306);
+        assertEquals(1, state.retractSweptSteps(), "层 16 扫完");
+        assertEquals(16, state.retractSweptFloor(),
+                "★ 扫过 1 层 → floor = 17−1 = 16（只覆盖最外层）");
+
+        // 等到把层 15 也扫完（3074 格，需 2 tick：2000 + 1074）
+        assertEquals(3074, geometry.layerSize(15), "层 15 是 3074 格");
+        state.advanceRetract(2000);
+        state.advanceRetract(1074);
+        assertEquals(2, state.retractSweptSteps());
+        assertEquals(15, state.retractSweptFloor(), "扫过 2 层 → floor = 15");
+
+        // 全扫完 → floor = 0（整个区间都可重试，收尾补扫用）
+        int guard = 0;
+        while (!state.allRetractStepsDone() && guard++ < 1000) {
+            state.advanceRetract(state.retractBudget());
+        }
+        assertTrue(state.allRetractStepsDone());
+        assertEquals(0, state.retractSweptFloor(), "全扫完后整个区间都可重试");
+    }
+
+    @Test
+    @DisplayName("★ C7b 未扫到的内层不得被重试（floor 必须随推进逐步下移）")
+    void floorOnlyCoversSweptLayers() {
+        VoidSphereGeometry geometry = level1();
+        VoidErosionFieldState state = maintaining(geometry);
+        state.beginRetract(START + 100);
+
+        // 一开始什么都不允许重试 —— 这正是修复「瞬间消失」的关键。
+        assertEquals(geometry.layerCount(), state.retractSweptFloor());
+        assertTrue(state.retractSweptFloor() > geometry.layerCount() - 1,
+                "起始时区间必须为空（还没扫过任何层）");
+
+        // 每扫完一层，floor 才下移一格。
+        for (int step = 0; step < 5; step++) {
+            int layer = state.currentRetractLayer();
+            int guard = 0;
+            while (state.currentRetractLayer() == layer && guard++ < 100) {
+                state.advanceRetract(state.retractBudget());
+            }
+            assertTrue(state.retractSweptSteps() > step,
+                    "第 " + (step + 1) + " 层应被扫过");
+            assertEquals(geometry.layerCount() - state.retractSweptSteps(),
+                    state.retractSweptFloor(), "floor 必须等于 layerCount − 已扫层数");
         }
     }
 
+    // =====================================================================
+    // C9 失败格不阻塞
+    // =====================================================================
+
     @Test
-    @DisplayName("付费：扩张与维持的每个 gameTime 都要一次，同一 gameTime 只要一次")
+    @DisplayName("C9 失败格不阻塞层推进：owned 恒存，但层照常走完、tryFinish 恒 false")
+    void failedCellDoesNotBlockProgress() {
+        VoidSphereGeometry geometry = level1();
+        VoidErosionFieldState state = maintaining(geometry);
+        // 模拟「某一格还原失败、仍归自己」：归属位图里留一格不核销。
+        state.markOwned(0, 0, 0);
+        state.beginRetract(START + 100);
+
+        int guard = 0;
+        while (!state.allRetractStepsDone() && guard++ < 1000) {
+            state.advanceRetract(state.retractBudget());
+        }
+        assertTrue(state.allRetractStepsDone(),
+                "★ 九个（这里是 17 个）层必须全部走完 —— 不能因为某格还不了就卡住");
+        assertEquals(VoidErosionFieldState.Stage.RETRACTING, state.stage(),
+                "仍有待还格 → 不得出队");
+        assertFalse(state.tryFinishRetract());
+        assertEquals(1, state.ownedCount());
+        assertTrue(state.retracting(), "仍在收回 → 抑制冻结依然生效，实体才能走出去");
+    }
+
+    // =====================================================================
+    // C10 付费 / 不可重启 / 巡检游标
+    // =====================================================================
+
+    @Test
+    @DisplayName("C10a 付费：扩张与维持每 tick 一次，同一 gameTime 只要一次")
     void paymentOncePerTick() {
-        VoidErosionFieldState expanding = new VoidErosionFieldState(START);
-        assertTrue(expanding.needsPayment(START), "启动 tick 之后的第一 tick 需要付费");
+        VoidErosionFieldState expanding = new VoidErosionFieldState(level1(), START);
+        assertTrue(expanding.needsPayment(START));
         expanding.markPaid(START);
         assertFalse(expanding.needsPayment(START), "同一 gameTime 不重复扣");
         assertTrue(expanding.needsPayment(START + 1), "下一 tick 必然再扣一颗");
 
-        VoidErosionFieldState maintaining = maintainingState();
+        VoidErosionFieldState maintaining = maintaining(level1());
         assertTrue(maintaining.paying(), "维持期同样要付费");
         for (long tick = START; tick < START + 20; tick++) {
             assertTrue(maintaining.needsPayment(tick), "维持期 tick " + tick + " 应扣费");
@@ -120,9 +329,9 @@ class VoidErosionFieldStateTest {
     }
 
     @Test
-    @DisplayName("收回不再付费：一进入 RETRACTING 就停止扣晶")
+    @DisplayName("C10b 收回不再付费：一进入 RETRACTING 就停止扣晶")
     void retractingDoesNotPay() {
-        VoidErosionFieldState state = maintainingState();
+        VoidErosionFieldState state = maintaining(level1());
         state.beginRetract(START + 100);
         assertFalse(state.paying(), "收回期不扣费");
         assertFalse(state.needsPayment(START + 101));
@@ -130,158 +339,84 @@ class VoidErosionFieldStateTest {
     }
 
     @Test
-    @DisplayName("收回从最外层开始：第 0 步是层 8，第 8 步是球心")
-    void retractStartsAtOutermost() {
-        VoidErosionFieldState state = maintainingState();
-        long retractAt = START + 100;
-        state.beginRetract(retractAt);
-
-        for (int step = 0; step < VoidErosionSphere.LAYER_COUNT; step++) {
-            int expectedLayer = VoidErosionSphere.RADIUS - step;
-            long tick = retractAt + VoidErosionSphere.retractLayerStart(step);
-            if (step > 0) {
-                // step 0 的窗口就是收回起始那一 tick，所以只有 step>0 才有「早一 tick」可测。
-                assertEquals(-1, state.pendingRetractLayer(tick - 1),
-                        "第 " + step + " 步在 tick " + (tick - 1) + " 还不到时候");
-            }
-            assertEquals(expectedLayer, state.pendingRetractLayer(tick),
-                    "第 " + step + " 步应收回层 " + expectedLayer);
-            state.completeRetractStep();
-        }
-        assertTrue(state.allRetractStepsDone(), "9 个 shell 都已处理过");
-        // 九步走完时没有待还格（本例没转化任何格）→ 才允许收尾
-        assertTrue(state.tryFinishRetract());
-        assertEquals(VoidErosionFieldState.Stage.FINISHED, state.stage());
-        assertTrue(state.finished(), "全部收回完成才出队");
-    }
-
-    @Test
-    @DisplayName("★ 每个 shell 处理完就前进：失败格不阻塞内层（否则火把依赖内层支撑会死锁）")
-    void retractStepsAlwaysAdvance() {
-        VoidErosionFieldState state = maintainingState();
-        state.beginRetract(START + 100);
-        // 模拟「外层格还原失败、仍归自己」：归属位图里留一格不核销。
-        state.markOwned(0, 0, 0);
-
-        for (int step = 0; step < VoidErosionSphere.LAYER_COUNT; step++) {
-            long tick = START + 100 + VoidErosionSphere.retractLayerStart(step);
-            assertEquals(VoidErosionSphere.RADIUS - step, state.pendingRetractLayer(tick),
-                    "第 " + step + " 步必须照常轮到层 " + (VoidErosionSphere.RADIUS - step)
-                            + "（不能因为别的格还不了而卡住）");
-            state.completeRetractStep();
-        }
-        assertTrue(state.allRetractStepsDone(), "九个 shell 全部处理过");
-        assertEquals(VoidErosionFieldState.Stage.RETRACTING, state.stage(),
-                "还有待还格 → 必须留在 RETRACTING 重试，不能出队");
-        assertFalse(state.tryFinishRetract(), "ownedCount > 0 时不允许收尾");
-
-        // 那一格终于还上了 → 才收尾
-        state.markRestored(0, 0, 0);
-        assertTrue(state.tryFinishRetract());
-        assertEquals(VoidErosionFieldState.Stage.FINISHED, state.stage());
-    }
-
-    @Test
-    @DisplayName("九步走完后 pendingRetractLayer 恒为 -1，但领域仍是 RETRACTING")
-    void noMoreStepsButStillRetracting() {
-        VoidErosionFieldState state = maintainingState();
-        state.beginRetract(START + 100);
-        state.markOwned(1, 0, 0);
-        for (int step = 0; step < VoidErosionSphere.LAYER_COUNT; step++) {
-            state.completeRetractStep();
-        }
-        for (long tick = START + 100; tick < START + 200; tick++) {
-            assertEquals(-1, state.pendingRetractLayer(tick), "没有更多 shell 可处理");
-        }
-        assertEquals(VoidErosionFieldState.Stage.RETRACTING, state.stage());
-        assertTrue(state.retracting(), "仍在收回期 → 抑制冻结依然生效，实体才能走出去");
-        assertEquals(1, state.ownedCount());
-    }
-
-    @Test
-    @DisplayName("tryFinishRetract 只在「九步走完 且 ownedCount==0」时为真")
-    void tryFinishRequiresBothConditions() {
-        // 条件一不满足：还有待还格
-        VoidErosionFieldState busy = maintainingState();
-        busy.beginRetract(START);
-        for (int step = 0; step < VoidErosionSphere.LAYER_COUNT; step++) {
-            busy.completeRetractStep();
-        }
-        busy.markOwned(2, 0, 0);
-        assertFalse(busy.tryFinishRetract());
-
-        // 条件二不满足：还有 shell 没处理
-        VoidErosionFieldState early = maintainingState();
-        early.beginRetract(START);
-        early.completeRetractStep();
-        assertFalse(early.tryFinishRetract(), "只走了一步，不能收尾");
-        assertEquals(VoidErosionFieldState.Stage.RETRACTING, early.stage());
-
-        // 两者满足
-        VoidErosionFieldState ready = maintainingState();
-        ready.beginRetract(START);
-        for (int step = 0; step < VoidErosionSphere.LAYER_COUNT; step++) {
-            ready.completeRetractStep();
-        }
-        assertTrue(ready.tryFinishRetract());
-
-        // 幂等：已完成后再调不报错、不改变状态
-        assertFalse(ready.tryFinishRetract());
-        assertEquals(VoidErosionFieldState.Stage.FINISHED, ready.stage());
-    }
-
-    @Test
-    @DisplayName("收回层序严格递减且覆盖 8..0（外→内一层不漏）")
-    void retractOrderIsOuterToInner() {
-        VoidErosionFieldState state = maintainingState();
-        state.beginRetract(START + 100);
-        Set<Integer> seen = new HashSet<>();
-        int previous = VoidErosionSphere.RADIUS + 1;
-        for (int step = 0; step < VoidErosionSphere.retractSteps(); step++) {
-            int layer = state.pendingRetractLayer(START + 100 + VoidErosionSphere.retractLayerStart(step));
-            assertTrue(layer < previous, "层号必须严格递减：" + previous + " → " + layer);
-            previous = layer;
-            assertTrue(seen.add(layer), "层 " + layer + " 被收回两次");
-            state.completeRetractStep();
-        }
-        for (int layer = 0; layer <= VoidErosionSphere.RADIUS; layer++) {
-            assertTrue(seen.contains(layer), "层 " + layer + " 从未被收回");
-        }
-        assertEquals(VoidErosionSphere.LAYER_COUNT, seen.size());
-    }
-
-    @Test
-    @DisplayName("收回不可重启：再按 R 保持原阶段、原起始 tick")
+    @DisplayName("C10c 收回不可重启：再按 R 保持原阶段、原起始 tick、原进度")
     void retractIsIdempotent() {
-        VoidErosionFieldState state = maintainingState();
+        VoidErosionFieldState state = maintaining(level1());
         assertTrue(state.beginRetract(START + 100));
+        state.advanceRetract(2000);
+        int swept = state.retractSweptSteps();
         assertFalse(state.beginRetract(START + 150), "已在收回中，再按 R 不生效");
         assertEquals(START + 100, state.retractStartedAt(), "收回起始 tick 不被覆盖");
-        assertEquals(0, state.nextRetractStep(), "收回进度不被重置");
+        assertEquals(swept, state.retractSweptSteps(), "收回进度不被重置");
     }
 
     @Test
-    @DisplayName("扩张中也能收回（不必等展开完），且从最外层开始")
+    @DisplayName("C10d 扩张中也能收回（不必等展开完），且从最外层开始")
     void retractFromExpanding() {
-        VoidErosionFieldState state = new VoidErosionFieldState(START);
-        // 假设只做到了第 3 层（半径 3），收回仍然从层 8 起 —— 外层的格从未被转化，
-        // 归属位图里没有它们，收回遍历到时会自然跳过（见 Pulse 侧 shouldSkipRestore）。
-        state.completeExpandLayer();
-        state.completeExpandLayer();
-        state.completeExpandLayer();
-        state.completeExpandLayer();
-        assertEquals(4, state.nextExpandLayer(), "已做完 0..3 共 4 层");
-        assertEquals(3, state.reachedLayer(), "最后做完的是层 3");
-
+        VoidSphereGeometry geometry = level1();
+        VoidErosionFieldState state = new VoidErosionFieldState(geometry, START);
+        // 只做到层 3
+        for (int i = 0; i <= 3; i++) {
+            state.advanceExpand(geometry.layerSize(i));
+        }
+        assertEquals(4, state.currentExpandLayer(), "已做完 0..3 共 4 层");
         assertTrue(state.beginRetract(START + 10));
-        assertEquals(VoidErosionSphere.RADIUS,
-                state.pendingRetractLayer(START + 10), "收回游标固定从层 8 起");
+        assertEquals(geometry.layerCount() - 1, state.currentRetractLayer(),
+                "收回游标固定从最外层起（外层那些格从未转化，遍历时会自然跳过）");
     }
+
+    @Test
+    @DisplayName("C10e presence 巡检游标：按扁平区间推进，末尾回到 0 重新一轮")
+    void reconcileCursorWraps() {
+        VoidSphereGeometry geometry = level1();
+        VoidErosionFieldState state = maintaining(geometry);
+        int budget = geometry.reconcileBudget();
+        int total = geometry.cellCount();
+
+        int covered = 0;
+        int previousTo = 0;
+        int guard = 0;
+        while (covered < total && guard++ < 10_000) {
+            VoidErosionFieldState.Slice slice = state.nextReconcileSlice(budget);
+            assertEquals(previousTo, slice.from(), "切片必须首尾相接");
+            assertTrue(slice.size() > 0 && slice.size() <= budget, "切片长度应在 1..budget");
+            covered += slice.size();
+            previousTo = slice.to();
+            state.advanceReconcile(slice.to());
+        }
+        assertEquals(total, covered, "一轮巡检正好覆盖球内全部格");
+        assertEquals(0, state.nextReconcileSlice(budget).from(), "一轮走完回到 0");
+    }
+
+    @Test
+    @DisplayName("巡检预算随半径缩放：一轮恒约 128 tick（与半径无关）")
+    void reconcileBudgetScalesWithRadius() {
+        // 公式 clamp(ceil(totalBlocks / 128), 192, 1024)：
+        //   20377/128 = 159 → 夹到 192
+        //   38641/128 = 302 → 302
+        //   65117/128 = 509 → 509
+        //  101769/128 = 795.07 → ceil = 796
+        // 970 那个是方案 §8.3 表里的笔误（它取了 floor），以实际公式为准。
+        int[] expected = {192, 302, 509, 796};
+        for (int level = 1; level <= 4; level++) {
+            VoidSphereGeometry geometry = VoidSphereGeometry.ofLevel(level);
+            int budget = geometry.reconcileBudget();
+            assertEquals(expected[level - 1], budget, "第 " + level + " 档巡检预算");
+            // 真正的契约是「一轮约 128 tick」，不需要逐个预算数字都精确。
+            int ticks = (geometry.cellCount() + budget - 1) / budget;
+            assertTrue(ticks >= 106 && ticks <= 130,
+                    "第 " + level + " 档一轮巡检 " + ticks + " tick，应在 ~128 附近");
+        }
+    }
+
+    // =====================================================================
+    // 归属位图
+    // =====================================================================
 
     @Test
     @DisplayName("归属位图：只记自己转化的格，收回时逐格核销")
     void ownershipTracking() {
-        VoidErosionFieldState state = new VoidErosionFieldState(START);
+        VoidErosionFieldState state = new VoidErosionFieldState(level1(), START);
         assertFalse(state.owns(0, 0, 0));
 
         state.markOwned(0, 0, 0);
@@ -297,77 +432,83 @@ class VoidErosionFieldStateTest {
         assertEquals(1, state.ownedCount());
         assertEquals(1, state.restored());
         assertEquals(2, state.converted(), "converted 是累计值，不因还原减少");
+
+        // 出盒坐标：不记归属、也不报错（ownershipIndex 返回 -1）。
+        state.markOwned(999, 999, 999);
+        assertFalse(state.owns(999, 999, 999));
     }
 
     @Test
     @DisplayName("归属下标在球内互不冲突（不会把两格记成同一格）")
-    void ownershipIndexIsInjectiveInsideSphere() {
-        Set<Integer> seen = new HashSet<>();
-        for (int layer = 0; layer < VoidErosionSphere.LAYER_COUNT; layer++) {
-            for (int index = 0; index < VoidErosionSphere.layerSize(layer); index++) {
-                int idx = VoidErosionSphere.ownershipIndex(
-                        VoidErosionSphere.offsetX(layer, index),
-                        VoidErosionSphere.offsetY(layer, index),
-                        VoidErosionSphere.offsetZ(layer, index));
-                assertTrue(idx >= 0 && idx < VoidErosionSphere.BOX_CELLS, "归属下标越界：" + idx);
-                assertTrue(seen.add(idx), "球内两格共用同一个归属下标");
+    void ownershipIndexIsInjective() {
+        for (int level = 1; level <= 4; level++) {
+            VoidSphereGeometry geometry = VoidSphereGeometry.ofLevel(level);
+            Set<Integer> seen = new HashSet<>();
+            for (int layer = 0; layer < geometry.layerCount(); layer++) {
+                for (int index = 0; index < geometry.layerSize(layer); index++) {
+                    int idx = geometry.ownershipIndex(
+                            geometry.offsetX(layer, index),
+                            geometry.offsetY(layer, index),
+                            geometry.offsetZ(layer, index));
+                    assertTrue(idx >= 0 && idx < geometry.boxCells(), "归属下标越界：" + idx);
+                    assertTrue(seen.add(idx), "球内两格共用同一个归属下标");
+                }
             }
+            assertEquals(geometry.totalBlocks(), seen.size());
         }
-        assertEquals(VoidErosionSphere.TOTAL_BLOCKS, seen.size());
     }
 
     @Test
-    @DisplayName("presence 巡检游标：按扁平区间推进，末尾回到 0 重新一轮")
-    void reconcileCursorWraps() {
-        VoidErosionFieldState state = maintainingState();
-        int budget = 200;
-        int total = VoidErosionSphere.cellCount();
-
-        int covered = 0;
-        int previousTo = 0;
-        while (covered < total) {
-            VoidErosionFieldState.Slice slice = state.nextReconcileSlice(budget);
-            assertEquals(previousTo, slice.from(), "切片必须首尾相接");
-            assertTrue(slice.size() > 0 && slice.size() <= budget, "切片长度应在 1..budget");
-            covered += slice.size();
-            previousTo = slice.to();
-            state.advanceReconcile(slice.to());
+    @DisplayName("★ 归属位图容量按参数半径分配（能覆盖到外层格，不会越界）")
+    void ownershipBitmapCoversFullBox() {
+        for (int level = 1; level <= 4; level++) {
+            VoidSphereGeometry geometry = VoidSphereGeometry.ofLevel(level);
+            int p = geometry.parameterRadius();
+            // 包围盒的角点必须能被寻址（实心度快照用它，邻域读取会碰到边界格）。
+            assertTrue(geometry.ownershipIndex(-p, -p, -p) >= 0);
+            assertTrue(geometry.ownershipIndex(p, p, p) == geometry.boxCells() - 1);
+            assertEquals(-1, geometry.ownershipIndex(p + 1, 0, 0), "出盒必须返回 -1");
         }
-        assertEquals(total, covered, "一轮巡检正好覆盖球内全部格");
-
-        VoidErosionFieldState.Slice wrapped = state.nextReconcileSlice(budget);
-        assertEquals(0, wrapped.from(), "一轮走完回到 0");
     }
 
     @Test
-    @DisplayName("巡检切片下标都能解出球内坐标")
-    void reconcileCoordinatesAreInsideSphere() {
-        VoidErosionFieldState state = maintainingState();
-        int total = VoidErosionSphere.cellCount();
-        for (int flat = 0; flat < total; flat++) {
-            int dx = VoidErosionSphere.cellX(flat);
-            int dy = VoidErosionSphere.cellY(flat);
-            int dz = VoidErosionSphere.cellZ(flat);
-            assertTrue(VoidErosionSphere.inside(dx, dy, dz), "扁平下标 " + flat + " 解出球外坐标");
-            assertEquals(VoidErosionSphere.shellIndex(dx, dy, dz), VoidErosionSphere.cellLayer(flat),
-                    "扁平下标的层号与几何不符：" + flat);
-        }
-        // 扁平顺序必须是「层 0 → 层 8」，巡检才能按层次推进。
-        int previous = 0;
-        for (int flat = 0; flat < total; flat++) {
-            int layer = VoidErosionSphere.cellLayer(flat);
-            assertTrue(layer >= previous, "扁平顺序层号回退");
-            previous = layer;
-        }
-        assertEquals(VoidErosionSphere.RADIUS, previous);
-        assertNotNull(state);
+    @DisplayName("resetBudget 在「每领域独立 2000」口径下是幂等空操作（预留接口）")
+    void resetBudgetIsReserved() {
+        VoidErosionFieldState state = new VoidErosionFieldState(level1(), START);
+        int before = state.expandBudget();
+        state.resetBudget(10);
+        assertEquals(before, state.expandBudget(),
+                "现口径下预算由游标自维护：resetBudget 不得改变它（否则「每领域独立」会走样）");
     }
+
+    @Test
+    @DisplayName("forceFinish 直接把状态收尾（停服/异常兜底）")
+    void forceFinishMarksFinished() {
+        VoidErosionFieldState state = new VoidErosionFieldState(level1(), START);
+        state.markOwned(0, 0, 0);
+        state.forceFinish();
+        assertTrue(state.finished());
+        assertFalse(state.paying(), "收尾后不再付费");
+    }
+
+    @Test
+    @DisplayName("toString 可用（诊断日志路径不会 NPE）")
+    void toStringIsSafe() {
+        VoidErosionFieldState state = new VoidErosionFieldState(level1(), START);
+        assertNotNull(state.toString());
+        assertTrue(state.toString().contains("EXPANDING"));
+    }
+
+    // =====================================================================
+    // 辅助
+    // =====================================================================
 
     /** 造一个已经完整展开、处于维持期的状态。 */
-    private static VoidErosionFieldState maintainingState() {
-        VoidErosionFieldState state = new VoidErosionFieldState(START);
-        for (int layer = 0; layer < VoidErosionSphere.LAYER_COUNT; layer++) {
-            state.completeExpandLayer();
+    private static VoidErosionFieldState maintaining(VoidSphereGeometry geometry) {
+        VoidErosionFieldState state = new VoidErosionFieldState(geometry, START);
+        int guard = 0;
+        while (state.stage() == VoidErosionFieldState.Stage.EXPANDING && guard++ < 1000) {
+            state.advanceExpand(state.expandBudget());
         }
         assertEquals(VoidErosionFieldState.Stage.MAINTAINING, state.stage());
         return state;

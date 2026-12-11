@@ -2,6 +2,7 @@ package dev.voidcore.client;
 
 import com.mojang.blaze3d.shaders.FogShape;
 import dev.voidcore.VoidCore;
+import dev.voidcore.armor.erosion.VoidErosionClientState;
 import dev.voidcore.registry.ModBlocks;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -104,23 +105,125 @@ public final class VoidSpaceView {
     }
 
     /**
+     * 雾的<b>清晰区</b>比例（用户口径 Q4「内部清晰 + 边界模糊」）。
+     *
+     * <p>{@code near = R × NEAR_RATIO}：{@code 0 ~ 0.6R} 完全清晰，领域内的东西看得清。</p>
+     *
+     * <p>这个常量<b>就是要给人调</b>的：调大 → 清晰区更大、雾更晚开始；
+     * 调小 → 雾更早包上来。实机微调一次即可，不需要动任何公式。</p>
+     */
+    private static final float NEAR_RATIO = 0.60F;
+
+    /**
+     * 雾的<b>全遮蔽</b>比例。
+     *
+     * <p>{@code far = R × FAR_RATIO}：{@code 1.8R} 之外被雾完全吞掉，
+     * 于是球面（{@code 1.0R}，雾浓度约 33%）是一个<b>柔和的过渡带</b>而不是硬边 ——
+     * 这正是「领域的边界是模糊的」这个观感。</p>
+     *
+     * <p>调大 → 过渡带更宽、边界更柔但更远；调小 → 边界更硬、能看得更远。
+     * 只改变过渡带宽度，不改变清晰区半径（那是 {@link #NEAR_RATIO} 的事）。</p>
+     */
+    private static final float FAR_RATIO = 1.80F;
+
+    /** 手杖造的虚空（不属于任何领域）的固定短雾，<b>维持原值不动</b>。 */
+    private static final float WAND_NEAR = 0.20F;
+
+    /** 默认外观（白面）的手杖虚空雾距。 */
+    private static final float WAND_FAR_DEFAULT = 3.6F;
+
+    /** pale 包覆盖时的手杖虚空雾距。 */
+    private static final float WAND_FAR_PALE = 4.5F;
+
+    /** 雾距计算的最小半径下限（防止 {@code R=0} 时 near/far 都变成 0）。 */
+    private static final float MIN_FIELD_RADIUS = 1.0F;
+
+    /**
      * 雾距。
      *
-     * <p>默认外观（白面）给更近的 far：白面在近距离就足够亮，雾早一点收掉远处的方块，
-     * 避免「远处还能看见方块轮廓」破坏虚空感；同时保证黑色棱边在 4 格内清晰可辨。
-     * pale 包覆盖时沿用旧的 4.5 格。</p>
+     * <h2>两路并联的触发条件（需求①带来的必然结果）</h2>
+     *
+     * <p>旧判定是「相机所在格是 {@code void_space}」。但需求①要求<b>地表那层保留</b>，
+     * 于是玩家站在领域里通常踩在<b>保留的地面上</b>、相机所在格是空气 ⇒
+     * 旧判定返回 {@code false} ⇒ <b>雾根本不会生效</b>。</p>
+     *
+     * <p>所以改成：</p>
+     * <pre>
+     * 应加雾 ⟺ (相机所在格是 void_space)              // 手杖造的虚空，沿用旧判定
+     *        ∨ (相机坐标落在某个已激活领域的球内)      // 侵蚀领域，走 VoidErosionClientState
+     * </pre>
+     *
+     * <h2>为什么是「径向渐变」而不是均匀薄雾</h2>
+     *
+     * <p>用户原话：「能看清领域内的东西，但是领域的边界是模糊的」。
+     * {@code ViewportEvent.RenderFog} 只能表达 {@code near/far/FogShape} 三者，
+     * 所以用「<b>留出清晰区 + 拉开 far</b>」逼近该观感：</p>
+     *
+     * <table border="1">
+     *   <caption>玩家位于球心时的雾浓度</caption>
+     *   <tr><th>相机到目标距离</th><th>雾浓度</th><th>观感</th></tr>
+     *   <tr><td>0 ~ 0.6R</td><td>0%</td><td>领域内近处，<b>完全清晰</b></td></tr>
+     *   <tr><td>1.0R（球面/边界）</td><td>33%</td><td><b>边界模糊</b>，可辨地形但不锋利</td></tr>
+     *   <tr><td>1.8R 及以外</td><td>100%</td><td>领域外被雾吞掉，无硬边</td></tr>
+     * </table>
+     *
+     * <p>手杖造的虚空（不属于任何领域）<b>仍用原固定短雾</b>（near 0.20 / far 3.6/4.5），
+     * 语义完全不变。</p>
      */
     @SubscribeEvent
     public static void shortenFog(ViewportEvent.RenderFog event) {
-        if (!insideVoid(event.getCamera())) {
+        Camera camera = event.getCamera();
+        int cameraX = camera.getBlockPosition().getX();
+        int cameraY = camera.getBlockPosition().getY();
+        int cameraZ = camera.getBlockPosition().getZ();
+
+        boolean inErosionField = fieldCoversCamera(cameraX, cameraY, cameraZ);
+        boolean insideVoid = insideVoid(camera);
+        if (!inErosionField && !insideVoid) {
             return;
         }
-        event.setNearPlaneDistance(0.20F);
-        event.setFarPlaneDistance(paleMist ? 4.5F : 3.6F);
+
+        if (inErosionField) {
+            // 侵蚀领域：内部清晰 + 边界模糊。
+            float radius = Math.max(MIN_FIELD_RADIUS, currentFieldRadius());
+            event.setNearPlaneDistance(radius * NEAR_RATIO);
+            event.setFarPlaneDistance(radius * FAR_RATIO);
+        } else {
+            // 手杖造的虚空：维持原短雾（语义不变）。
+            event.setNearPlaneDistance(WAND_NEAR);
+            event.setFarPlaneDistance(paleMist ? WAND_FAR_PALE : WAND_FAR_DEFAULT);
+        }
         event.setFogShape(FogShape.SPHERE);
         event.setCanceled(true);
     }
 
+    /**
+     * 相机是否落在某个已激活的侵蚀领域球内（走同步包，不读方块）。
+     *
+     * <p>这是需求①之后<b>新增</b>的那一路触发条件：玩家站在领域里踩的是保留的地面，
+     * 相机所在格是空气，旧的 {@link #insideVoid} 判不出来。</p>
+     */
+    private static boolean fieldCoversCamera(int x, int y, int z) {
+        ClientLevel level = Minecraft.getInstance().level;
+        if (level == null || level.dimension() == null) {
+            return false;
+        }
+        // 维度必须一致：方块坐标每维度独立，跨维度同坐标是两个毫不相干的位置。
+        return VoidErosionClientState.covers(level.dimension().location(), x, y, z);
+    }
+
+    /** 当前领域的有效半径（没有领域时返回 0，由调用方兜底成 MIN_FIELD_RADIUS）。 */
+    private static float currentFieldRadius() {
+        VoidErosionClientState.View view = VoidErosionClientState.get();
+        return view == null ? 0.0F : view.effectiveRadius();
+    }
+
+    /**
+     * 相机是否在 {@code void_space} 方块内（<b>手杖造的虚空</b>那一路）。
+     *
+     * <p>领域内的格也是 {@code void_space}，所以这个判定对领域也成立 ——
+     * 但领域玩家通常不站在虚空块里，所以领域主要靠 {@link #fieldCoversCamera} 触发。</p>
+     */
     private static boolean insideVoid(Camera camera) {
         ClientLevel level = Minecraft.getInstance().level;
         return level != null && level.getBlockState(camera.getBlockPosition()).is(ModBlocks.VOID_SPACE.get());

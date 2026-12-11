@@ -75,6 +75,10 @@ public final class VoidArmorCleanup {
         // 登录时把权威初始值推一次：客户端可能残留上一个世界/上一次会话的标志。
         VoidArmorNetHandler.sendPhaseState(sp, false);
         VoidArmorNetHandler.sendPortalSync(sp);
+        // 侵蚀领域的雾状态同样要清：VoidErosionClientState 是客户端进程级静态字段，
+        // 与「当前连接」无关，不清会让玩家一进服就带着上一次会话的雾。
+        // 传 null 等价于「现在没有领域」——与 sendPhaseState(sp, false) 同一个理由。
+        VoidArmorNetHandler.sendErosionFieldState(sp, null);
     }
 
     /**

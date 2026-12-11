@@ -82,8 +82,22 @@ public record VoidPortalActionPayload(Action action) implements CustomPacketPayl
                     ResourceLocation.fromNamespaceAndPath(
                             dev.voidcore.VoidCore.MODID, "void_portal_action"));
 
-    /** 协议版本（新包从 1 起；加字段必须升号）。 */
-    public static final String PROTOCOL_VERSION = "1";
+    /**
+     * 协议版本。
+     *
+     * <h2>2026-12 从 "1" 升到 "2"（线格式不兼容变更）</h2>
+     *
+     * <p>{@code VoidArmorModules.STREAM_CODEC} 从「{@code VarInt 数量 + 每项 VarInt 序号}」
+     * 改成了「{@code VarInt 种类数 + 每项 (VarInt 序号, VarInt 计数)}」——
+     * 因为侵蚀模块变得可堆叠（1~4 个）。{@code VOID_ARMOR_MODULES} 组件的
+     * {@code networkSynchronized} 用的就是它，<b>旧客户端会按旧格式解析新数据</b>，
+     * 表现为模块错位（把计数当序号读、后面的全乱）。</p>
+     *
+     * <p>升号让 NeoForge 的 {@code NetworkComponentNegotiator} 在握手期就比较两端版本，
+     * 不等即断开 —— 这比「让玩家进去看到错乱的模块」好得多。
+     * {@code VoidArmorNet} 的 registrar 取自这个常量，是唯一真源。</p>
+     */
+    public static final String PROTOCOL_VERSION = "2";
 
     /** 编解码：{@code VarInt actionOrdinal}。 */
     public static final StreamCodec<RegistryFriendlyByteBuf, VoidPortalActionPayload>

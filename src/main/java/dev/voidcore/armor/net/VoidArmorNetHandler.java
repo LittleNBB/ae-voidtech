@@ -1,6 +1,8 @@
 package dev.voidcore.armor.net;
 
 import dev.voidcore.VoidCore;
+import dev.voidcore.armor.erosion.VoidErosionClientState;
+import dev.voidcore.armor.erosion.VoidErosionPulse;
 import dev.voidcore.armor.erosion.VoidErosionService;
 import dev.voidcore.armor.phase.VoidPhaseFlags;
 import dev.voidcore.armor.phase.VoidPhaseService;
@@ -217,6 +219,33 @@ public final class VoidArmorNetHandler {
                 payload.fixed(), payload.dimension()));
     }
 
+    /**
+     * 落地侵蚀领域雾状态到<b>两端可加载的中转站</b>。
+     *
+     * <p>与 {@link #handlePortalSync} 完全同构：这里<b>只</b>出现
+     * {@link VoidErosionClientState}（零 client import、零 MC 客户端类型），
+     * 不出现 {@code VoidSpaceView} / {@code net.minecraft.client.*}。
+     * 这样专用服务器加载本类时不会顺带解析客户端类型。</p>
+     *
+     * <p>客户端类第一次被加载的位置因此变成「渲染器自己被加载时」，
+     * 而不是「网络注册时」—— 那个位置本来就在 {@code Dist.CLIENT} 里，
+     * 专用服务器永远不会走到。</p>
+     *
+     * <p>{@code active=false} 是<b>正式消息</b>（领域结束/登录清残留），
+     * 必须清掉中转站，否则客户端会一直加着上一次会话的雾。</p>
+     */
+    public static void handleErosionFieldState(VoidErosionFieldStatePayload payload,
+                                               IPayloadContext context) {
+        if (!payload.active()) {
+            VoidErosionClientState.clear();
+            return;
+        }
+        VoidErosionClientState.set(new VoidErosionClientState.View(
+                payload.dimension(),
+                payload.centerX(), payload.centerY(), payload.centerZ(),
+                payload.effectiveRadius(), payload.parameterRadius()));
+    }
+
     // =========================================================================
     // 服务端 → 客户端：发送
     // =========================================================================
@@ -246,5 +275,21 @@ public final class VoidArmorNetHandler {
             return;
         }
         PacketDistributor.sendToPlayer(player, new VoidPhaseStatePayload(active));
+    }
+
+    /**
+     * 把该玩家此刻的侵蚀领域状态发给他本人；没有领域时发
+     * {@link VoidErosionFieldStatePayload#cleared()}。
+     *
+     * <p><b>只发给所有者本人</b>：雾是私人视觉，别人不需要知道你的领域在哪。
+     * {@code PacketDistributor.sendToPlayer} 天然限定单人。</p>
+     *
+     * <p>玩家已断开时 {@code PacketDistributor} 会安静丢弃，因此不需要额外判连接状态。</p>
+     */
+    public static void sendErosionFieldState(ServerPlayer player, VoidErosionPulse pulse) {
+        if (player == null) {
+            return;
+        }
+        PacketDistributor.sendToPlayer(player, VoidErosionFieldStatePayload.of(pulse));
     }
 }

@@ -11,12 +11,13 @@ import net.minecraft.world.item.ItemStack;
 /**
  * 虚空装甲模块的种类枚举（唯一权威来源）。
  *
- * <p><b>模块按槽位归属</b>：每种模块只装得进它 {@link #slot() 所属槽位}的那一件装甲，
- * 每件装甲上每种模块最多 1 个。</p>
+ * <p><b>模块按槽位归属</b>：每种模块只装得进它 {@link #slot() 所属槽位}的那一件装甲。
+ * 每件装甲上每种模块最多装 {@link #maxCount()} 个（2026-12 起侵蚀模块可叠到 4 个，
+ * 其余都是 1）。</p>
  * <ul>
  *   <li>{@link #PORTAL} —— {@code voidcore:void_portal_module}（虚空传送模块），胸甲；</li>
  *   <li>{@link #PHASE} —— {@code voidcore:void_phase_module}（虚空相位模块），胸甲；</li>
- *   <li>{@link #EROSION} —— {@code voidcore:void_erosion_module}（虚空侵蚀模块），<b>头盔</b>。</li>
+ *   <li>{@link #EROSION} —— {@code voidcore:void_erosion_module}（虚空侵蚀模块），<b>头盔</b>；</li>
  * </ul>
  *
  * <p>枚举给三样东西：稳定的存档编码（{@link #CODEC}，按名字）、稳定的网络编码序号
@@ -30,21 +31,29 @@ import net.minecraft.world.item.ItemStack;
  */
 public enum VoidArmorModule implements StringRepresentable {
 
-    /** 虚空传送模块（胸甲）。 */
-    PORTAL("void_portal_module", "voidcore.tooltip.void_armor.module.portal", EquipmentSlot.CHEST),
+    /**
+     * 虚空传送模块（胸甲）。
+     *
+     * <p>每种模块最多装 {@link #maxCount()} 个；本模块为 1。</p>
+     */
+    PORTAL("void_portal_module", "voidcore.tooltip.void_armor.module.portal", EquipmentSlot.CHEST, 1),
 
     /** 虚空相位模块（胸甲）。 */
-    PHASE("void_phase_module", "voidcore.tooltip.void_armor.module.phase", EquipmentSlot.CHEST),
+    PHASE("void_phase_module", "voidcore.tooltip.void_armor.module.phase", EquipmentSlot.CHEST, 1),
 
     /**
      * 虚空侵蚀模块（<b>头盔</b>）。
      *
-     * <p>按新按键后以玩家当前位置为球心，启动半径 8 格（直径 16 格）的球形侵蚀脉冲：
+     * <p>按新按键后以玩家当前位置为球心，启动球形侵蚀领域：
      * 按离球心距离从内到外逐层把可转化方块变成 {@code voidcore:void_space}，
-     * <b>半径每 2 tick 增加 1 格，半径 8 共 16 tick 完成</b>，脉冲只触发一次，
-     * 结束后地形保留为虚空。实现见 {@code dev.voidcore.armor.erosion.VoidErosionService}。</p>
+     * <b>只转化「六邻域全实心」的格</b>（表面暴露的地面/墙面/天花板保留，所以玩家站得住）。</p>
+     *
+     * <p><b>可堆叠</b>（用户裁决 Q5）：1/2/3/4 个 → 有效半径 16/20/24/28 格，
+     * 第 5 个装不进头盔。半径推导的唯一真相在
+     * {@link dev.voidcore.logic.VoidErosionRules#effectiveRadius(int)}。
+     * 实现见 {@code dev.voidcore.armor.erosion.VoidErosionService}。</p>
      */
-    EROSION("void_erosion_module", "voidcore.tooltip.void_armor.module.erosion", EquipmentSlot.HEAD),
+    EROSION("void_erosion_module", "voidcore.tooltip.void_armor.module.erosion", EquipmentSlot.HEAD, 4),
 
     /**
      * 虚空汲取模块（<b>头盔</b>）。
@@ -54,7 +63,7 @@ public enum VoidArmorModule implements StringRepresentable {
      * 无线访问点界面的链接槽；范围、在线与活跃判定都沿用访问点自己的口径，
      * 本模组不另设一套。实现见 {@code dev.voidcore.compat.ae2.VoidArmorWirelessLink}。</p>
      */
-    SIPHON("void_siphon_module", "voidcore.tooltip.void_armor.module.siphon", EquipmentSlot.HEAD);
+    SIPHON("void_siphon_module", "voidcore.tooltip.void_armor.module.siphon", EquipmentSlot.HEAD, 1);
 
     /** 按名字的持久化编码（存档 / JSON）。 */
     public static final Codec<VoidArmorModule> CODEC = StringRepresentable.fromValues(VoidArmorModule::values);
@@ -62,11 +71,13 @@ public enum VoidArmorModule implements StringRepresentable {
     private final String serializedName;
     private final String tooltipKey;
     private final EquipmentSlot slot;
+    private final int maxCount;
 
-    VoidArmorModule(String serializedName, String tooltipKey, EquipmentSlot slot) {
+    VoidArmorModule(String serializedName, String tooltipKey, EquipmentSlot slot, int maxCount) {
         this.serializedName = serializedName;
         this.tooltipKey = tooltipKey;
         this.slot = slot;
+        this.maxCount = maxCount;
     }
 
     @Override
@@ -88,6 +99,17 @@ public enum VoidArmorModule implements StringRepresentable {
      */
     public EquipmentSlot slot() {
         return this.slot;
+    }
+
+    /**
+     * 这种模块最多能装几个（与 {@code VoidWandPlugin#maxCount} 同构）。
+     *
+     * <p>只有 {@link #EROSION} 是 4（每多 1 个有效半径 +4 格），其余都是 1。
+     * 工作台的 {@code canInstallOne} 与 {@code maxInstallAmount} 都读这里，
+     * 不在别处维护第二张上限表。</p>
+     */
+    public int maxCount() {
+        return this.maxCount;
     }
 
     /** 该模块对应的物品实例（用于把模块装回玩家光标）。 */

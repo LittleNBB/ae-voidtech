@@ -24,6 +24,58 @@ public final class VoidErosionRules {
     /** 每 tick 消耗的虚空结晶数量。<b>口径固定为 1，不提供配置项。</b> */
     public static final int CRYSTALS_PER_TICK = 1;
 
+    // =====================================================================
+    // 半径推导（侵蚀模块可堆叠，用户已裁决：基础 16，每多 1 个 +4，上限 4 个）
+    //
+    // ★ 这里刻意**不另存字面量**，而是引用 VoidSphereGeometry 的常量：
+    //   同一个概念（基础半径 / 每级增量 / 档位上限）只能有一个真相。
+    //   本项目已有纪律先例（见 VoidWorkbenchAdapter 类注释「两张表迟早会漂移」）。
+    //   如果反过来让几何类引用规则类，会在「几何是纯数值、规则是玩法口径」之间
+    //   造成反向依赖，所以统一把数值放在几何类、玩法口径在这里转发。
+    // =====================================================================
+
+    /**
+     * 只装 1 个侵蚀模块时的<b>有效半径</b>。
+     *
+     * <p>「有效」= 玩家实际感受到的球半径（裁掉凸起层之后）。
+     * 参数半径由 {@link #parameterRadius(int)} 给出（比有效半径大 1）。</p>
+     */
+    public static final int BASE_RADIUS = VoidSphereGeometry.BASE_EFFECTIVE_RADIUS;
+
+    /** 每多装 1 个侵蚀模块，有效半径增加多少格。 */
+    public static final int RADIUS_PER_EXTRA_MODULE = VoidSphereGeometry.RADIUS_PER_LEVEL;
+
+    /** 侵蚀模块最多能装几个（第 5 个装不进去，与手杖插件的 maxCount 同构）。 */
+    public static final int MAX_MODULES = VoidSphereGeometry.MAX_LEVEL;
+
+    /**
+     * 有效半径：{@code 16 + 4 × (count − 1)}，{@code count} 夹到 {@code [1, 4]}。
+     *
+     * <p>半径与几何的对应关系由 {@link VoidSphereGeometry#ofLevel(int)} 负责，
+     * 本方法只是「玩法口径 → 数值」的转发。两者必须一致，测试会交叉断言。</p>
+     *
+     * @param moduleCount 头盔上装的侵蚀模块颗数
+     * @return 16 / 20 / 24 / 28；{@code count <= 0} 时返回 0（模块未生效，调用方应先拒）
+     */
+    public static int effectiveRadius(int moduleCount) {
+        if (moduleCount <= 0) {
+            return 0;
+        }
+        int clamped = Math.min(moduleCount, MAX_MODULES);
+        return BASE_RADIUS + RADIUS_PER_EXTRA_MODULE * (clamped - 1);
+    }
+
+    /**
+     * 参数半径 = 有效半径 + 1。
+     *
+     * <p>多出来的那 1 格是给「顶点凸起层」预留的：整数格球体的最外一层永远只有
+     * 零星几格（半径 8 时是 6 个轴向顶点），必须丢掉，丢掉后有效半径就少 1，
+     * 所以枚举几何时要用大一格的半径。详见 {@link VoidSphereGeometry}。</p>
+     */
+    public static int parameterRadius(int effectiveRadius) {
+        return effectiveRadius + 1;
+    }
+
     /**
      * 结晶钱包的最小抽象：只暴露「槽位数 / 这槽是不是结晶 / 这槽扣一颗 / 是否创造」。
      *
