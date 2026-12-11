@@ -5,6 +5,7 @@
   "block.voidcore.void_lattice": "Void Lattice",
   "block.voidcore.void_stabilizer": "Void Stabilizer",
   "block.voidcore.void_space": "Void Space",
+  "block.voidcore.void_space_standable": "Void Space (Standable)",
   "block.voidcore.void_tnt": "Void TNT",
   "block.voidcore.void_tnt.size": "Void conversion area: %1$s × %1$s × %1$s blocks",
   "item.voidcore.void_wand": "Void Wand",

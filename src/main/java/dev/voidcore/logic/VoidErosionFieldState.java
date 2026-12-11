@@ -431,10 +431,19 @@ public final class VoidErosionFieldState {
     /**
      * 完整展开的预计 tick 数（<b>诊断值，不是调度依据</b>）。
      *
-     * <p>= {@code Σ ceil(layerSize(r) / 2000)}。实测 21 / 32 / 47 / 67（对应有效半径 16/20/24/28）。</p>
+     * <h2>★ 必须走 {@link VoidErosionBudget}，不能用几何类的旧估算</h2>
+     *
+     * <p>几何类的 {@code totalTickCost()} 用的是「{@code ceil(层格数 / 每tick预算)}」，
+     * 那是「每层按预算尽快做完」的旧口径 —— <b>不含「每层 1~3 tick 分档」</b>。
+     * 直接用它算出来的值会明显偏小（实测 17 而不是 21），
+     * 因为它不知道内层被人为放慢到 2~3 tick。</p>
+     *
+     * <p>真正的时长只有一处真相：让预算游标干跑一遍
+     * （{@link VoidErosionBudget#dryRunTicks()}），它逐 tick 模拟 {@code advance}。
+     * 这样诊断值与实际调度永远一致，改了分档规则也不用同步改这里。</p>
      */
     public int estimatedTicks() {
-        return this.geometry.totalTickCost();
+        return VoidErosionBudget.expanding(this.geometry).dryRunTicks();
     }
 
     /** 停服/异常兜底：把状态直接收尾，不再尝试任何方块操作。 */

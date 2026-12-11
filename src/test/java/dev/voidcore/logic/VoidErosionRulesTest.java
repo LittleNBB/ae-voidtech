@@ -198,28 +198,29 @@ class VoidErosionRulesTest {
     }
 
     @Test
-    @DisplayName("★ 半径推导：1/2/3/4 个侵蚀模块 → 16/20/24/28，参数半径 +1")
+    @DisplayName("★ 半径推导：1~5 个侵蚀模块 → 16/20/24/28/32，参数半径 +1")
     void erosionRadiusRules() {
         assertEquals(16, VoidErosionRules.effectiveRadius(1), "1 个模块 → 16 格");
         assertEquals(20, VoidErosionRules.effectiveRadius(2), "2 个模块 → 20 格");
         assertEquals(24, VoidErosionRules.effectiveRadius(3), "3 个模块 → 24 格");
         assertEquals(28, VoidErosionRules.effectiveRadius(4), "4 个模块 → 28 格");
+        assertEquals(32, VoidErosionRules.effectiveRadius(5), "5 个模块 → 32 格（2026-12 扩档）");
 
-        // 超上限夹到 4（用户裁决 Q5：第 5 个装不进去，但已有数据不能越界）
-        assertEquals(28, VoidErosionRules.effectiveRadius(5));
-        assertEquals(28, VoidErosionRules.effectiveRadius(99));
+        // 超上限夹到 5（第 6 个装不进去，但已有数据不能越界）
+        assertEquals(32, VoidErosionRules.effectiveRadius(6));
+        assertEquals(32, VoidErosionRules.effectiveRadius(99));
 
         // 0 或负数 → 0（模块未生效，调用方应先拒；0 不能拿去建几何）
         assertEquals(0, VoidErosionRules.effectiveRadius(0));
         assertEquals(0, VoidErosionRules.effectiveRadius(-3));
 
         // 参数半径 = 有效半径 + 1（多算一层给凸起判据）
-        for (int count = 1; count <= 4; count++) {
+        for (int count = 1; count <= 5; count++) {
             assertEquals(VoidErosionRules.effectiveRadius(count) + 1,
                     VoidErosionRules.parameterRadius(VoidErosionRules.effectiveRadius(count)));
         }
         assertEquals(17, VoidErosionRules.parameterRadius(16));
-        assertEquals(29, VoidErosionRules.parameterRadius(28));
+        assertEquals(33, VoidErosionRules.parameterRadius(32));
     }
 
     @Test

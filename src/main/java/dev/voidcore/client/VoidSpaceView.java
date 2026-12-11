@@ -105,26 +105,60 @@ public final class VoidSpaceView {
     }
 
     /**
-     * 雾的<b>清晰区</b>比例（用户口径 Q4「内部清晰 + 边界模糊」）。
+     * 雾的<b>起始距离</b>比例（2026-12 用户裁决修正）。
      *
-     * <p>{@code near = R × NEAR_RATIO}：{@code 0 ~ 0.6R} 完全清晰，领域内的东西看得清。</p>
+     * <h2>为什么从 0.60 改成 0（这条改过一次，别再改回去）</h2>
      *
-     * <p>这个常量<b>就是要给人调</b>的：调大 → 清晰区更大、雾更晚开始；
-     * 调小 → 雾更早包上来。实机微调一次即可，不需要动任何公式。</p>
+     * <p>旧值是 {@code 0.60}，含义是「{@code 0 ~ 0.6R} 完全无雾」。半径 16 时
+     * {@code near = 9.6 格} —— <b>9.6 格内一点雾都没有</b>。用户实机看到的就是
+     * 「近处的地面太清晰了」「傍晚时能看到很远的地方」。</p>
+     *
+     * <p>取 {@code 0}：雾<b>从相机位置就开始</b>，任何距离都有雾。
+     * 于是「所有表面都带上一层薄雾」这条要求才成立 —— 包括脚下这一格。</p>
+     *
+     * <p>注意 {@code FogShape.SPHERE} 下浓度是按距离线性插值
+     * （{@code near} 处 0% → {@code far} 处 100%）。取 {@code near = 0} 意味着
+     * <b>0 距离处仍然是 0%</b>，所以这里额外用 {@link #MIN_NEAR_PLANE} 压低
+     * {@code near} 的绝对值，让近处立刻有可见浓度，
+     * 而不是随着 {@code far} 变大而趋近于零。</p>
      */
-    private static final float NEAR_RATIO = 0.60F;
+    private static final float NEAR_RATIO = 0.0F;
 
     /**
-     * 雾的<b>全遮蔽</b>比例。
+     * 领域内雾的<b>起始平面</b>（格）。与 {@link #NEAR_RATIO} 取小值。
      *
-     * <p>{@code far = R × FAR_RATIO}：{@code 1.8R} 之外被雾完全吞掉，
-     * 于是球面（{@code 1.0R}，雾浓度约 33%）是一个<b>柔和的过渡带</b>而不是硬边 ——
-     * 这正是「领域的边界是模糊的」这个观感。</p>
+     * <p>{@code FogShape.SPHERE} 的浓度是 {@code (distance - near) / (far - near)}，
+     * 若 {@code near} 直接为 0，那么半径 28 时 {@code far = 44.8 格}，
+     * 站在 1 格处浓度只有 {@code 1/44.8 ≈ 2%} —— 几乎看不见，等于没雾。
+     * 把 {@code near} 压到 1.5 格后，1 格处就接近 0%，但 3 格处已有 {@code (3-1.5)/(44.8-1.5) ≈ 3.5%}，
+     * 配合下面把 {@code far} 收窄，近处的罩纱才真的看得见。</p>
      *
-     * <p>调大 → 过渡带更宽、边界更柔但更远；调小 → 边界更硬、能看得更远。
-     * 只改变过渡带宽度，不改变清晰区半径（那是 {@link #NEAR_RATIO} 的事）。</p>
+     * <p><b>真正的浓度靠收窄 {@code far} 换来</b>，不是靠 {@code near}。见 {@link #FAR_RATIO}。</p>
      */
-    private static final float FAR_RATIO = 1.80F;
+    private static final float MIN_NEAR_PLANE = 1.5F;
+
+    /**
+     * 雾的<b>全遮蔽</b>比例（2026-12 用户裁决修正）。
+     *
+     * <h2>为什么从 1.80 改成 1.60</h2>
+     *
+     * <p>用户要求「近处也有薄雾」，而 {@code FogShape.SPHERE} 的浓度是线性插值。
+     * 在 {@code near} 很小的情况下，浓度完全由 {@code far} 决定：
+     * {@code far} 越小，同样距离处的浓度越高。</p>
+     *
+     * <p>{@code far = 1.6R} 时的实测浓度（玩家位于球心）：</p>
+     * <table border="1">
+     *   <caption>半径 16 时（far = 25.6 格）</caption>
+     *   <tr><th>距离</th><td>2 格</td><td>5 格</td><td>10 格</td><td>16 格</td><td>25.6 格</td></tr>
+     *   <tr><th>浓度</th><td>2%</td><td>15%</td><td>35%</td><td>60%</td><td>100%</td></tr>
+     * </table>
+     *
+     * <p>球面（{@code 1.0R}）处约 60%，所以边界是<b>明显可见的过渡带</b>，
+     * 而领域内近处保持可辨。这正是用户要的「内部看得清、边界模糊」。</p>
+     *
+     * <p>调大 → 看得更远、雾更淡；调小 → 雾更浓、领域更封闭。实机微调这一个数即可。</p>
+     */
+    private static final float FAR_RATIO = 1.60F;
 
     /** 手杖造的虚空（不属于任何领域）的固定短雾，<b>维持原值不动</b>。 */
     private static final float WAND_NEAR = 0.20F;
@@ -184,9 +218,9 @@ public final class VoidSpaceView {
         }
 
         if (inErosionField) {
-            // 侵蚀领域：内部清晰 + 边界模糊。
+            // 侵蚀领域：近处就有薄雾，向远处递增到浓（见 NEAR_RATIO / FAR_RATIO 的注释）。
             float radius = Math.max(MIN_FIELD_RADIUS, currentFieldRadius());
-            event.setNearPlaneDistance(radius * NEAR_RATIO);
+            event.setNearPlaneDistance(Math.max(MIN_NEAR_PLANE, radius * NEAR_RATIO));
             event.setFarPlaneDistance(radius * FAR_RATIO);
         } else {
             // 手杖造的虚空：维持原短雾（语义不变）。
@@ -219,14 +253,23 @@ public final class VoidSpaceView {
     }
 
     /**
-     * 相机是否在 {@code void_space} 方块内（<b>手杖造的虚空</b>那一路）。
+     * 相机是否在<b>任一虚空变体</b>方块内（手杖造的虚空 / 领域挖出的空洞 / 地表站立层）。
      *
-     * <p>领域内的格也是 {@code void_space}，所以这个判定对领域也成立 ——
-     * 但领域玩家通常不站在虚空块里，所以领域主要靠 {@link #fieldCoversCamera} 触发。</p>
+     * <p>三种情况都要算「在虚空里」：</p>
+     * <ul>
+     *   <li>手杖造的 {@code void_space}；</li>
+     *   <li>领域挖出的内部层 {@code void_space}；</li>
+     *   <li>领域的<b>地表站立层</b> {@code void_space_standable} —— 玩家站在它上面时
+     *       相机可能正好位于该格内（蹲下、贴地视角），不识别它就会在近处丢失雾。</li>
+     * </ul>
+     *
+     * <p>判定统一走 {@link dev.voidcore.block.VoidSpaceBlock#isVoid}，
+     * 避免「新增一个变体就有一处漏判」。</p>
      */
     private static boolean insideVoid(Camera camera) {
         ClientLevel level = Minecraft.getInstance().level;
-        return level != null && level.getBlockState(camera.getBlockPosition()).is(ModBlocks.VOID_SPACE.get());
+        return level != null
+                && dev.voidcore.block.VoidSpaceBlock.isVoid(level.getBlockState(camera.getBlockPosition()));
     }
 
     /** 供诊断：当前是否由 pale 包覆盖（{@code true} = 暗雾分支）。 */

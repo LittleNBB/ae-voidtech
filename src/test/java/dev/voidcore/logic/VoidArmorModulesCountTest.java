@@ -65,7 +65,7 @@ class VoidArmorModulesCountTest {
     // =====================================================================
 
     @Test
-    @DisplayName("★ 侵蚀模块上限是 4，其余三种是 1（用户裁决 Q5）")
+    @DisplayName("★ 侵蚀模块上限是 5，其余三种是 1（用户裁决 Q5，2026-12 扩档）")
     void moduleMaxCounts() throws Exception {
         String code = code("armor", "VoidArmorModule.java");
 
@@ -82,16 +82,25 @@ class VoidArmorModulesCountTest {
                         .compile("PHASE\\([^)]*EquipmentSlot\\.CHEST\\s*,\\s*1\\)")
                         .matcher(code).find(),
                 "相位模块的 maxCount 必须是 1");
+        // ★ 侵蚀模块的上限<b>引用几何常量</b>而不是写死数字 ——
+        //   这正是「一个概念只有一个真相」的落点：扩档时只改 VoidSphereGeometry.MAX_LEVEL，
+        //   这里自动跟随，不会出现「枚举是 4、几何是 5」的漂移。
         assertTrue(java.util.regex.Pattern
-                        .compile("EROSION\\([^)]*EquipmentSlot\\.HEAD\\s*,\\s*4\\)")
+                        .compile("EROSION\\([^)]*EquipmentSlot\\.HEAD\\s*,\\s*"
+                                + "dev\\.voidcore\\.logic\\.VoidSphereGeometry\\.MAX_LEVEL\\)")
                         .matcher(code).find(),
-                "★ 侵蚀模块的 maxCount 必须是 4（每多 1 个有效半径 +4 格）");
+                "★ 侵蚀模块的 maxCount 必须引用 VoidSphereGeometry.MAX_LEVEL（不写死数字）");
         assertTrue(java.util.regex.Pattern
                         .compile("SIPHON\\([^)]*EquipmentSlot\\.HEAD\\s*,\\s*1\\)")
                         .matcher(code).find(),
                 "汲取模块的 maxCount 必须是 1");
 
         assertTrue(code.contains("public int maxCount()"), "必须暴露 maxCount() 供工作台读取");
+
+        // ⚠ 不在测试里直接引用 VoidArmorModule.EROSION.maxCount() 做运行时断言：
+        //   该枚举实现 StringRepresentable（net.minecraft），会把 Minecraft 类拉进
+        //   零 MC 依赖的 test 源集，编译直接失败。这是本项目 test 源集的硬红线，
+        //   所以只能靠上面的源码文本断言（正则 + 常量引用）来钉住这两条契约。
     }
 
     // =====================================================================
@@ -234,14 +243,15 @@ class VoidArmorModulesCountTest {
     }
 
     @Test
-    @DisplayName("★ 几何类的常量与档位一致：16/20/24/28，参数半径 17/21/25/29")
+    @DisplayName("★ 几何类的常量与档位一致：16/20/24/28/32，参数半径 17/21/25/29/33")
     void geometryConstantsMatchRule() throws Exception {
         String code = code("logic", "VoidSphereGeometry.java");
         assertTrue(code.contains("BASE_EFFECTIVE_RADIUS = 16"), "基础有效半径必须是 16");
         assertTrue(code.contains("RADIUS_PER_LEVEL = 4"), "每级 +4");
-        assertTrue(code.contains("MAX_LEVEL = 4"), "档位上限 4");
-        assertTrue(code.contains("private static final int[] LEGAL_EFFECTIVE_RADII = {16, 20, 24, 28}"),
-                "合法半径集合必须是 16/20/24/28");
+        assertTrue(code.contains("MAX_LEVEL = 5"), "档位上限 5（16/20/24/28/32）");
+        assertTrue(code.contains(
+                        "private static final int[] LEGAL_EFFECTIVE_RADII = {16, 20, 24, 28, 32}"),
+                "合法半径集合必须是 16/20/24/28/32");
         // 参数半径 = 有效半径 + 1 的唯一落点是构造器（r + 1）。
         assertTrue(code.contains("new VoidSphereGeometry(r + 1)"),
                 "参数半径 = 有效半径 + 1：唯一入口处 +1");

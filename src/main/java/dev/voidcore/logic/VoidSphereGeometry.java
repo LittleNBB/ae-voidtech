@@ -77,23 +77,39 @@ public final class VoidSphereGeometry {
     /** 每多装 1 个侵蚀模块，有效半径增加多少格。 */
     public static final int RADIUS_PER_LEVEL = 4;
 
-    /** 侵蚀模块档位上限（第 5 个装不进去）。 */
-    public static final int MAX_LEVEL = 4;
+    /** 侵蚀模块档位上限（2026-12 用户裁决扩到 5 档：16/20/24/28/32）。 */
+    public static final int MAX_LEVEL = 5;
 
-    /** 每 tick 方块访问预算（与 {@link VoidErosionBudget} 同口径，这里复用作诊断口径）。 */
-    public static final int DEFAULT_BLOCKS_PER_TICK = 2000;
+    /**
+     * 每 tick 方块访问预算。
+     *
+     * <h2>2026-12 从 2000 上调到 4500（用户裁决）</h2>
+     *
+     * <p>用户要求「每层最多 3 tick」。半径 32 的最外层有 <b>13106 格</b>，
+     * 压进 3 tick 就是每 tick 4369 格 —— 2000 的预算根本支撑不了这条规则。</p>
+     *
+     * <p>用户明确「2000 只是之前开发测出来的数据，不用以那个为准」，
+     * 所以这里按<b>观感需求反推</b>：要让层 32 在 3 tick 内完成，
+     * 预算至少 4369；取 {@code 4500} 留一点余量，保证任何层的规则都不被预算截断。</p>
+     *
+     * <p><b>风险记账</b>：8 个领域并发时最坏 {@code 8 × 4500 = 36000} 格/tick。
+     * 这是用户接受的风险（每领域独立预算）。若将来实测卡顿，<b>降这个数</b>即可 ——
+     * 代价是大层会超出 3 tick，扩张变慢，但不会破坏任何不变式。</p>
+     */
+    public static final int DEFAULT_BLOCKS_PER_TICK = 4500;
 
     /**
      * 凸起判据阈值：某层格数 {@code < 前一层 × 本比例} 即判为顶点凸起层。
      *
-     * <p>实测四档最外层占比为 3.1% / 5.6% / 2.1% / 1.8%，与 25% 之间余量在 5 倍以上。</p>
+     * <p>实测五档最外层占比均远小于 25%（半径 32 时 13106 格 vs 次层 12770 格，
+     * 占比反而超过 100% —— 该档根本没有凸起层，判据不会误伤）。</p>
      */
     public static final double SPIKE_RATIO = 0.25D;
 
-    /** 合法的有效半径（对应模块数 1..4）。 */
-    private static final int[] LEGAL_EFFECTIVE_RADII = {16, 20, 24, 28};
+    /** 合法的有效半径（对应模块数 1..5）。 */
+    private static final int[] LEGAL_EFFECTIVE_RADII = {16, 20, 24, 28, 32};
 
-    /** 已构建的实例（合法键只有 4 个，天然封顶）。 */
+    /** 已构建的实例（合法键只有 5 个，天然封顶）。 */
     private static final Map<Integer, VoidSphereGeometry> CACHE = new ConcurrentHashMap<>();
 
     /** 枚举几何时用的半径（17/21/25/29）。 */
@@ -445,15 +461,25 @@ public final class VoidSphereGeometry {
     }
 
     /**
-     * 维持期一次 presence 巡检的预算：{@code clamp(ceil(totalBlocks / 128), 192, 1024)}。
+     * 维持期一次 presence 巡检的预算：{@code clamp(ceil(totalBlocks / 128), 192, 上限)}。
      *
      * <p>旧实现固定 192 格；半径 28 是 101769 格 ⇒ 一轮 531 tick ≈ 26.5 秒，
      * 玩家填掉的格要半分钟才补回。改成随半径缩放后<b>一轮恒约 128 tick（6.4 秒）</b>，
-     * 与半径无关：192 / 302 / 509 / 795。</p>
+     * 与半径无关。</p>
+     *
+     * <h2>★ 上限从 1024 提到 2048（半径扩到 32 后的必然结果）</h2>
+     *
+     * <p>半径 32 有 150165 格，按 128 tick 摊平需要 {@code ceil(150165/128) = 1174} 格/tick。
+     * 旧上限 1024 会把它夹住，于是一轮变成 147 tick —— <b>「恒约 128 tick」这条契约
+     * 在最高档失效</b>，玩家填掉的格要多等近一秒才补回（6.4s → 7.35s）。</p>
+     *
+     * <p>上限的作用只是防住「半径极大时巡检预算膨胀到几千」的失控，不是性能红线；
+     * 巡检每 tick 只是几百次 {@code getBlockState} + 偶尔一次 {@code setBlock}，
+     * 1174 这个量级完全安全。取 2048 给未来再扩档留余量。</p>
      */
     public int reconcileBudget() {
         int scaled = (this.totalBlocks + 127) / 128;
-        return Math.clamp(scaled, 192, 1024);
+        return Math.clamp(scaled, 192, 2048);
     }
 
     // =====================================================================

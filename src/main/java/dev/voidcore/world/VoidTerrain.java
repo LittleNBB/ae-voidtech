@@ -1,6 +1,7 @@
 package dev.voidcore.world;
 
 import dev.voidcore.VoidCore;
+import dev.voidcore.block.VoidSpaceBlock;
 import dev.voidcore.registry.ModAttachments;
 import dev.voidcore.registry.ModBlocks;
 import net.minecraft.core.BlockPos;
@@ -19,13 +20,19 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * 虚空转化：把普通方块换成 {@code voidcore:void_space}，原状态记进当前区块附件
+ * 虚空转化：把普通方块换成虚空方块，原状态记进当前区块附件
  * {@link ModAttachments#VOID_TERRAIN}，供手杖与 TNT 原位还原。
  *
  * <p>记录键是 {@link BlockPos#asLong()} 的十进制字符串，值是
  * {@link NbtUtils#writeBlockState} 的输出；空气不写记录（还原时无记录即空气）。
  * 附件是就地改写的，每次写/删后显式 {@code setUnsaved(true)}。</p>
  *
+ * <h2>2026-12 起有两个虚空变体</h2>
+ *
+ * <p>普通虚空 {@code void_space}（无碰撞）与可站立虚空 {@code void_space_standable}
+ * （保留碰撞箱，见 {@link VoidSpaceBlock} 与 {@code StandableVoidSpaceBlock}）。
+ * 它们<b>外观相同、语义不同</b>：前者是「挖掉的空洞」，后者是「地表站立层」。
+ * 快照与还原逻辑对两者完全一致 —— 记的都是被替换掉的真方块。</p>
  */
 public final class VoidTerrain {
 
@@ -37,8 +44,27 @@ public final class VoidTerrain {
     private VoidTerrain() {
     }
 
-    /** 转化一格。只有真正写入成功才返回 {@code true}。 */
+    /** 转化一格（普通虚空）。只有真正写入成功才返回 {@code true}。 */
     public static boolean convert(ServerLevel level, BlockPos pos) {
+        return convertTo(level, pos, ModBlocks.VOID_SPACE.get().defaultBlockState());
+    }
+
+    /**
+     * 转化一格，并指定写入的<b>虚空变体</b>。
+     *
+     * <h2>为什么需要这个重载（2026-12 侵蚀领域「地表可站立」）</h2>
+     *
+     * <p>侵蚀领域要把<b>所有</b>方块都变成虚空，但地表那一层必须还能站人。
+     * 两种变体外观完全相同、只有碰撞箱不同，所以不能各自写一套转化逻辑 ——
+     * 快照写入、免疫标签、空气处理这些守卫必须只有一份真相。
+     * 调用方只需决定「写哪个变体」，其余全部复用。</p>
+     *
+     * <p><b>快照语义与 {@link #convert} 完全一致</b>：写进去的 {@code original}
+     * 永远是被替换掉的那个真方块，与目标变体无关。收回时据此还原。</p>
+     *
+     * @param target 要写入的方块状态（普通虚空 / 可站立虚空）
+     */
+    public static boolean convertTo(ServerLevel level, BlockPos pos, BlockState target) {
         LevelChunk chunk = loadedChunk(level, pos);
         if (chunk == null) {
             return false;
@@ -49,7 +75,7 @@ public final class VoidTerrain {
                 || original.getDestroySpeed(level, pos) < 0.0F) {
             return false;
         }
-        if (!level.setBlock(pos, ModBlocks.VOID_SPACE.get().defaultBlockState(), Block.UPDATE_ALL)) {
+        if (!level.setBlock(pos, target, Block.UPDATE_ALL)) {
             return false;
         }
 
@@ -92,10 +118,13 @@ public final class VoidTerrain {
         if (chunk == null) {
             return false;
         }
-        if (chunk.getBlockState(pos).is(ModBlocks.VOID_SPACE.get())) {
+        BlockState current = chunk.getBlockState(pos);
+        if (VoidSpaceBlock.isVoid(current)) {
             return false;
         }
         // 只写方块本身。刻意**不**碰 VOID_TERRAIN：快照里的原件必须保持最初那一份。
+        // 维持期补回一律写普通虚空 —— 「可站立」只由扩张期的地表分类决定，
+        // 补回时不该凭空把一格升格成站立层（那会让球的形状随玩家填补而漂移）。
         return level.setBlock(pos, ModBlocks.VOID_SPACE.get().defaultBlockState(), Block.UPDATE_ALL);
     }
 
@@ -105,7 +134,7 @@ public final class VoidTerrain {
         if (chunk == null) {
             return false;
         }
-        if (!chunk.getBlockState(pos).is(ModBlocks.VOID_SPACE.get())) {
+        if (!VoidSpaceBlock.isVoid(chunk.getBlockState(pos))) {
             return false;
         }
 

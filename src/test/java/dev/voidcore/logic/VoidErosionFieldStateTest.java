@@ -102,32 +102,31 @@ class VoidErosionFieldStateTest {
         VoidErosionFieldState state = new VoidErosionFieldState(level1(), START);
         assertEquals(1, state.expandBudget(), "层 0 只有 1 格，授予 1 格");
         assertTrue(state.advanceExpand(1), "层 0 因此完成");
-        // ★ I1：本 tick 到此为止 —— 即使还剩 1999 点预算也绝不跨层。
+        // ★ I1：本 tick 到此为止 —— 即使还剩大量预算也绝不跨层。
         assertEquals(1, state.currentExpandLayer(), "下一 tick 才进层 1");
         int nextBudget = state.expandBudget();
         assertTrue(nextBudget > 1, "下一 tick 才有预算去处理层 1（" + nextBudget + " 格）");
+        // 层 1 属「1~12 格」档 → 1 tick 做完，授予整层。
         assertEquals(level1().layerSize(1), nextBudget,
-                "层 1（26 格）应当整层一次授予（≤2000 的层恒 1 tick 做完）");
+                "层 1（26 格）属 1 tick 档，应当整层一次授予");
     }
 
     @Test
-    @DisplayName("C4 I3 内层恒 1 tick：所有 ≤2000 格的层都必须一次做完")
+    @DisplayName("C4 I3 内层快：层 0~12 一律 1 tick 做完（按层号分档，不看格数）")
     void innerLayersFinishInOneTick() {
-        for (int level = 1; level <= 4; level++) {
+        for (int level = 1; level <= 5; level++) {
             VoidSphereGeometry geometry = VoidSphereGeometry.ofLevel(level);
-            for (int layer = 0; layer < geometry.layerCount(); layer++) {
+            int top = Math.min(VoidErosionBudget.FAST_LAYER_LIMIT, geometry.layerCount() - 1);
+            for (int layer = 0; layer <= top; layer++) {
                 int size = geometry.layerSize(layer);
-                if (size > VoidErosionBudget.DEFAULT_BLOCKS_PER_TICK) {
-                    continue;
-                }
                 VoidErosionFieldState state = new VoidErosionFieldState(geometry, START);
-                // 把游标推到该层（复用 advance：逐层全额推进）。
+                // 把游标推到该层（逐层全额推进）。
                 for (int i = 0; i < layer; i++) {
                     state.advanceExpand(geometry.layerSize(i));
                 }
                 assertEquals(layer, state.currentExpandLayer(), "游标应停在第 " + layer + " 层");
                 assertEquals(size, state.expandBudget(),
-                        "第 " + level + " 档层 " + layer + "（" + size + " 格 ≤ 预算）应授予整层");
+                        "第 " + level + " 档层 " + layer + "（" + size + " 格，属 1 tick 档）应授予整层");
                 assertTrue(state.advanceExpand(size),
                         "第 " + level + " 档层 " + layer + " 必须在 1 次推进内做完");
             }
@@ -135,24 +134,25 @@ class VoidErosionFieldStateTest {
     }
 
     @Test
-    @DisplayName("C5 I4 外层摊平：层 16（3306 格）在预算 2000 下需恰好 2 次推进")
-    void outerLayerSpreadsOverTwoTicks() {
+    @DisplayName("C5 I4 外层摊平：层 13 起分 2~3 tick，不再一次做完")
+    void outerLayerSpreadsOverTicks() {
         VoidSphereGeometry geometry = level1();
-        assertEquals(3306, geometry.layerSize(16), "第 1 档最外层是 3306 格");
+        // 层 13（2366 格）属 13~20 档 → 2 tick。
+        assertEquals(2366, geometry.layerSize(13), "第 1 档层 13 是 2366 格");
+        assertEquals(2, VoidErosionBudget.layerTicksFor(13), "层 13 应分 2 tick");
         VoidErosionFieldState state = new VoidErosionFieldState(geometry, START);
-        for (int layer = 0; layer < 16; layer++) {
+        for (int layer = 0; layer < 13; layer++) {
             state.advanceExpand(geometry.layerSize(layer));
         }
-        assertEquals(16, state.currentExpandLayer());
-        // 第 1 次：2000 格，层未完成
-        assertEquals(2000, state.expandBudget());
-        assertFalse(state.advanceExpand(2000), "3306 格在 2000 预算下第一次做不完");
-        assertEquals(16, state.currentExpandLayer(), "层号不变（跨 tick 续做）");
-        // 第 2 次：剩余 1306 格，层完成
-        assertEquals(1306, state.expandBudget(), "本 tick 只应授予剩余 1306 格");
-        assertTrue(state.advanceExpand(1306), "第二次做完该层");
-        assertEquals(VoidErosionFieldState.Stage.MAINTAINING, state.stage(),
-                "最后一层做完 → 进入维持期");
+        assertEquals(13, state.currentExpandLayer());
+        // 第 1 次：分档后的一半（ceil(2366/2) = 1183），层未完成
+        int first = state.expandBudget();
+        assertEquals(1183, first, "2366 格分 2 tick → 每 tick 1183 格");
+        assertFalse(state.advanceExpand(first), "第一次做不完该层");
+        assertEquals(13, state.currentExpandLayer(), "层号不变（跨 tick 续做）");
+        // 第 2 次：剩余 1183 格，层完成
+        assertEquals(1183, state.expandBudget(), "本 tick 授予剩余量");
+        assertTrue(state.advanceExpand(1183), "第二次做完该层");
     }
 
     // =====================================================================
@@ -160,8 +160,8 @@ class VoidErosionFieldStateTest {
     // =====================================================================
 
     @ParameterizedTest
-    @CsvSource({"1, 21", "2, 32", "3, 47", "4, 67"})
-    @DisplayName("C6 estimatedTicks = Σ ceil(layerSize/2000)：21/32/47/67")
+    @CsvSource({"1, 21", "2, 29", "3, 41", "4, 53", "5, 65"})
+    @DisplayName("C6 estimatedTicks：五档 21/29/41/53/65（每层 1~3 tick 分档）")
     void estimatedTicks(int level, int expected) {
         VoidErosionFieldState state = new VoidErosionFieldState(
                 VoidSphereGeometry.ofLevel(level), START);
@@ -389,16 +389,16 @@ class VoidErosionFieldStateTest {
     }
 
     @Test
-    @DisplayName("巡检预算随半径缩放：一轮恒约 128 tick（与半径无关）")
+    @DisplayName("巡检预算随半径缩放：一轮恒约 128 tick（与半径无关，五档全成立）")
     void reconcileBudgetScalesWithRadius() {
-        // 公式 clamp(ceil(totalBlocks / 128), 192, 1024)：
-        //   20377/128 = 159 → 夹到 192
-        //   38641/128 = 302 → 302
-        //   65117/128 = 509 → 509
-        //  101769/128 = 795.07 → ceil = 796
-        // 970 那个是方案 §8.3 表里的笔误（它取了 floor），以实际公式为准。
-        int[] expected = {192, 302, 509, 796};
-        for (int level = 1; level <= 4; level++) {
+        // 公式 clamp(ceil(totalBlocks / 128), 192, 2048)：
+        //   20377/128 = 160  → 夹到下限 192（小半径一轮略快于 128 tick）
+        //   38641/128 = 302
+        //   65117/128 = 509
+        //  101769/128 = 796
+        //  150165/128 = 1174 → 半径 32 需要超过旧的 1024 上限（已提到 2048）
+        int[] expected = {192, 302, 509, 796, 1174};
+        for (int level = 1; level <= 5; level++) {
             VoidSphereGeometry geometry = VoidSphereGeometry.ofLevel(level);
             int budget = geometry.reconcileBudget();
             assertEquals(expected[level - 1], budget, "第 " + level + " 档巡检预算");
@@ -441,7 +441,7 @@ class VoidErosionFieldStateTest {
     @Test
     @DisplayName("归属下标在球内互不冲突（不会把两格记成同一格）")
     void ownershipIndexIsInjective() {
-        for (int level = 1; level <= 4; level++) {
+        for (int level = 1; level <= 5; level++) {
             VoidSphereGeometry geometry = VoidSphereGeometry.ofLevel(level);
             Set<Integer> seen = new HashSet<>();
             for (int layer = 0; layer < geometry.layerCount(); layer++) {
@@ -461,7 +461,7 @@ class VoidErosionFieldStateTest {
     @Test
     @DisplayName("★ 归属位图容量按参数半径分配（能覆盖到外层格，不会越界）")
     void ownershipBitmapCoversFullBox() {
-        for (int level = 1; level <= 4; level++) {
+        for (int level = 1; level <= 5; level++) {
             VoidSphereGeometry geometry = VoidSphereGeometry.ofLevel(level);
             int p = geometry.parameterRadius();
             // 包围盒的角点必须能被寻址（实心度快照用它，邻域读取会碰到边界格）。
@@ -551,3 +551,4 @@ class VoidErosionFieldStateTest {
         }
     }
 }
+

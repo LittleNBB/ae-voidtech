@@ -5,6 +5,7 @@
   "block.voidcore.void_lattice": "虚空晶格",
   "block.voidcore.void_stabilizer": "虚空稳定器",
   "block.voidcore.void_space": "虚空",
+  "block.voidcore.void_space_standable": "虚空（站立层）",
   "block.voidcore.void_tnt": "虚空 TNT",
   "block.voidcore.void_tnt.size": "虚空转化范围：%1$s × %1$s × %1$s 格",
   "item.voidcore.void_wand": "虚空手杖",

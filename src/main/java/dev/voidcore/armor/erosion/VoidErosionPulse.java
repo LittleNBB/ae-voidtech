@@ -1,6 +1,7 @@
 package dev.voidcore.armor.erosion;
 
 import dev.voidcore.VoidCore;
+import dev.voidcore.block.VoidSpaceBlock;
 import dev.voidcore.logic.VoidErosionBudget;
 import dev.voidcore.logic.VoidErosionExposure;
 import dev.voidcore.logic.VoidErosionFieldState;
@@ -398,32 +399,37 @@ public final class VoidErosionPulse {
 
         // ④ 已是虚空 / 已归本领域：跳过（否则 convert 会把虚空写进快照，那格永久不可还原）。
         BlockState current = level.getBlockState(pos);
-        boolean alreadyVoid = current.is(ModBlocks.VOID_SPACE.get());
+        boolean alreadyVoid = isAnyVoid(current);
         boolean owned = this.state.owns(dx, dy, dz);
-        if (VoidErosionRules.shouldSkipConvert(alreadyVoid, owned)) {
+
+        // ⑤ 分类：地表层（可站立）/ 内部层（普通虚空）/ 跳过。
+        //
+        // ★ 上下邻域必须走快照：扩张是内→外，内层刚被转成虚空后 canOcclude() 就是 false，
+        //    实时读会让外层误判「下方不再实心」，于是地表分类随扩张进度漂移。
+        boolean aboveSolid = neighbourSolid(level, geometry, dx, dy, dz, Direction.UP);
+        boolean belowSolid = neighbourSolid(level, geometry, dx, dy, dz, Direction.DOWN);
+        VoidErosionExposure.Kind kind = VoidErosionExposure.classify(
+                true, alreadyVoid, owned, selfSolid, aboveSolid, belowSolid);
+        if (!VoidErosionExposure.needsWrite(kind)) {
             return;
         }
 
-        // ⑤ 六邻域包裹判定：全部实心才挖（表面暴露的地面/墙面/天花板保留 → 玩家站得住）。
-        boolean enclosed = selfSolid
-                && neighbourSolid(level, geometry, dx, dy, dz, Direction.WEST)
-                && neighbourSolid(level, geometry, dx, dy, dz, Direction.EAST)
-                && neighbourSolid(level, geometry, dx, dy, dz, Direction.DOWN)
-                && neighbourSolid(level, geometry, dx, dy, dz, Direction.UP)
-                && neighbourSolid(level, geometry, dx, dy, dz, Direction.NORTH)
-                && neighbourSolid(level, geometry, dx, dy, dz, Direction.SOUTH);
-        if (!VoidErosionExposure.shouldConvert(true, alreadyVoid, owned, enclosed)) {
-            // 表面层：保留。这是需求①的核心 —— 不做任何方块写入。
-            return;
-        }
-
-        // ⑥ 转化。失败（区块未加载 / 免疫标签 / 破坏硬度 < 0）如实记账。
-        if (VoidTerrain.convert(level, pos)) {
+        // ⑥ 转化。地表层写可站立变体（保留碰撞箱，玩家站得住），其余写普通虚空。
+        BlockState target = kind == VoidErosionExposure.Kind.STANDABLE
+                ? ModBlocks.VOID_SPACE_STANDABLE.get().defaultBlockState()
+                : ModBlocks.VOID_SPACE.get().defaultBlockState();
+        if (VoidTerrain.convertTo(level, pos, target)) {
             this.state.markOwned(dx, dy, dz);
         } else {
             // 未加载不记 owned（记了也还不了）。其它失败（免疫方块）同样不记。
             this.skippedUnloaded++;
         }
+    }
+
+    /** 该方块状态是否是<b>任一</b>虚空变体（普通或可站立）。 */
+    private static boolean isAnyVoid(BlockState state) {
+        return state.is(ModBlocks.VOID_SPACE.get())
+                || state.is(ModBlocks.VOID_SPACE_STANDABLE.get());
     }
 
     /**
@@ -528,7 +534,7 @@ public final class VoidErosionPulse {
                 continue;
             }
             // 已经是虚空 → 什么都不做（尤其不能再 convert，快照会被覆盖成虚空）。
-            if (level.getBlockState(pos).is(ModBlocks.VOID_SPACE.get())) {
+            if (VoidSpaceBlock.isVoid(level.getBlockState(pos))) {
                 continue;
             }
             if (!this.state.owns(dx, dy, dz)) {
@@ -689,7 +695,8 @@ public final class VoidErosionPulse {
     /** 还原一格并按其结论记账。 */
     private VoidErosionRules.RestoreDecision restoreOne(ServerLevel level, BlockPos pos,
                                                         int dx, int dy, int dz) {
-        boolean stillVoid = level.getBlockState(pos).is(ModBlocks.VOID_SPACE.get());
+        // 两种虚空变体都算「仍是虚空」，收回时都要还原。
+        boolean stillVoid = VoidSpaceBlock.isVoid(level.getBlockState(pos));
         boolean restored = stillVoid && VoidTerrain.restore(level, pos, false);
         VoidErosionRules.RestoreDecision decision =
                 VoidErosionRules.decideRestore(true, stillVoid, restored);

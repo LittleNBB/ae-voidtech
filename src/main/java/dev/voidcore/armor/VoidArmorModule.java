@@ -45,15 +45,17 @@ public enum VoidArmorModule implements StringRepresentable {
      * 虚空侵蚀模块（<b>头盔</b>）。
      *
      * <p>按新按键后以玩家当前位置为球心，启动球形侵蚀领域：
-     * 按离球心距离从内到外逐层把可转化方块变成 {@code voidcore:void_space}，
-     * <b>只转化「六邻域全实心」的格</b>（表面暴露的地面/墙面/天花板保留，所以玩家站得住）。</p>
+     * 按离球心距离从内到外逐层把方块变成 {@code voidcore:void_space}，
+     * <b>地表层</b>转成可站立的变体 {@code voidcore:void_space_standable}（保留碰撞箱，
+     * 玩家站得住），其余转普通虚空。</p>
      *
-     * <p><b>可堆叠</b>（用户裁决 Q5）：1/2/3/4 个 → 有效半径 16/20/24/28 格，
-     * 第 5 个装不进头盔。半径推导的唯一真相在
+     * <p><b>可堆叠</b>（用户裁决 Q5，2026-12 扩到 5 档）：1/2/3/4/5 个
+     * → 有效半径 16/20/24/28/32 格，第 6 个装不进头盔。半径推导的唯一真相在
      * {@link dev.voidcore.logic.VoidErosionRules#effectiveRadius(int)}。
      * 实现见 {@code dev.voidcore.armor.erosion.VoidErosionService}。</p>
      */
-    EROSION("void_erosion_module", "voidcore.tooltip.void_armor.module.erosion", EquipmentSlot.HEAD, 4),
+    EROSION("void_erosion_module", "voidcore.tooltip.void_armor.module.erosion", EquipmentSlot.HEAD,
+            dev.voidcore.logic.VoidSphereGeometry.MAX_LEVEL),
 
     /**
      * 虚空汲取模块（<b>头盔</b>）。
