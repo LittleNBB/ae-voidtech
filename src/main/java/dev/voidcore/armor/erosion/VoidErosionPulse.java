@@ -1,55 +1,69 @@
 package dev.voidcore.armor.erosion;
 
+import dev.voidcore.VoidCore;
+import dev.voidcore.block.VoidSpaceBlock;
+import dev.voidcore.logic.VoidErosionBudget;
+import dev.voidcore.logic.VoidErosionExposure;
 import dev.voidcore.logic.VoidErosionFieldState;
 import dev.voidcore.logic.VoidErosionRules;
-import dev.voidcore.logic.VoidErosionSphere;
+import dev.voidcore.logic.VoidSphereGeometry;
 import dev.voidcore.registry.ModBlocks;
 import dev.voidcore.world.VoidTerrain;
+import java.util.BitSet;
 import java.util.UUID;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
 
 /**
  * 一个虚空侵蚀领域的<b>服务端状态</b>（只允许服务端主线程访问）。
  *
- * <h2>从「一次性脉冲」升级为「可持续维持的领域」</h2>
+ * <h2>三阶段 + 预算游标（2026-12 改造）</h2>
  *
- * <p>旧语义是「16 tick 打完即出队，地形永久留成虚空」。新语义是三阶段领域：</p>
  * <ol>
- *   <li>{@code EXPANDING} —— 从内到外，<b>半径每 2 tick 加 1 格</b>，半径 8 共 16 tick；</li>
- *   <li>{@code MAINTAINING} —— 球体完整展开后<b>保持半径 8</b>，每 tick 扣 1 颗虚空结晶。
- *       <b>不</b>在展开完成时出队；</li>
- *   <li>{@code RETRACTING} —— 再按 R、或本 tick 付不出晶体时，<b>从最外层往中心</b>
- *       每 2 tick 收回一层，调用 {@link VoidTerrain#restore(ServerLevel, BlockPos, boolean)}
- *       恢复原始快照；全部收回完成才从 ACTIVE 出队。</li>
+ *   <li>{@code EXPANDING} —— 从内到外逐层转化。<b>每 tick 至多 2000 格、至多一层</b>，
+ *       内层（≤1970 格）恒 1 tick 完成，外层摊成 2~5 tick；</li>
+ *   <li>{@code MAINTAINING} —— 球体完整展开后保持半径，每 tick 扣 1 颗虚空结晶；</li>
+ *   <li>{@code RETRACTING} —— 外→内逐层收回，用<b>同一套</b>游标（不另设 2 tick 下限）。</li>
  * </ol>
  *
- * <p>所有「该哪一 tick 做哪一层」「该不该扣费」的判断都在
- * {@link VoidErosionFieldState}（纯 JDK、可单测），本类只负责<b>读写方块</b>与
- * <b>找在线玩家</b>。这样时间表一旦被改坏，JUnit 先红，不必上机试。</p>
+ * <p>「该哪一 tick 做哪一层」「该不该扣费」全部在 {@link VoidErosionFieldState} 与
+ * {@link VoidErosionBudget}（纯 JDK、可单测）里，本类只负责<b>读写方块</b>与<b>找在线玩家</b>。</p>
  *
- * <h2>为什么每 tick 至多一层</h2>
+ * <h2>★ 需求①「表面可站立」：原始实心度快照</h2>
  *
- * <p>与旧实现一致：即使服务端卡顿导致 gameTime 一次跳过多 tick，本 tick 也只做<b>当前</b>
- * 那层，下一层仍然要等它自己的 tick 窗口。扩张与收回都遵守这条，
- * 所以视觉节奏（每 2 tick 一格）永不被卡顿压扁。</p>
+ * <p>只转化「六邻域全实心」的格，于是暴露的地面/墙面/天花板全部保留，玩家站得住。
+ * 但如果对着<b>当前世界状态</b>判，会踩一个必然发生的死锁：</p>
  *
- * <h2>归属位图：为什么必须有</h2>
+ * <ol>
+ *   <li>扩张是<b>内→外</b>的；</li>
+ *   <li>处理层 3 时，它的内邻（层 2）<b>已经被我们转成 {@code void_space}</b>；</li>
+ *   <li>而 {@code void_space} 的 {@code canOcclude()} 是 {@code false}；</li>
+ *   <li>于是层 3 的每一格都「有一个面暴露」→ 整层保留 → <b>球永远挖不出东西</b>。</li>
+ * </ol>
  *
- * <p>{@link VoidTerrain#convert} 会把目标格的原方块状态写进区块的
- * {@code ModAttachments.VOID_TERRAIN} 快照。若对一个<b>已经是 {@code void_space}</b>
- * 的格再调一次 convert，写进快照的「原件」就是虚空块本身 —— 那一格
- * <b>永久不可还原</b>。这是整个特性里唯一会造成不可逆世界损坏的路径。
- * 现有扩张靠「每格恰好碰一次」侥幸避开，但维持期巡检、领域重叠、球覆盖手杖造的虚空
- * 这三种情况都会破掉这个前提。对策是两条：</p>
- * <ul>
- *   <li>convert 之前先判「已是 void_space」→ 跳过（{@link VoidErosionRules#shouldSkipConvert}）；</li>
- *   <li>用一个 {@code BitSet}（包围盒 17³ = 4913 位 ≈ 614 字节）记录<b>本领域亲手转化的格</b>，
- *       收回时只还自己那批，绝不还手杖/其他领域造的虚空。</li>
- * </ul>
+ * <p>解法：维护两个 {@link BitSet}（{@code solidKnown} / {@code solidValue}），
+ * <b>任何格在被转化之前，先把它的实心度写进快照，此后永不重读</b>。
+ * 内层格在自己的 tick 里已经写过，所以外层读到的永远是转化<b>之前</b>的原始值 ——
+ * 顺序不变量成立。</p>
+ *
+ * <p>成本：每格只在「首次被自己或邻格看到」时读一次，均摊 ≈ 1.0–1.2 次
+ * {@code getBlockState} / 格；不是 7 次。半径 28 全程约 11 万次读取，
+ * 摊到 67 tick 里每 tick ~1700 次，远低于预算上限。</p>
+ *
+ * <h2>★ 需求④「收回瞬间消失」：重试范围限定在已扫层</h2>
+ *
+ * <p>旧实现每 tick <b>无条件</b>调 {@code retryPending}，而它扫<b>全部层</b>。
+ * 于是收回第 0 步刚处理完最外层，同一 tick 就把层 0..N 的归属格全还掉 → 整片瞬间消失。</p>
+ *
+ * <p>修复：{@code retryPending(level, floor, top)} 只重试
+ * {@code [state.retractSweptFloor(), layerCount−1]} 区间内的层，且<b>保持内层→外层的扫描顺序</b>
+ * （外层火把/铁轨的原件依赖内层支撑，反过来扫会让它们每轮都失败）。
+ * 唯一允许全量重试的调用点是 {@link #retractImmediately}（停服，那里没有未来 tick）。</p>
  *
  * <h2>为什么球心在构造时定死、玩家只用 UUID</h2>
  *
@@ -57,31 +71,52 @@ import net.minecraft.world.level.Level;
  * 而维持期需要每 tick 找玩家扣费，所以只存 {@link UUID} 并在每 tick
  * {@code server.getPlayerList().getPlayer(uuid)} <b>现查</b>：
  * 死亡走 {@code PlayerEvent.Clone} 会换实体、换维度会重建实体，
- * 任何缓存的 {@code ServerPlayer} 都会失效，而「向失效实体扣物品」不报错、
- * 只是静默扣不到。
+ * 任何缓存的 {@code ServerPlayer} 都会失效，而「向失效实体扣物品」不报错、只是静默扣不到。</p>
  */
 public final class VoidErosionPulse {
 
-    /**
-     * 维持期每个 tick 的 presence 巡检预算（格）。
-     *
-     * <p>一次巡检只扫球内 2109 格中的一段，约 12 tick 走完一轮 ——
-     * <b>不做全服/全球扫描</b>，也不为领域申请区块强制加载票据。</p>
-     */
-    private static final int RECONCILE_BUDGET = 192;
-
     /** 「收回受阻」告警的最小间隔（tick）：既能让运维看到，又不至于每 tick 刷屏。 */
     private static final long BLOCKED_WARN_TICKS = 100L;
+
+    /**
+     * 六邻域方向表（顺序固定：负X、正X、负Y、正Y、负Z、正Z）。
+     *
+     * <p>与 {@link VoidErosionExposure#isEnclosed} 的六个参数<b>逐位对应</b>，
+     * 顺序写错会让「地板/天花板」判反 —— 这里用 {@link Direction} 常量而不是裸偏移，
+     * 免得手算 {@code (±1,0,0)} 写错一个符号。</p>
+     */
+    private static final Direction[] NEIGHBOURS = {
+            Direction.WEST, Direction.EAST,
+            Direction.DOWN, Direction.UP,
+            Direction.NORTH, Direction.SOUTH
+    };
 
     private final UUID owner;
     private final ResourceKey<Level> dimension;
     private final BlockPos center;
 
-    /** 纯逻辑状态机（阶段 / 层游标 / 归属位图 / 付费 tick 标记）。 */
+    /** 纯逻辑状态机（阶段 / 两个游标 / 归属位图 / 付费 tick 标记）。 */
     private final VoidErosionFieldState state;
 
-    /** 越界坐标计数（诊断用）。 */
-    private int skipped;
+    /**
+     * ★ 原始实心度快照：这一格的实心度是否<b>已读过</b>。
+     *
+     * <p>与 {@link #solidValue} 配对使用，位宽 = 包围盒格数（最大 205379 位 ≈ 25.1 KB）。
+     * 一旦写入永不重读 —— 这正是「内层已变虚空、外层仍读到原始实心」的关键。</p>
+     */
+    private final BitSet solidKnown;
+
+    /** ★ 原始实心度快照的值（与 {@link #solidKnown} 同下标）。 */
+    private final BitSet solidValue;
+
+    /** 因区块未加载而跳过的格数（诊断；<b>不记 owned</b>，记了也还不了）。 */
+    private int skippedUnloaded;
+
+    /** 因越界而跳过的格数（诊断）。 */
+    private int skippedOutOfWorld;
+
+    /** 因区块未加载而无法收回、留给下一 tick 重试的格数（诊断）。 */
+    private int skippedRetract;
 
     /** 巡检发现「应是虚空却不是虚空」并补回的格数（诊断用）。 */
     private int healed;
@@ -114,11 +149,21 @@ public final class VoidErosionPulse {
 
     private RetractCause retractCause = RetractCause.PLAYER;
 
-    public VoidErosionPulse(UUID owner, ResourceKey<Level> dimension, BlockPos center, long gameTime) {
+    /**
+     * @param owner     发起者
+     * @param dimension 领域所属维度
+     * @param center    球心（服务端读到的玩家位置）
+     * @param geometry  几何（由头盔上的侵蚀模块数量推导）
+     * @param gameTime  启动的 gameTime
+     */
+    public VoidErosionPulse(UUID owner, ResourceKey<Level> dimension, BlockPos center,
+                            VoidSphereGeometry geometry, long gameTime) {
         this.owner = owner;
         this.dimension = dimension;
         this.center = center.immutable();
-        this.state = new VoidErosionFieldState(gameTime);
+        this.state = new VoidErosionFieldState(geometry, gameTime);
+        this.solidKnown = new BitSet(geometry.boxCells());
+        this.solidValue = new BitSet(geometry.boxCells());
     }
 
     public UUID owner() {
@@ -141,9 +186,24 @@ public final class VoidErosionPulse {
         return this.state.stage();
     }
 
-    /** 已完成的层数（{@link VoidErosionSphere#LAYER_COUNT} 表示全部展开）。 */
+    /** 本领域的几何（半径的唯一来源）。 */
+    public VoidSphereGeometry geometry() {
+        return this.state.geometry();
+    }
+
+    /** 有效半径（16/20/24/28）——玩家感受到的半径，雾距也用它。 */
+    public int effectiveRadius() {
+        return this.state.geometry().radius();
+    }
+
+    /** 参数半径（17/21/25/29）——枚举几何用的半径。 */
+    public int parameterRadius() {
+        return this.state.geometry().parameterRadius();
+    }
+
+    /** 已完成的扩张层数。 */
     public int layer() {
-        return this.state.nextExpandLayer();
+        return this.state.geometry().layerCount() - this.state.currentExpandLayer();
     }
 
     public boolean finished() {
@@ -171,8 +231,19 @@ public final class VoidErosionPulse {
         return this.state.ownedCount();
     }
 
-    public int skipped() {
-        return this.skipped;
+    /** 因区块未加载而跳过的转化格数（诊断）。 */
+    public int skippedUnloaded() {
+        return this.skippedUnloaded;
+    }
+
+    /** 因越界而跳过的格数（诊断）。 */
+    public int skippedOutOfWorld() {
+        return this.skippedOutOfWorld;
+    }
+
+    /** 因区块未加载而暂缓收回的格数（诊断）。 */
+    public int skippedRetract() {
+        return this.skippedRetract;
     }
 
     public int healed() {
@@ -218,20 +289,15 @@ public final class VoidErosionPulse {
     }
 
     /**
-     * 推进一个 tick：<b>至多处理一层</b>，且整层在本次调用内做完。
+     * 推进一个 tick：<b>至多一层、至多 2000 格</b>。
      *
      * <p>顺序刻意是「先转阶段、再付费、最后动方块」：</p>
      * <ol>
      *   <li>失主（离线/死亡/换维/卸装备）→ 立刻转收回，本 tick 不动方块；</li>
-     *   <li>扩张/维持 → 付不出 1 颗结晶 → 转收回（与主动收回同一条路径，
-     *       不写第二套「缺晶即出队」的分支）；</li>
-     *   <li>按阶段推进：扩张一层 / 维持（巡检巡检切片）/ 收回一层。</li>
+     *   <li>扩张/维持 → 付不出 1 颗结晶 → 转收回（与主动收回同一条路径）；</li>
+     *   <li>按阶段推进：扩张一层（可能跨 tick）/ 维持巡检 / 收回一层（可能跨 tick）。</li>
      * </ol>
      *
-     * @param level  领域所属维度；必须与构造时的 {@link #dimension} 一致
-     * @param purse  付费来源（创造免耗由 {@link VoidErosionRules#pay} 统一处理）；
-     *               {@code null} 表示付不出
-     * @param gameTime 当前游戏时刻
      * @return 本次调用是否让领域结束（全部收回完成，可以出队）
      */
     public boolean tick(ServerLevel level, long gameTime, @Nullable VoidErosionRules.Purse purse) {
@@ -261,9 +327,9 @@ public final class VoidErosionPulse {
                     }
                 }
                 if (this.state.stage() == VoidErosionFieldState.Stage.EXPANDING) {
-                    this.tickExpand(level, gameTime);
+                    this.tickExpand(level);
                 } else {
-                    this.tickMaintain(level, gameTime);
+                    this.tickMaintain(level);
                 }
             }
             case RETRACTING -> this.tickRetract(level, gameTime);
@@ -274,64 +340,201 @@ public final class VoidErosionPulse {
         return this.state.finished();
     }
 
-    /** 扩张：本 tick 若轮到某层，就把整层做完（并显式跳过非本方/已是虚空的格）。 */
-    private void tickExpand(ServerLevel level, long gameTime) {
-        int layer = this.state.pendingExpandLayer(gameTime);
+    // =====================================================================
+    // 扩张
+    // =====================================================================
+
+    /**
+     * 扩张：本 tick 处理当前层的 {@code [from, to)} 区间。
+     *
+     * <p>预算与「每 tick 至多一层」由 {@link VoidErosionBudget} 保证：
+     * 层内没做完就下一 tick 续做同一层，做完就整 tick 结束（绝不跨层）。</p>
+     */
+    private void tickExpand(ServerLevel level) {
+        if (this.state.stage() != VoidErosionFieldState.Stage.EXPANDING) {
+            return;
+        }
+        VoidSphereGeometry geometry = this.state.geometry();
+        int layer = this.state.currentExpandLayer();
         if (layer < 0) {
             return;
         }
-        int size = VoidErosionSphere.layerSize(layer);
-        for (int index = 0; index < size; index++) {
-            int dx = VoidErosionSphere.offsetX(layer, index);
-            int dy = VoidErosionSphere.offsetY(layer, index);
-            int dz = VoidErosionSphere.offsetZ(layer, index);
-            BlockPos targetPos = this.center.offset(dx, dy, dz);
-
-            // 超出世界高度的坐标略过：不进 convert，也不计入转化数。
-            if (!level.isInWorldBounds(targetPos)) {
-                this.skipped++;
-                continue;
-            }
-            this.convertIfSafe(level, targetPos, dx, dy, dz);
+        int budget = this.state.expandBudget();
+        if (budget <= 0) {
+            return;
         }
-        this.state.completeExpandLayer();
+        int from = this.state.expandStartIndex();
+        int to = from + budget;
+        int size = geometry.layerSize(layer);
+        int processed = 0;
+        for (int index = from; index < to && index < size; index++) {
+            int dx = geometry.offsetX(layer, index);
+            int dy = geometry.offsetY(layer, index);
+            int dz = geometry.offsetZ(layer, index);
+            processExpandCell(level, geometry, dx, dy, dz);
+            // ★ 预算按「访问格数」计（I2）：跳过也耗一点 —— 否则「跳过一堆」的 tick
+            // 会无限拉长，而进度条（层游标）看起来像卡住。
+            processed++;
+        }
+        this.state.advanceExpand(processed);
+    }
+
+    /** 处理扩张中的一格：判属于球内 + 实心度快照 + 六邻域包裹 → 转化并记归属。 */
+    private void processExpandCell(ServerLevel level, VoidSphereGeometry geometry,
+                                   int dx, int dy, int dz) {
+        BlockPos pos = this.center.offset(dx, dy, dz);
+
+        // ① 越界：永远不会有方块，跳过（不记 owned，也绝不读世界）。
+        if (!level.isInWorldBounds(pos)) {
+            this.skippedOutOfWorld++;
+            return;
+        }
+        // ② 不属于保留球体（参数半径的边角）：跳过。
+        if (!geometry.inside(dx, dy, dz)) {
+            return;
+        }
+
+        // ③ ★ 先把本格实心度写进快照（若尚未写过），此后永不重读。
+        boolean selfSolid = ensureSolid(level, geometry, dx, dy, dz);
+
+        // ④ 已是虚空 / 已归本领域：跳过（否则 convert 会把虚空写进快照，那格永久不可还原）。
+        BlockState current = level.getBlockState(pos);
+        boolean alreadyVoid = isAnyVoid(current);
+        boolean owned = this.state.owns(dx, dy, dz);
+
+        // ⑤ 分类：地表层（可站立）/ 内部层（普通虚空）/ 跳过。
+        //
+        // ★ 上下邻域必须走快照：扩张是内→外，内层刚被转成虚空后 canOcclude() 就是 false，
+        //    实时读会让外层误判「下方不再实心」，于是地表分类随扩张进度漂移。
+        boolean aboveSolid = neighbourSolid(level, geometry, dx, dy, dz, Direction.UP);
+        boolean belowSolid = neighbourSolid(level, geometry, dx, dy, dz, Direction.DOWN);
+        VoidErosionExposure.Kind kind = VoidErosionExposure.classify(
+                true, alreadyVoid, owned, selfSolid, aboveSolid, belowSolid);
+        if (!VoidErosionExposure.needsWrite(kind)) {
+            return;
+        }
+
+        // ⑥ 转化。地表层写可站立变体（保留碰撞箱，玩家站得住），其余写普通虚空。
+        BlockState target = kind == VoidErosionExposure.Kind.STANDABLE
+                ? ModBlocks.VOID_SPACE_STANDABLE.get().defaultBlockState()
+                : ModBlocks.VOID_SPACE.get().defaultBlockState();
+        if (VoidTerrain.convertTo(level, pos, target)) {
+            this.state.markOwned(dx, dy, dz);
+        } else {
+            // 未加载不记 owned（记了也还不了）。其它失败（免疫方块）同样不记。
+            this.skippedUnloaded++;
+        }
+    }
+
+    /** 该方块状态是否是<b>任一</b>虚空变体（普通或可站立）。 */
+    private static boolean isAnyVoid(BlockState state) {
+        return state.is(ModBlocks.VOID_SPACE.get())
+                || state.is(ModBlocks.VOID_SPACE_STANDABLE.get());
     }
 
     /**
-     * 维持：半径保持 8，做一次 presence 巡检切片。
+     * 读一格邻域的<b>原始</b>实心度。
      *
-     * <p>半径<b>不</b>再扩张也不再缩小，所以这里只处理两种格：</p>
+     * <p>落在包围盒内的邻格走快照（保证读到的是转化前的值）；盒外邻格本领域永不转化，
+     * 实时读是安全的（见方案 §4.2 的伪代码）。</p>
+     */
+    private boolean neighbourSolid(ServerLevel level, VoidSphereGeometry geometry,
+                                   int dx, int dy, int dz, Direction direction) {
+        int nx = dx + direction.getStepX();
+        int ny = dy + direction.getStepY();
+        int nz = dz + direction.getStepZ();
+        // 盒内：走快照（这是「外层读到转化前值」的关键）。
+        if (geometry.inBox(nx, ny, nz)) {
+            return ensureSolid(level, geometry, nx, ny, nz);
+        }
+        // 盒外：本领域永不转化它，实时读安全。
+        BlockPos neighbour = this.center.offset(nx, ny, nz);
+        if (!level.isInWorldBounds(neighbour)) {
+            // 越界 ⇒ 视为不实心 ⇒ 该格保留（宁可少挖，不可多挖）。
+            return false;
+        }
+        return isSolid(level.getBlockState(neighbour));
+    }
+
+    /**
+     * ★ 取某格的<b>原始</b>实心度：未读过则读一次并写入快照，此后永不重读。
+     *
+     * <p>这是需求①正确性的全部依赖：内层格在自己的那一步已经写过快照，
+     * 所以外层读到的永远是它被转化成 {@code void_space} <b>之前</b>的值。
+     * 若这里改成实时读，球会在第二层开始就整层保留（挖不动）。</p>
+     */
+    private boolean ensureSolid(ServerLevel level, VoidSphereGeometry geometry,
+                                int dx, int dy, int dz) {
+        int index = geometry.ownershipIndex(dx, dy, dz);
+        if (index < 0) {
+            // 不在包围盒内：无快照位可用，实时读（此时它一定是盒外邻格）。
+            BlockPos pos = this.center.offset(dx, dy, dz);
+            return level.isInWorldBounds(pos) && isSolid(level.getBlockState(pos));
+        }
+        if (this.solidKnown.get(index)) {
+            return this.solidValue.get(index);
+        }
+        BlockPos pos = this.center.offset(dx, dy, dz);
+        boolean solid = level.isInWorldBounds(pos) && isSolid(level.getBlockState(pos));
+        this.solidValue.set(index, solid);
+        this.solidKnown.set(index);
+        return solid;
+    }
+
+    /**
+     * 「这一格是否实心」的<b>唯一判据</b>。
+     *
+     * <p>用 {@code canOcclude()}：它是 {@code BlockStateBase} 的<b>字段缓存</b>
+     * （由 {@code BlockProperties} 期算好），<b>零世界查询、零形状计算</b>。
+     * 而 {@code isSolidRender} / {@code isFaceSturdy} / {@code isCollisionShapeFullBlock}
+     * 都要传 {@code BlockGetter} + {@code BlockPos} 做形状求值 ——
+     * 在半径 28 的近 10 万格遍历里是数量级的差别。</p>
+     *
+     * <p>语义正好是「这一格是否会挡住相邻格」：石头/泥土/深板岩 {@code true}；
+     * 空气/水/火把/活板门 {@code false}；玻璃因 {@code noOcclusion()} 为 {@code false}
+     * （玻璃后的方块看得见，不该被挖掉，符合直觉）。</p>
+     *
+     * <p>⚠ <b>UNVERIFIED（需实机抽验一次）</b>：{@code canOcclude()} 对
+     * {@code glass / leaves / slab / water / ladder} 的实际取值未逐一方块核实。
+     * 本判据刻意做成<b>单一方法</b>，实测不符时只改这一处 ——
+     * 判据与调用点都不用动（这也是把 {@link VoidErosionExposure.Solidity} 抽象出来的原因）。</p>
+     */
+    private static boolean isSolid(BlockState state) {
+        return state.canOcclude();
+    }
+
+    // =====================================================================
+    // 维持
+    // =====================================================================
+
+    /**
+     * 维持：半径保持，做一次 presence 巡检切片。
+     *
+     * <p>只处理两种格：</p>
      * <ul>
      *   <li>已经是虚空 → 什么都不做。尤其<b>绝不能</b>再走 {@code convert}
      *       （会把虚空本身写进快照，那格永久不可还原）；</li>
-     *   <li>本领域<b>拥有</b>但已不是虚空（被玩家填回去、被爆炸替换、被水冲走）→
+     *   <li>本领域<b>拥有</b>但已不是虚空（被玩家填回/被爆炸替换/被水冲走）→
      *       用 {@link VoidTerrain#reinstateVoid} 补回虚空。它<b>只写方块、不碰快照</b>，
      *       所以原件记录仍是最初那一份，收回时能正确还原。</li>
      * </ul>
      *
-     * <p><b>为什么不能用 {@link #convertIfSafe}</b>：它的第一道判定就是
-     * {@code shouldSkipConvert(..., owned=true)} —— 对「自己拥有」的格必然返回跳过。
-     * 那条规则是为<b>扩张</b>期设计的（扩张时自己拥有 = 已经转化过，不必重转），
-     * 但维持期巡检要的正好相反：补回被人填掉的自家格。
-     * 借用扩张的判定会让巡检变成纯空转（healed 恒不增加）。</p>
-     *
      * <p>不属于本领域的格一律不碰 —— 那是别人的地形，抢过来就是覆盖别人的快照。</p>
-     *
-     * <p>中心区块未加载时静默空转是常态（玩家走远），不申请强制加载票据；
-     * 扣费依旧发生，这是「维持」的直接语义。</p>
      */
-    private void tickMaintain(ServerLevel level, long gameTime) {
-        VoidErosionFieldState.Slice slice = this.state.nextReconcileSlice(RECONCILE_BUDGET);
+    private void tickMaintain(ServerLevel level) {
+        VoidSphereGeometry geometry = this.state.geometry();
+        int budget = geometry.reconcileBudget();
+        VoidErosionFieldState.Slice slice = this.state.nextReconcileSlice(budget);
         for (int flat = slice.from(); flat < slice.to(); flat++) {
-            int dx = VoidErosionSphere.cellX(flat);
-            int dy = VoidErosionSphere.cellY(flat);
-            int dz = VoidErosionSphere.cellZ(flat);
+            int dx = geometry.cellX(flat);
+            int dy = geometry.cellY(flat);
+            int dz = geometry.cellZ(flat);
             BlockPos pos = this.center.offset(dx, dy, dz);
             if (!level.isInWorldBounds(pos)) {
                 continue;
             }
             // 已经是虚空 → 什么都不做（尤其不能再 convert，快照会被覆盖成虚空）。
-            if (level.getBlockState(pos).is(ModBlocks.VOID_SPACE.get())) {
+            if (VoidSpaceBlock.isVoid(level.getBlockState(pos))) {
                 continue;
             }
             if (!this.state.owns(dx, dy, dz)) {
@@ -346,79 +549,76 @@ public final class VoidErosionPulse {
         this.state.advanceReconcile(slice.to());
     }
 
+    // =====================================================================
+    // 收回
+    // =====================================================================
+
     /**
-     * 收回：从最外层到中心，每 2 tick 一层。
+     * 收回：外→内逐层，用与扩张同一套预算游标。
      *
-     * <p>层号由 {@link VoidErosionFieldState#pendingRetractLayer} 给出（{@code RADIUS → 0}），
-     * 层内<b>反向遍历</b> {@link VoidErosionSphere#offsetX} 等：填装顺序是 x→y→z 升序，
-     * 反向遍历正好得到「自上而下」还原。若自下而上，砂砾、铁轨、火把这类
-     * 需支撑/受重力的方块会在还原瞬间崩塌或 {@code canSurvive} 失败，留下无法还原的洞。</p>
+     * <h2>★ 重试范围必须限定在「已扫过的层」</h2>
      *
-     * <h2>还原失败的格必须重试，不能当收完</h2>
+     * <p>旧实现每 tick 无条件扫全部层重试，导致收回第 0 步就把整片还掉（瞬间消失）。
+     * 现在 {@code retryPending} 只碰 {@code [retractSweptFloor(), layerCount−1]}：
+     * 未扫到的内层还有自己的正式步骤，提前还原就是 bug 本身。</p>
      *
-     * <p>{@code VoidTerrain.restore} 在格内有实体（{@code !isUnobstructed}）、
-     * 或原方块此刻 {@code !canSurvive} 时拒绝还原，而它只返回一个 {@code boolean}。
-     * 若「失败就当收完」，那些格会被永久留在虚空里 —— 正是本特性最严重的后果。
-     * 所以这里用 {@link VoidErosionRules#decideRestore} 分四类记账：</p>
-     * <ul>
-     *   <li>{@code SKIP} —— 不是本领域的格，不碰；</li>
-     *   <li>{@code ABANDON} —— 已不是虚空块，本领域无物可还，放弃归属；</li>
-     *   <li>{@code RETRY} —— <b>留在待收回集合里</b>，每 tick 再试；</li>
-     *   <li>{@code DONE} —— 核销归属。</li>
-     * </ul>
+     * <h2>为什么层内反向遍历</h2>
      *
-     * <h2>为什么失败也要让游标前进（否则会死锁）</h2>
-     *
-     * <p>外层格的原件可能<b>依赖内层格提供支撑</b>：火把/铁轨要下方或侧面有方块、
-     * 砂砾要下方有支撑。外层那个火把因内层还是虚空而 {@code canSurvive} 失败时，
-     * 若游标停在原地等它成功，内层那条支撑就永远轮不到还原 —— 外层因此<b>永远</b>还不上。
-     * 收回彻底卡死，整个球永久留在世界里。</p>
-     *
-     * <p>所以时间表是硬的：<b>每个 shell 到点就处理，处理完就前进</b>（不论这一步有没有
-     * 失败格）。失败的格继续留在归属位图里、继续享受冻结/伤害抑制，
-     * 由 {@link #retryPending} 每 tick 重试。九步走完后仍停在 RETRACTING，
-     * 直到 {@link VoidErosionFieldState#tryFinishRetract()} 确认
-     * <b>已无待还格</b>才 FINISHED 出队。</p>
+     * <p>填装顺序是 x→y→z 升序，{@code retractStartIndex()} 从层内末尾递减正好得到
+     * 「自上而下」还原。若自下而上，砂砾、铁轨、火把这类需支撑/受重力的方块会在还原瞬间
+     * 崩塌或 {@code canSurvive} 失败，留下无法还原的洞。</p>
      */
     private void tickRetract(ServerLevel level, long gameTime) {
-        int layer = this.state.pendingRetractLayer(gameTime);
-        if (layer >= 0) {
-            int size = VoidErosionSphere.layerSize(layer);
-            int deferred = 0;
-            for (int index = size - 1; index >= 0; index--) {
-                int dx = VoidErosionSphere.offsetX(layer, index);
-                int dy = VoidErosionSphere.offsetY(layer, index);
-                int dz = VoidErosionSphere.offsetZ(layer, index);
+        if (this.state.stage() != VoidErosionFieldState.Stage.RETRACTING) {
+            return;
+        }
+        VoidSphereGeometry geometry = this.state.geometry();
+        int layer = this.state.currentRetractLayer();
+        int budget = this.state.retractBudget();
 
-                // 只还自己转化的格：手杖与其他领域造的虚空一律不碰。
+        if (layer >= 0 && budget > 0) {
+            int start = this.state.retractStartIndex();
+            int to = start - budget;
+            int size = geometry.layerSize(layer);
+            int processed = 0;
+            int deferred = 0;
+            for (int index = start; index > to && index >= 0 && index < size; index--) {
+                int dx = geometry.offsetX(layer, index);
+                int dy = geometry.offsetY(layer, index);
+                int dz = geometry.offsetZ(layer, index);
                 if (!this.state.owns(dx, dy, dz)) {
+                    // 不是本领域转化的格：不碰（手杖与其他领域造的虚空一律不动）。
+                    processed++;
                     continue;
                 }
                 BlockPos pos = this.center.offset(dx, dy, dz);
                 if (!level.isInWorldBounds(pos)) {
-                    this.skipped++;
                     // 界外坐标永远还不成：放弃归属，否则领域永远收不完。
+                    this.skippedOutOfWorld++;
                     this.state.abandonOwnership(dx, dy, dz);
+                    processed++;
                     continue;
                 }
                 if (this.restoreOne(level, pos, dx, dy, dz)
                         == VoidErosionRules.RestoreDecision.RETRY) {
                     deferred++;
                 }
+                processed++;
             }
-            // ★ 无条件推进：本步处理完就轮到下一层（外→内），不因失败格停摆。
-            this.state.completeRetractStep();
+            // ★ 无条件推进（按访问格数）：本层处理完就轮到下一层（外→内），不因失败格停摆。
+            this.state.advanceRetract(processed);
             this.deferredThisStep = deferred;
             if (deferred > 0) {
                 this.noteBlocked(gameTime, deferred);
             }
         }
 
-        // 每个 tick 都重试所有等还原的格（含还在等自己那一层的、以及已处理过但失败的）。
-        // 每 tick 一次而不是每 2 tick：占位实体一走开就能立刻补上。
-        this.retryPending(level);
+        // ★ 只重试「已扫过」的层：未扫到的内层必须留到它自己的正式步骤。
+        // 顺序仍是内层→外层（保留「外层火把依赖内层支撑」的修复理由）。
+        int floor = this.state.retractSweptFloor();
+        this.retryPending(level, floor, geometry.layerCount() - 1);
 
-        // 九步走完且已无待还格 → 才允许收尾（出队）。否则继续留在 ACTIVE 里重试。
+        // 收尾判定：已无待还格才允许出队。
         if (this.state.ownedCount() == 0) {
             this.blockedSince = -1L;
         }
@@ -429,9 +629,7 @@ public final class VoidErosionPulse {
      * 长时无法还原的<b>节流告警</b>（一次，不刷屏）。
      *
      * <p>重试是必须的（放弃就等于留洞），但「一直还不上」必须能被运维看到：
-     * 典型原因是某个需支撑方块的原件此刻 {@code canSurvive} 失败、
-     * 或实体长期站在格内。这里每 {@link #BLOCKED_WARN_TICKS} tick 最多记一条，
-     * 并带上卡住的格数与领域摘要。</p>
+     * 典型原因是某个需支撑方块的原件此刻 {@code canSurvive} 失败、或实体长期站在格内。</p>
      */
     private void noteBlocked(long gameTime, int deferred) {
         if (this.blockedSince < 0L) {
@@ -442,42 +640,45 @@ public final class VoidErosionPulse {
             return;
         }
         this.blockedSince = gameTime;
-        dev.voidcore.VoidCore.LOGGER.warn(
+        VoidCore.LOGGER.warn(
                 "[voidcore] 侵蚀领域收回受阻已达 {} tick：{} 格仍无法还原（实体占位或原方块暂不可放置），继续重试：{}",
                 BLOCKED_WARN_TICKS, deferred, this);
     }
 
     /**
-     * 重试所有「等还原」的格。
+     * 只重试 {@code [floor, top]} 区间内的层，<b>内层→外层</b>。
      *
-     * <p>待收回格就是归属位图里仍为 {@code true} 的格 —— 它天然只包含
-     * 「本领域转化过、且还没还原成功」的格，不需要第二份队列。</p>
+     * <h2>为什么必须 retain 内层→外层的顺序</h2>
      *
-     * <h2>为什么从最内层往外扫</h2>
+     * <p>外层一个火把／铁轨的原件需要下方或侧面的方块存在才能 {@code canSurvive}；
+     * 那条支撑在内层，而且它自己也还没还原。若本轮重试仍从外层开始，火把先试一次 →
+     * 照样失败，支撑才在后半段被还上，于是这个火把要再等一整轮。从球心往外扫，
+     * 同一轮里内层支撑先归位、外层依赖者后尝试，一次就成。
+     * <b>顺序只影响「多久还原好」，不影响正确性</b>（每格都独立判定）。</p>
      *
-     * <p>这是解除「外层依赖内层支撑」那类失败的关键顺序。外层一个火把／铁轨的原件
-     * 需要下方或侧面的方块存在才能 {@code canSurvive}；那条支撑在内层，
-     * 而且它自己也还没还原。若本轮重试仍从外层开始，火把先试一次 → 照样失败，
-     * 支撑才在后半段被还上，于是这个火把要再等一整轮。</p>
+     * <h2>★ 为什么必须有 {@code floor} 上界</h2>
      *
-     * <p>从球心往外扫，同一轮里内层支撑先归位、外层依赖者后尝试，一次就成。
-     * 顺序只影响「多久还原好」，不影响正确性（每格都独立判定）。</p>
+     * <p>没有它就是需求④那个 bug：收回第 0 步刚处理完最外层，本方法会把
+     * <b>全部层</b>的归属格还掉 → 整片瞬间消失。{@code floor} 由
+     * {@link VoidErosionFieldState#retractSweptFloor()} 给出，只覆盖「已轮到自己那一层」。
+     * <b>唯一允许传 {@code floor = 0}（全量重试）的调用点是
+     * {@link #retractImmediately}</b>（停服）—— 那里没有未来 tick，必须一次扫完。</p>
      */
-    private void retryPending(ServerLevel level) {
+    private void retryPending(ServerLevel level, int floor, int top) {
         if (this.state.ownedCount() == 0) {
             return;
         }
-        // 只在收回阶段重试；扩张/维持期没有待还格。
         if (!this.state.retracting()) {
             return;
         }
-        // 内层 → 外层：层 0 起，层内索引正序（与 fill 顺序一致）。
-        for (int layer = 0; layer < VoidErosionSphere.LAYER_COUNT; layer++) {
-            int size = VoidErosionSphere.layerSize(layer);
+        VoidSphereGeometry geometry = this.state.geometry();
+        int from = Math.max(0, floor);
+        for (int layer = from; layer <= top; layer++) {
+            int size = geometry.layerSize(layer);
             for (int index = 0; index < size; index++) {
-                int dx = VoidErosionSphere.offsetX(layer, index);
-                int dy = VoidErosionSphere.offsetY(layer, index);
-                int dz = VoidErosionSphere.offsetZ(layer, index);
+                int dx = geometry.offsetX(layer, index);
+                int dy = geometry.offsetY(layer, index);
+                int dz = geometry.offsetZ(layer, index);
                 if (!this.state.owns(dx, dy, dz)) {
                     continue;
                 }
@@ -494,7 +695,8 @@ public final class VoidErosionPulse {
     /** 还原一格并按其结论记账。 */
     private VoidErosionRules.RestoreDecision restoreOne(ServerLevel level, BlockPos pos,
                                                         int dx, int dy, int dz) {
-        boolean stillVoid = level.getBlockState(pos).is(ModBlocks.VOID_SPACE.get());
+        // 两种虚空变体都算「仍是虚空」，收回时都要还原。
+        boolean stillVoid = VoidSpaceBlock.isVoid(level.getBlockState(pos));
         boolean restored = stillVoid && VoidTerrain.restore(level, pos, false);
         VoidErosionRules.RestoreDecision decision =
                 VoidErosionRules.decideRestore(true, stillVoid, restored);
@@ -502,7 +704,7 @@ public final class VoidErosionPulse {
             case DONE -> this.state.markRestored(dx, dy, dz);
             case ABANDON -> this.state.abandonOwnership(dx, dy, dz);
             case RETRY, SKIP -> {
-                // RETRY：留在待收回集合里，下一 tick 再来。
+                // RETRY：留在待收回集合里，下一 tick 再来（绝不因区块没加载就放弃归属 —— 那会永久留洞）。
                 // SKIP：调用方已保证只处理自己的格，这里不会出现。
             }
         }
@@ -510,31 +712,16 @@ public final class VoidErosionPulse {
     }
 
     /**
-     * 安全转化一格：<b>已是虚空就跳过</b>（否则 convert 会把虚空本身写进快照，
-     * 那一格永久不可还原），成功则记归属。
-     */
-    private void convertIfSafe(ServerLevel level, BlockPos pos, int dx, int dy, int dz) {
-        boolean alreadyVoid = level.getBlockState(pos).is(ModBlocks.VOID_SPACE.get());
-        if (VoidErosionRules.shouldSkipConvert(alreadyVoid, this.state.owns(dx, dy, dz))) {
-            return;
-        }
-        if (VoidTerrain.convert(level, pos)) {
-            this.state.markOwned(dx, dy, dz);
-        }
-    }
-
-    /**
-     * 停服<b>前</b>的尽力一次性收回：忽略「每 2 tick 一层」的节奏，从最外层到中心一次走完。
+     * 停服<b>前</b>的尽力一次性收回：忽略预算与节奏，从最外层到中心一次走完。
      *
      * <p><b>调用者必须在 {@code ServerStoppingEvent} 里调它</b>（世界仍可用、随后的
-     * {@code saveAllChunks} 会把还原落盘），不能在 {@code ServerStoppedEvent} 里调 ——
-     * 那时 {@code ServerLevel} 已 close，写入不会被保存，而且访问已关闭的 level
-     * 属于未定义行为。详见 {@code VoidErosionEvents} 的类注释。</p>
+     * {@code saveAllChunks} 会把还原落盘），不能在 {@code ServerStoppedEvent} 里调。</p>
      *
      * <p>停服后没有「未来 tick」可以推进，所以节奏在这里必须让位于「别留洞」。
-     * 仍然是外→内、仍然只还自己转化的格；走完后再补<b>两轮内→外</b>重扫，
-     * 让「外层依赖内层支撑」的那批格（火把/铁轨/砂砾）在支撑归位后能补上。
-     * 仍还不成的格如实记账，交回调用方。</p>
+     * 走完后再补<b>两轮内→外</b>重扫，让「外层依赖内层支撑」的那批格在支撑归位后能补上。</p>
+     *
+     * <p>★ <b>这是唯一允许全量重试（{@code floor = 0}）的调用点</b> ——
+     * 因为没有未来 tick，必须一次扫完。正常 tick 路径绝不允许这么做（会瞬间消失）。</p>
      *
      * @return 收不回来的格数（0 表示全部还原）
      */
@@ -547,14 +734,15 @@ public final class VoidErosionPulse {
             return this.state.ownedCount();
         }
         this.requestRetract(level.getGameTime(), RetractCause.SHUTDOWN);
+        VoidSphereGeometry geometry = this.state.geometry();
 
-        for (int step = 0; step < VoidErosionSphere.retractSteps(); step++) {
-            int layer = VoidErosionSphere.retractLayerAt(step);
-            int size = VoidErosionSphere.layerSize(layer);
+        // 外→内一次性扫完全部层与全部格（不耗预算）。
+        for (int layer = geometry.layerCount() - 1; layer >= 0; layer--) {
+            int size = geometry.layerSize(layer);
             for (int index = size - 1; index >= 0; index--) {
-                int dx = VoidErosionSphere.offsetX(layer, index);
-                int dy = VoidErosionSphere.offsetY(layer, index);
-                int dz = VoidErosionSphere.offsetZ(layer, index);
+                int dx = geometry.offsetX(layer, index);
+                int dy = geometry.offsetY(layer, index);
+                int dz = geometry.offsetZ(layer, index);
                 if (!this.state.owns(dx, dy, dz)) {
                     continue;
                 }
@@ -568,7 +756,7 @@ public final class VoidErosionPulse {
         }
         // 内层 → 外层再扫两轮：外层的支撑型原件此时才可能 canSurvive。
         for (int pass = 0; pass < 2; pass++) {
-            this.retryPending(level);
+            this.retryPending(level, 0, geometry.layerCount() - 1);
         }
         // 停服时没有更多 tick 可重试：把仍等还原的格数如实交回调用方记账。
         this.state.forceFinish();
@@ -583,28 +771,15 @@ public final class VoidErosionPulse {
     /**
      * 这个绝对坐标是否属于「本领域正在收回、因而要抑制冻结/伤害」的格。
      *
-     * <p>供 {@code VoidSpaceBlock#entityInside} 每 tick 判定用。判定链：</p>
-     * <ol>
-     *   <li><b>维度必须一致</b>（{@link ResourceKey} 相等）—— 见下方「为什么必须带维度」；</li>
-     *   <li>本领域必须已进入收回（扩张/维持期照旧冻结与伤害）；</li>
-     *   <li>坐标必须落在本领域的球心包围盒内（先做便宜的 AABB 短路，
-     *       避免每个被踩到的虚空格都去查位图）；</li>
-     *   <li>该格必须<b>由本领域亲手转化</b>（手杖/其他领域造的虚空不放开）。</li>
-     * </ol>
+     * <p>供 {@code VoidSpaceBlock#entityInside} 每 tick 判定用。判定链：
+     * 维度一致 → 本领域已进入收回 → 落在包围盒内 → 该格由本领域亲手转化。</p>
      *
      * <h2>为什么必须带维度（不能只比坐标）</h2>
      *
      * <p>方块坐标是<b>每维度独立</b>的：主世界和新世界的 {@code (100, 64, 100)} 是两个
      * 完全不同的位置，{@code BlockPos} 本身<b>不含维度信息</b>。若只按坐标匹配，
-     * 一个在 Nether {@code (100,64,100)} 收回中的领域，会让主世界同一坐标的虚空格
-     * 也解除冻结与伤害 —— 那是另一名玩家正在正常使用的杀伤区，
-     * 于是出现「同一坐标偶发失效」这种极难复现的 bug（取决于另一维度有没有人在收领域）。</p>
-     *
-     * <p>所以两个入口都必须带维度：脉冲侧收 {@link ResourceKey}，服务端侧收
-     * {@code ServerLevel}（调用方 {@code entityInside} 手里本来就有）。</p>
-     *
-     * @param dimension 调用方所在维度
-     * @param pos       待判定的方块坐标
+     * 一个在 Nether 收回中的领域会让主世界同一坐标的虚空格也解除冻结与伤害 ——
+     * 那是另一名玩家正在正常使用的杀伤区。</p>
      */
     public boolean suppressesEffectAt(ResourceKey<Level> dimension, BlockPos pos) {
         boolean sameDimension = this.dimension.equals(dimension);
@@ -615,27 +790,19 @@ public final class VoidErosionPulse {
         int dx = pos.getX() - this.center.getX();
         int dy = pos.getY() - this.center.getY();
         int dz = pos.getZ() - this.center.getZ();
-        boolean inBox = dx >= -VoidErosionSphere.RADIUS && dx <= VoidErosionSphere.RADIUS
-                && dy >= -VoidErosionSphere.RADIUS && dy <= VoidErosionSphere.RADIUS
-                && dz >= -VoidErosionSphere.RADIUS && dz <= VoidErosionSphere.RADIUS;
-        boolean owned = inBox && this.state.owns(dx, dy, dz);
+        boolean owned = this.state.geometry().inBox(dx, dy, dz) && this.state.owns(dx, dy, dz);
         // 判定口径的唯一真相在 VoidErosionRules（纯逻辑、可单测）。
         return VoidErosionRules.suppressEffect(this.state.retracting(), sameDimension, owned);
     }
 
-    /** 供诊断：领域半径。 */
-    public static int radius() {
-        return VoidErosionSphere.RADIUS;
+    /** 供诊断：本领域要处理的总格数（随半径变化）。 */
+    public int totalBlocks() {
+        return this.state.geometry().totalBlocks();
     }
 
-    /** 供诊断：本领域要处理的总格数（半径 8 球的整数格数）。 */
-    public static int totalBlocks() {
-        return VoidErosionSphere.TOTAL_BLOCKS;
-    }
-
-    /** 供诊断：扩张完成所需的总 tick 数（16）。 */
-    public static int totalTicks() {
-        return VoidErosionSphere.TOTAL_TICKS;
+    /** 供诊断：扩张完成预计需要的 tick 数（21/32/47/67）。 */
+    public int estimatedTicks() {
+        return this.state.estimatedTicks();
     }
 
     /** 供诊断：每 tick 的维持费用（1 颗虚空结晶，口径固定）。 */
@@ -643,11 +810,18 @@ public final class VoidErosionPulse {
         return VoidErosionRules.CRYSTALS_PER_TICK;
     }
 
+    /** 供诊断：本 tick 的方块预算（每领域独立 2000）。 */
+    public static int blocksPerTickBudget() {
+        return VoidErosionBudget.DEFAULT_BLOCKS_PER_TICK;
+    }
+
     @Override
     public String toString() {
         return "VoidErosionPulse{" + this.owner + " @ " + this.center + " in " + this.dimension.location()
-                + ", " + this.state
-                + ", healed=" + this.healed + ", skipped=" + this.skipped
+                + ", r=" + this.effectiveRadius() + ", " + this.state
+                + ", healed=" + this.healed
+                + ", skippedUnloaded=" + this.skippedUnloaded
+                + ", skippedOutOfWorld=" + this.skippedOutOfWorld
                 + ", detached=" + this.ownerDetached + "}";
     }
 }

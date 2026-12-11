@@ -103,6 +103,25 @@ public class VoidSpaceBlock extends Block {
         super(properties);
     }
 
+    /**
+     * 该方块状态是否是<b>任一</b>虚空变体（普通虚空 或 可站立虚空）。
+     *
+     * <h2>为什么要有一个统一的判定入口</h2>
+     *
+     * <p>2026-12 起虚空有两个变体（见 {@link StandableVoidSpaceBlock}），
+     * 语义上都是「这一格已经是虚空了」。但代码里原本有 6 处
+     * {@code state.is(ModBlocks.VOID_SPACE.get())} 判定，每一处都代表
+     * 「这一格已被转化」这个含义 —— 全部改成两变体的 {@code ||} 是对的，
+     * 但散在 6 个地方写两遍就是 6 个会各自漂移的地方。</p>
+     *
+     * <p>所以收敛成这一个方法。<b>规则：凡是问「这是不是虚空」，一律用它，
+     * 不要自己写 {@code .is(...)}</b>。手杖、还原、巡检、雾判据全部走这里。</p>
+     */
+    public static boolean isVoid(BlockState state) {
+        return state.is(dev.voidcore.registry.ModBlocks.VOID_SPACE.get())
+                || state.is(dev.voidcore.registry.ModBlocks.VOID_SPACE_STANDABLE.get());
+    }
+
     /** 相邻虚空格共享的面不渲染。 */
     @Override
     protected boolean skipRendering(BlockState state, BlockState neighbor, Direction side) {

@@ -182,17 +182,53 @@ class VoidErosionRulesTest {
     }
 
     @Test
-    @DisplayName("重叠判定：球心距离 ≤ 2R 视为重叠（最小防护用）")
+    @DisplayName("重叠判定：球心距离 ≤ 两半径之和视为重叠（最小防护用）")
     void sphereOverlap() {
-        int radius = VoidErosionSphere.RADIUS;
+        // 半径改用新的基础口径（1 个侵蚀模块 → 有效半径 16，不是改造前的 8）。
+        int radius = VoidErosionRules.BASE_RADIUS;
+        assertEquals(16, radius, "基础有效半径是 16（用户裁决：1 个模块 = 16 格）");
         assertTrue(VoidErosionRules.spheresOverlap(0, 0, 0, radius, radius), "同一点必然重叠");
-        assertTrue(VoidErosionRules.spheresOverlap(16, 0, 0, radius, radius),
-                "相距恰好 2R（16 格）仍只有一格相切，算重叠");
-        assertFalse(VoidErosionRules.spheresOverlap(17, 0, 0, radius, radius),
-                "相距 17 格时两球不相交");
+        assertTrue(VoidErosionRules.spheresOverlap(32, 0, 0, radius, radius),
+                "相距恰好 2R（32 格）仍只有一格相切，算重叠");
+        assertFalse(VoidErosionRules.spheresOverlap(33, 0, 0, radius, radius),
+                "相距 33 格时两球不相交");
         assertTrue(VoidErosionRules.spheresOverlap(8, 8, 8, radius, radius));
-        assertFalse(VoidErosionRules.spheresOverlap(20, 20, 0, radius, radius));
-        assertFalse(VoidErosionRules.spheresOverlap(0, 40, 0, radius, radius));
+        assertFalse(VoidErosionRules.spheresOverlap(40, 40, 0, radius, radius));
+        assertFalse(VoidErosionRules.spheresOverlap(0, 80, 0, radius, radius));
+    }
+
+    @Test
+    @DisplayName("★ 半径推导：1~5 个侵蚀模块 → 16/20/24/28/32，参数半径 +1")
+    void erosionRadiusRules() {
+        assertEquals(16, VoidErosionRules.effectiveRadius(1), "1 个模块 → 16 格");
+        assertEquals(20, VoidErosionRules.effectiveRadius(2), "2 个模块 → 20 格");
+        assertEquals(24, VoidErosionRules.effectiveRadius(3), "3 个模块 → 24 格");
+        assertEquals(28, VoidErosionRules.effectiveRadius(4), "4 个模块 → 28 格");
+        assertEquals(32, VoidErosionRules.effectiveRadius(5), "5 个模块 → 32 格（2026-12 扩档）");
+
+        // 超上限夹到 5（第 6 个装不进去，但已有数据不能越界）
+        assertEquals(32, VoidErosionRules.effectiveRadius(6));
+        assertEquals(32, VoidErosionRules.effectiveRadius(99));
+
+        // 0 或负数 → 0（模块未生效，调用方应先拒；0 不能拿去建几何）
+        assertEquals(0, VoidErosionRules.effectiveRadius(0));
+        assertEquals(0, VoidErosionRules.effectiveRadius(-3));
+
+        // 参数半径 = 有效半径 + 1（多算一层给凸起判据）
+        for (int count = 1; count <= 5; count++) {
+            assertEquals(VoidErosionRules.effectiveRadius(count) + 1,
+                    VoidErosionRules.parameterRadius(VoidErosionRules.effectiveRadius(count)));
+        }
+        assertEquals(17, VoidErosionRules.parameterRadius(16));
+        assertEquals(33, VoidErosionRules.parameterRadius(32));
+    }
+
+    @Test
+    @DisplayName("★ 常量唯一真相：规则类的数值全部引用几何类（不另存字面量）")
+    void radiusConstantsAreShared() {
+        assertEquals(VoidSphereGeometry.BASE_EFFECTIVE_RADIUS, VoidErosionRules.BASE_RADIUS);
+        assertEquals(VoidSphereGeometry.RADIUS_PER_LEVEL, VoidErosionRules.RADIUS_PER_EXTRA_MODULE);
+        assertEquals(VoidSphereGeometry.MAX_LEVEL, VoidErosionRules.MAX_MODULES);
     }
 
     @Test

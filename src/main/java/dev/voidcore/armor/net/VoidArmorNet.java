@@ -95,7 +95,14 @@ public final class VoidArmorNet {
                 VoidPortalSyncPayload.STREAM_CODEC,
                 VoidArmorNetHandler::handlePortalSync);
 
-        VoidCore.LOGGER.debug("[voidcore] 已注册虚空装甲网络包（3 个 playToServer / 2 个 playToClient, version={}）",
+        // 侵蚀领域状态（雾距）：写到两端可加载的 VoidErosionClientState，
+        // VoidSpaceView 由它自己读。只发给领域所有者本人。
+        reg.playToClient(
+                VoidErosionFieldStatePayload.TYPE,
+                VoidErosionFieldStatePayload.STREAM_CODEC,
+                VoidArmorNetHandler::handleErosionFieldState);
+
+        VoidCore.LOGGER.debug("[voidcore] 已注册虚空装甲网络包（3 个 playToServer / 3 个 playToClient, version={}）",
                 VoidPortalActionPayload.PROTOCOL_VERSION);
     }
 }

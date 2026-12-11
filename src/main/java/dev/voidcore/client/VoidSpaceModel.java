@@ -1,6 +1,7 @@
 package dev.voidcore.client;
 
 import dev.voidcore.VoidCore;
+import dev.voidcore.block.VoidSpaceBlock;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -101,11 +102,16 @@ final class VoidSpaceModel extends BakedModelWrapper<BakedModel> {
 
     @Override
     public ModelData getModelData(BlockAndTintGetter level, BlockPos pos, BlockState state, ModelData modelData) {
-        Block voidBlock = state.getBlock();
+        // ★ 两个虚空变体（普通 / 可站立）必须<b>互相视为同一个体</b>。
+        //
+        // 旧写法用 `state.getBlock()` 精确比对方块实例。2026-12 加出可站立变体后，
+        // 球内「地表站立层 ↔ 内部空洞」的交界面上每一格都会被判成「有邻格暴露」，
+        // 于是那一条交界线上会画满多余的雾面与黑棱 —— 视觉上球里凭空多出一层壳。
+        // 判定统一走 VoidSpaceBlock.isVoid，两种变体天然同体。
         int mask = 0;
         for (Direction face : FACES) {
             BlockPos beyondFace = pos.relative(face);
-            if (level.getBlockState(beyondFace).is(voidBlock)) {
+            if (VoidSpaceBlock.isVoid(level.getBlockState(beyondFace))) {
                 continue;
             }
             Direction[] planeEdges = switch (face.getAxis()) {
@@ -115,8 +121,8 @@ final class VoidSpaceModel extends BakedModelWrapper<BakedModel> {
             };
             for (int edge = 0; edge < planeEdges.length; edge++) {
                 Direction alongFace = planeEdges[edge];
-                if (!level.getBlockState(pos.relative(alongFace)).is(voidBlock)
-                        || level.getBlockState(beyondFace.relative(alongFace)).is(voidBlock)) {
+                if (!VoidSpaceBlock.isVoid(level.getBlockState(pos.relative(alongFace)))
+                        || VoidSpaceBlock.isVoid(level.getBlockState(beyondFace.relative(alongFace)))) {
                     mask |= 1 << (face.ordinal() * RIMS_PER_FACE + edge);
                 }
             }

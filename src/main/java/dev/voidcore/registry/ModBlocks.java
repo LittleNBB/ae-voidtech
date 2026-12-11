@@ -8,6 +8,7 @@ import dev.voidcore.block.VoidComponentWorkbenchBlock;
 import dev.voidcore.block.VoidMembraneBlock;
 import dev.voidcore.block.VoidSlashBlock;
 import dev.voidcore.block.VoidSpaceBlock;
+import dev.voidcore.block.StandableVoidSpaceBlock;
 import dev.voidcore.block.VoidTntBlock;
 import dev.voidcore.block.VoidWeavingControllerBlock;
 import net.minecraft.core.registries.Registries;
@@ -52,6 +53,31 @@ public final class ModBlocks {
                     .sound(SoundType.EMPTY)
                     .noLootTable()
                     .noTerrainParticles()));
+
+    /**
+     * 「可站立」的虚空方块：外观与 {@link #VOID_SPACE} 完全一致，但保留满格碰撞箱。
+     *
+     * <p>侵蚀领域展开时所有方块都变成虚空，只有<b>地表那一层</b>用本变体 ——
+     * 否则一开领域人就直直掉进自己挖的洞里（见 {@link StandableVoidSpaceBlock} 类注释）。</p>
+     *
+     * <p><b>与 {@code VOID_SPACE} 唯一的属性差别是没有 {@code noCollission()}</b>：
+     * 父类的 {@code getCollisionShape} 在 {@code hasCollision == false} 时直接返回空形状，
+     * 子类的覆写会被完全跳过，站不住。</p>
+     *
+     * <p>仍保留 {@code noOcclusion()}：它不能挡住相邻面的渲染，否则球内的雾面会被
+     * 地面那一层吃掉，从里面看不到扩张。</p>
+     */
+    public static final DeferredHolder<Block, StandableVoidSpaceBlock> VOID_SPACE_STANDABLE =
+            REGISTER.register("void_space_standable",
+                    () -> new StandableVoidSpaceBlock(BlockBehaviour.Properties.of()
+                            .mapColor(MapColor.COLOR_BLACK)
+                            .noOcclusion()
+                            .forceSolidOn()
+                            .strength(-1.0F, 3600000.0F)
+                            .pushReaction(PushReaction.BLOCK)
+                            .sound(SoundType.EMPTY)
+                            .noLootTable()
+                            .noTerrainParticles()));
 
     public static final DeferredHolder<Block, VoidTntBlock> VOID_TNT = REGISTER.register("void_tnt",
             () -> new VoidTntBlock(BlockBehaviour.Properties.of()

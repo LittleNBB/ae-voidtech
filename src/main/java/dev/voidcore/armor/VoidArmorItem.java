@@ -1,11 +1,13 @@
 package dev.voidcore.armor;
 
+import dev.voidcore.logic.VoidErosionRules;
 import dev.voidcore.registry.ModArmorMaterials;
 import dev.voidcore.registry.ModDataComponents;
 import java.util.List;
 import javax.annotation.Nullable;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ArmorItem;
@@ -117,6 +119,12 @@ public class VoidArmorItem extends ArmorItem {
      *
      * <p><b>读哪个槽位跟着模块走</b>（{@link VoidArmorModule#slot()}），不写死胸甲：
      * 虚空侵蚀模块在头盔上，写死 {@code EquipmentSlot.CHEST} 会让它永远判定为未生效。</p>
+     *
+     * <p><b>布尔语义保持不变</b>（2026-12 模块计数化之后）：内部从
+     * {@code contains(module)} 改成 {@code count(module) > 0}，两者真值完全等价，
+     * 所以本项目 9 处调用点（侵蚀/相位/传送/汲取）行为一个字都没变。
+     * 「装了几颗」另走 {@link #moduleCount(Player, VoidArmorModule)} /
+     * {@link #moduleCount(ItemStack, VoidArmorModule)}。</p>
      */
     public static boolean isModuleActive(Player player, VoidArmorModule module) {
         return module != null
@@ -124,11 +132,51 @@ public class VoidArmorItem extends ArmorItem {
                 && hasModule(player.getItemBySlot(module.slot()), module);
     }
 
+    /**
+     * 该玩家身上某模块的<b>生效颗数</b>（不齐套或未装返回 0）。
+     *
+     * <p>侵蚀半径就靠它：{@code 1/2/3/4} 颗 → 有效半径 16/20/24/28。
+     * 判定口径与 {@link #isModuleActive} 完全一致（同一个 {@code isFullSet} + 同一个槽位），
+     * 所以「生效颗数 > 0」与「isModuleActive 为真」永远同真同假，
+     * 不会出现「算半径时算到 3 颗、启动判定却说没模块」这种两套真相。</p>
+     */
+    public static int moduleCount(Player player, VoidArmorModule module) {
+        if (player == null || module == null || !isFullSet(player)) {
+            return 0;
+        }
+        return moduleCount(player.getItemBySlot(module.slot()), module);
+    }
+
+    /**
+     * 某件物品上装了该模块几颗（<b>不看</b>是否齐套、是否穿在身上）。
+     *
+     * <p>工作台与 tooltip 用这个；玩法判定必须用带 {@link Player} 的那个。</p>
+     */
+    public static int moduleCount(ItemStack stack, VoidArmorModule module) {
+        if (module == null) {
+            return 0;
+        }
+        return readModules(stack).count(module);
+    }
+
     /** 任意一件虚空装甲是否装着该模块（不看是否齐套 / 是否穿在身上）。 */
     public static boolean hasModule(ItemStack stack, VoidArmorModule module) {
         return stack != null && !stack.isEmpty()
                 && stack.getItem() instanceof VoidArmorItem
-                && readModules(stack).contains(module);
+                // count > 0 与旧的 contains 真值完全等价（模块已计数化）。
+                && readModules(stack).count(module) > 0;
+    }
+
+    /**
+     * 该玩家的侵蚀领域<b>有效半径</b>（16/20/24/28）。
+     *
+     * <p>推导的唯一真相在 {@link VoidErosionRules#effectiveRadius(int)}，本方法只做转发。
+     * 模块未生效（未齐套 / 头盔没装）时返回 {@code 0} —— 调用方在
+     * {@code requestPulse} 里已经先用 {@link #isModuleActive} 拒过了，
+     * 所以 0 不会真的被拿去建几何（那会抛 {@code IllegalArgumentException}）。</p>
+     */
+    public static int erosionRadius(Player player) {
+        return VoidErosionRules.effectiveRadius(moduleCount(player, VoidArmorModule.EROSION));
     }
 
     /**
@@ -183,9 +231,17 @@ public class VoidArmorItem extends ArmorItem {
         if (!modules.isEmpty()) {
             tooltip.add(Component.translatable(TOOLTIP_HEADER).withStyle(ChatFormatting.GRAY));
             for (VoidArmorModule module : modules.modules()) {
-                tooltip.add(Component.literal("· ")
-                        .append(Component.translatable(module.tooltipKey() + ".name"))
-                        .withStyle(ChatFormatting.AQUA));
+                int count = modules.count(module);
+                // Component 本身不可变，withStyle 在 MutableComponent 上；
+                // 用 Component.literal(...) 起链即可（它返回 MutableComponent）。
+                MutableComponent line = Component.literal("· ")
+                        .append(Component.translatable(module.tooltipKey() + ".name"));
+                if (count > 1) {
+                    // 只有可堆叠的模块（侵蚀，上限 4）会显示 ×N；
+                    // 单颗模块维持原样，避免每行都挂一个没信息量的 ×1。
+                    line.append(Component.literal(" ×" + count).withStyle(ChatFormatting.WHITE));
+                }
+                tooltip.add(line.withStyle(ChatFormatting.AQUA));
             }
         }
     }

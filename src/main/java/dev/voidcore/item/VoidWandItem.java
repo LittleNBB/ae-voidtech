@@ -64,7 +64,8 @@ public class VoidWandItem extends Item {
             return InteractionResult.PASS;
         }
         BlockState clickedState = serverLevel.getBlockState(clicked);
-        boolean restoring = clickedState.is(ModBlocks.VOID_SPACE.get());
+        // 命中任一虚空变体都算「在还原」—— 领域地表层的可站立虚空也要能用手杖还原。
+        boolean restoring = dev.voidcore.block.VoidSpaceBlock.isVoid(clickedState);
         boolean sneaking = player.isShiftKeyDown();
 
         // 目标格：命中虚空就还原它；否则默认转化被点格。

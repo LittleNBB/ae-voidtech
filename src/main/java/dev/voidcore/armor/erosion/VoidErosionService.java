@@ -8,9 +8,11 @@ import appeng.api.storage.MEStorage;
 import dev.voidcore.VoidCore;
 import dev.voidcore.armor.VoidArmorItem;
 import dev.voidcore.armor.VoidArmorModule;
+import dev.voidcore.armor.net.VoidArmorNetHandler;
 import dev.voidcore.compat.ae2.VoidArmorWirelessLink;
 import dev.voidcore.logic.VoidErosionFieldState;
 import dev.voidcore.logic.VoidErosionRules;
+import dev.voidcore.logic.VoidSphereGeometry;
 import dev.voidcore.registry.ModItems;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -110,7 +112,14 @@ public final class VoidErosionService {
 
         // ② 球心 = 服务端此刻读到的真实位置。客户端从未提供任何坐标。
         BlockPos center = player.blockPosition();
-        if (overlapsOtherField(level.dimension(), center)) {
+
+        // ③ 半径由头盔上的侵蚀模块颗数推导（1/2/3/4 → 16/20/24/28），
+        // 唯一真相在 VoidErosionRules.effectiveRadius。几何带缓存，首次构建 < 2 ms。
+        // 必须在重叠判定之前算出来 —— 判据要拿「新球半径 + 对方球半径」比距离。
+        int moduleCount = VoidArmorItem.moduleCount(player, VoidArmorModule.EROSION);
+        VoidSphereGeometry geometry = VoidSphereGeometry.ofLevel(moduleCount);
+
+        if (overlapsOtherField(level.dimension(), center, geometry.radius())) {
             // 与正在维持的其他领域重叠：两套归属位图会在对方收回时互相留洞，
             // 这里直接拒绝并给出提示（最小防护，不做全服扫描）。
             player.displayClientMessage(
@@ -118,7 +127,7 @@ public final class VoidErosionService {
             return false;
         }
 
-        // ③ 启动费：1 颗虚空结晶（创造免耗）。付不出则不启动。
+        // ④ 启动费：1 颗虚空结晶（创造免耗）。付不出则不启动。
         PurseAdapter purse = new PurseAdapter(player);
         if (!VoidErosionRules.pay(purse)) {
             player.displayClientMessage(
@@ -127,7 +136,7 @@ public final class VoidErosionService {
         }
 
         VoidErosionPulse pulse = new VoidErosionPulse(
-                player.getUUID(), level.dimension(), center, level.getGameTime());
+                player.getUUID(), level.dimension(), center, geometry, level.getGameTime());
         // 启动那一 tick 的那 1 颗就是上面付掉的这颗，避免同一 tick 再扣一次。
         pulse.state().markPaid(level.getGameTime());
         ACTIVE.add(pulse);
@@ -135,10 +144,11 @@ public final class VoidErosionService {
         level.playSound(null, center, SoundEvents.ENDER_DRAGON_GROWL, SoundSource.PLAYERS, 0.6F, 0.5F);
         player.displayClientMessage(
                 Component.translatable("voidcore.msg.armor.erosion.start"), true);
-        VoidCore.LOGGER.debug("[voidcore] 侵蚀领域启动 by {} at {} in {}（半径 {}，{} 层，共 {} tick）",
+        VoidCore.LOGGER.debug("[voidcore] 侵蚀领域启动 by {} at {} in {}（{} 颗模块，半径 {}，{} 层，共 {} tick）",
                 player.getGameProfile().getName(), center, level.dimension().location(),
-                VoidErosionPulse.radius(), dev.voidcore.logic.VoidErosionSphere.LAYER_COUNT,
-                VoidErosionPulse.totalTicks());
+                moduleCount, geometry.radius(), geometry.layerCount(), geometry.totalTickCost());
+        // 雾状态上报：客户端据此决定「内部清晰 + 边界模糊」的雾距。
+        VoidArmorNetHandler.sendErosionFieldState(player, pulse);
         return true;
     }
 
@@ -218,6 +228,11 @@ public final class VoidErosionService {
     /** 阶段切换的<b>边沿</b>反馈（不做电平刷屏）。 */
     private static void onStageChanged(ServerLevel level, @Nullable ServerPlayer owner,
                                        VoidErosionPulse pulse) {
+        // 雾状态跟着阶段走：从扩张进维持、或转入收回，半径/中心不变但 active 语义要重发一次
+        // （也顺带覆盖「客户端重连后对齐」这一需求）。
+        if (owner != null) {
+            VoidArmorNetHandler.sendErosionFieldState(owner, pulse);
+        }
         switch (pulse.stage()) {
             case MAINTAINING -> {
                 level.playSound(null, pulse.center(), SoundEvents.END_PORTAL_SPAWN,
@@ -248,14 +263,24 @@ public final class VoidErosionService {
         }
     }
 
-    /** 领域结束（全部收回完成）时的收尾：音效 + 日志。 */
+    /** 领域结束（全部收回完成）时的收尾：音效 + 日志 + 清雾状态。 */
     private static void finish(ServerLevel level, VoidErosionPulse pulse) {
         level.playSound(null, pulse.center(), SoundEvents.AMETHYST_BLOCK_CHIME,
                 SoundSource.BLOCKS, 1.0F, 0.5F);
+        // 领域出队：必须发一条 cleared()，否则客户端会一直加着雾（那是「领域没了雾还在」的来源）。
+        ServerPlayer owner = level.getServer() == null ? null
+                : level.getServer().getPlayerList().getPlayer(pulse.owner());
+        if (owner != null) {
+            VoidArmorNetHandler.sendErosionFieldState(owner, null);
+        }
         if (pulse.ownedCount() > 0) {
             // 收回跑完仍有残留：多半是被方块（砂砾/铁轨）或实体占位挡住，记录但不无限重试。
             VoidCore.LOGGER.warn("[voidcore] 侵蚀领域收回结束仍有 {} 格未还原：{}",
                     pulse.ownedCount(), pulse);
+        } else if (pulse.skippedUnloaded() > 0) {
+            // 未加载区块导致的跳过必须可见 —— 否则运维无从判断「为什么球没挖满」。
+            VoidCore.LOGGER.warn("[voidcore] 侵蚀领域结束，其中 {} 格因区块未加载而跳过转化：{}",
+                    pulse.skippedUnloaded(), pulse);
         } else {
             VoidCore.LOGGER.debug("[voidcore] 侵蚀领域收回完成：{}", pulse);
         }
@@ -327,7 +352,7 @@ public final class VoidErosionService {
      */
     private static boolean overlapsOtherField(
             net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimension,
-            BlockPos center) {
+            BlockPos center, int radius) {
         for (VoidErosionPulse other : ACTIVE) {
             if (!other.dimension().equals(dimension)) {
                 continue;
@@ -340,7 +365,7 @@ public final class VoidErosionService {
                     (long) center.getX() - otherCenter.getX(),
                     (long) center.getY() - otherCenter.getY(),
                     (long) center.getZ() - otherCenter.getZ(),
-                    VoidErosionPulse.radius(), VoidErosionPulse.radius())) {
+                    radius, other.effectiveRadius())) {
                 return true;
             }
         }
@@ -463,8 +488,9 @@ public final class VoidErosionService {
             double dx = position.x - (center.getX() + 0.5D);
             double dy = position.y - (center.getY() + 0.5D);
             double dz = position.z - (center.getZ() + 0.5D);
-            if (dx * dx + dy * dy + dz * dz
-                    <= (double) VoidErosionPulse.radius() * VoidErosionPulse.radius()) {
+            // 用**实例**半径（16/20/24/28），不是固定常量 —— 半径现在随模块数变化。
+            int radius = pulse.effectiveRadius();
+            if (dx * dx + dy * dy + dz * dz <= (double) radius * radius) {
                 return true;
             }
         }
