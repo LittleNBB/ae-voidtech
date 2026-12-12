@@ -1,8 +1,14 @@
 # A4 — 装甲贴图
 
-> **状态**：⬜ 未开始 ｜ **工作量**：中 ｜ **依赖**：无
+> **状态**：✅ 已完成（2026-12-12）｜ **工作量**：中 ｜ **依赖**：无
 >
 > **给 agent**：本卡自包含。只读「必读文件」列出的路径。
+>
+> **⚠️ 本卡下方的技术约束已作废**：实际实现没有沿用原版 64×32 装甲层 UV 布局，
+> 改为**自定义装备模型 + 512×512 流动图集**（`VoidArmorShell` / `VoidArmorModel` /
+> `VoidArmorHelmet` / `VoidArmorClientExtensions`）。设计说明见
+> `docs/design/void-armor/void-armor-technical-design.md`。
+> 下文「必须 64×32」「必须保持 MC 装甲层标准 UV 布局」两条**不再适用**，勿照做。
 
 ---
 

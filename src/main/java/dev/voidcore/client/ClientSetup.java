@@ -2,6 +2,7 @@ package dev.voidcore.client;
 
 import dev.voidcore.VoidCore;
 import dev.voidcore.registry.ModBlockEntities;
+import dev.voidcore.registry.ModItems;
 import dev.voidcore.registry.ModMenus;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.packs.PackType;
@@ -15,6 +16,7 @@ import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.ModelEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
+import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent;
 import net.neoforged.neoforge.event.AddPackFindersEvent;
 
 /**
@@ -43,6 +45,22 @@ public final class ClientSetup {
     public static void onRegisterRenderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerBlockEntityRenderer(
                 ModBlockEntities.POWER_CORE.get(), VoidApertureRenderer::new);
+    }
+
+    @SubscribeEvent
+    public static void onRegisterArmorModelLayers(EntityRenderersEvent.RegisterLayerDefinitions event) {
+        event.registerLayerDefinition(VoidArmorModel.OUTER_LAYER, VoidArmorModel::createOuterLayer);
+        event.registerLayerDefinition(VoidArmorModel.LEGGINGS_LAYER, VoidArmorModel::createLeggingsLayer);
+    }
+
+    @SubscribeEvent
+    public static void onRegisterArmorExtensions(RegisterClientExtensionsEvent event) {
+        VoidArmorClientExtensions extensions = new VoidArmorClientExtensions();
+        event.registerItem(extensions,
+                ModItems.VOID_ARMOR_HELMET.get(),
+                ModItems.VOID_ARMOR_CHESTPLATE.get(),
+                ModItems.VOID_ARMOR_LEGGINGS.get(),
+                ModItems.VOID_ARMOR_BOOTS.get());
     }
 
     @SubscribeEvent
