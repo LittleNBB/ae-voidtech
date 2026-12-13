@@ -17,14 +17,19 @@ import org.spongepowered.asm.mixin.injection.ModifyArg;
 
 @Mixin(SectionCompiler.class)
 public abstract class ErosionSectionMixin {
-    @ModifyArg(method = "compile", index = 4, require = 1, at = @At(value = "INVOKE",
+    private static final String COMPILE_WITH_RENDERERS = "compile(Lnet/minecraft/core/SectionPos;"
+            + "Lnet/minecraft/client/renderer/chunk/RenderChunkRegion;Lcom/mojang/blaze3d/vertex/VertexSorting;"
+            + "Lnet/minecraft/client/renderer/SectionBufferBuilderPack;Ljava/util/List;)"
+            + "Lnet/minecraft/client/renderer/chunk/SectionCompiler$Results;";
+
+    @ModifyArg(method = COMPILE_WITH_RENDERERS, index = 4, require = 1, at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/renderer/block/BlockRenderDispatcher;renderBatched(Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/BlockAndTintGetter;Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;ZLnet/minecraft/util/RandomSource;Lnet/neoforged/neoforge/client/model/data/ModelData;Lnet/minecraft/client/renderer/RenderType;)V"))
     private VertexConsumer voidcore$terrain(BlockState state, BlockPos pos, BlockAndTintGetter level,
             PoseStack pose, VertexConsumer output, boolean cull, RandomSource random, ModelData data, RenderType layer) {
         return VoidErosionTerrain.project(output, level, pos, state);
     }
 
-    @ModifyArg(method = "compile", index = 2, require = 1, at = @At(value = "INVOKE",
+    @ModifyArg(method = COMPILE_WITH_RENDERERS, index = 2, require = 1, at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/renderer/block/BlockRenderDispatcher;renderLiquid(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/BlockAndTintGetter;Lcom/mojang/blaze3d/vertex/VertexConsumer;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/material/FluidState;)V"))
     private VertexConsumer voidcore$liquid(BlockPos pos, BlockAndTintGetter level, VertexConsumer output,
             BlockState state, FluidState fluid) {
