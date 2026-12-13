@@ -1,0 +1,1 @@
+{"schema_version":1,"layer":50,"kind":"numeric","role":"mainline","pacing":"numeric_progression","category":"throughput","enabled":true,"note":"中央球体：提升空间承载","effects":[{"factor":"voidcore:throughput.batch_ratio","op":"add","value":178.876296}],"costs":[{"tag":"c:gems/diamond","count":176}],"prerequisites":{"all":["e2c_a_14"],"any":[],"groups":[]},"era":2}

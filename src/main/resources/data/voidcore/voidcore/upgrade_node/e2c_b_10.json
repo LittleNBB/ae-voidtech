@@ -1,0 +1,1 @@
+{"schema_version":1,"layer":49,"kind":"numeric","role":"branch","pacing":"numeric_progression","category":"output","enabled":true,"note":"球体能量支路：强化场能传递","effects":[{"factor":"voidcore:output.max_void_energy","op":"multiply","value":0.02}],"costs":[{"tag":"c:gems/diamond","count":136}],"prerequisites":{"all":["e2c_b_09"],"any":[],"groups":[]},"era":2}

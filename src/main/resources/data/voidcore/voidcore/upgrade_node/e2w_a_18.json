@@ -1,0 +1,1 @@
+{"schema_version":1,"layer":61,"kind":"numeric","role":"branch","pacing":"numeric_progression","category":"contact","enabled":true,"note":"虚境编织环：均衡环面张力","effects":[{"factor":"voidcore:output.contact_bonus","op":"add","value":0.005}],"costs":[{"tag":"c:gems/diamond","count":208}],"prerequisites":{"all":["e2w_a_17"],"any":[],"groups":[]},"era":2}

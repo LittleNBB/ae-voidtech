@@ -1,0 +1,1 @@
+{"schema_version":1,"layer":55,"kind":"numeric","role":"mainline","pacing":"numeric_progression","category":"throughput","enabled":true,"note":"中央球体：达到时代Ⅱ吞吐终点","effects":[{"factor":"voidcore:throughput.batch_ratio","op":"add","value":1442.232128}],"costs":[{"tag":"c:gems/diamond","count":216}],"prerequisites":{"all":["e2c_a_19"],"any":[],"groups":[]},"era":2}

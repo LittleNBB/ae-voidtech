@@ -1,0 +1,1 @@
+{"schema_version":1,"layer":44,"kind":"numeric","role":"branch","pacing":"numeric_progression","category":"output","enabled":true,"note":"物质转换环：减少首段转化损耗","effects":[{"factor":"voidcore:output.efficiency","op":"multiply","value":0.005}],"costs":[{"tag":"c:gems/diamond","count":72}],"prerequisites":{"all":["e2m_a_04"],"any":[],"groups":[]},"era":2}

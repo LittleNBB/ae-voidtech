@@ -1,0 +1,1 @@
+{"schema_version":1,"layer":52,"kind":"numeric","role":"branch","pacing":"numeric_progression","category":"output","enabled":true,"note":"虚境编织环：压低场能回响","effects":[{"factor":"voidcore:output.multiplier_bonus","op":"add","value":0.005}],"costs":[{"tag":"c:gems/diamond","count":112}],"prerequisites":{"all":["e2w_b_04"],"any":[],"groups":[]},"era":2}

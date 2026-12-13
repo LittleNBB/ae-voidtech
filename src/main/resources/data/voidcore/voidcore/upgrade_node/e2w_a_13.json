@@ -1,0 +1,1 @@
+{"schema_version":1,"layer":56,"kind":"numeric","role":"branch","pacing":"numeric_progression","category":"contact","enabled":true,"note":"虚境编织环：稳定相邻约束区","effects":[{"factor":"voidcore:output.contact_bonus","op":"add","value":0.005}],"costs":[{"tag":"c:gems/diamond","count":168}],"prerequisites":{"all":["e2w_a_12"],"any":[],"groups":[]},"era":2}

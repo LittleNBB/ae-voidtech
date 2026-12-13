@@ -1,0 +1,1 @@
+{"schema_version":1,"layer":42,"kind":"numeric","role":"branch","pacing":"numeric_progression","category":"output","enabled":true,"note":"球体能量支路：校正回流波形","effects":[{"factor":"voidcore:output.max_void_energy","op":"multiply","value":0.02}],"costs":[{"tag":"c:gems/diamond","count":80}],"prerequisites":{"all":["e2c_b_02"],"any":[],"groups":[]},"era":2}

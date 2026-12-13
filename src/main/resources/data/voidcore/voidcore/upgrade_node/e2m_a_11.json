@@ -1,0 +1,1 @@
+{"schema_version":1,"layer":50,"kind":"numeric","role":"branch","pacing":"numeric_progression","category":"throughput","enabled":true,"note":"物质转换环：优化固态传输","effects":[{"factor":"voidcore:throughput.batch_ratio","op":"add","value":0.1}],"costs":[{"tag":"c:gems/diamond","count":144}],"prerequisites":{"all":["e2m_a_10"],"any":[],"groups":[]},"era":2}

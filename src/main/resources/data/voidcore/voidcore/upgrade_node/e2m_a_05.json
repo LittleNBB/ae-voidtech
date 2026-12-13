@@ -1,0 +1,1 @@
+{"schema_version":1,"layer":44,"kind":"numeric","role":"branch","pacing":"numeric_progression","category":"throughput","enabled":true,"note":"物质转换环：拓宽液态处理通道","effects":[{"factor":"voidcore:throughput.batch_ratio","op":"add","value":0.1}],"costs":[{"tag":"c:gems/diamond","count":96}],"prerequisites":{"all":["e2m_a_04"],"any":[],"groups":[]},"era":2}

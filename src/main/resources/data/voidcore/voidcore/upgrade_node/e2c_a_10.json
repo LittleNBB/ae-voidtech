@@ -1,0 +1,1 @@
+{"schema_version":1,"layer":45,"kind":"numeric","role":"mainline","pacing":"numeric_progression","category":"throughput","enabled":true,"note":"中央球体：校正球面张力","effects":[{"factor":"voidcore:throughput.batch_ratio","op":"add","value":22.185561}],"costs":[{"tag":"c:gems/diamond","count":136}],"prerequisites":{"all":["e2c_a_09"],"any":[],"groups":[]},"era":2}

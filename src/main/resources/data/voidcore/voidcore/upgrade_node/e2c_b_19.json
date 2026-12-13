@@ -1,0 +1,1 @@
+{"schema_version":1,"layer":58,"kind":"numeric","role":"branch","pacing":"numeric_progression","category":"output","enabled":true,"note":"球体能量支路：稳定终态输出","effects":[{"factor":"voidcore:output.max_void_energy","op":"multiply","value":0.02}],"costs":[{"tag":"c:gems/diamond","count":208}],"prerequisites":{"all":["e2c_b_18"],"any":[],"groups":[]},"era":2}

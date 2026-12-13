@@ -72,7 +72,7 @@ public record NodeEffect(String factorId, String op, double value) {
         OP_NOT_ALLOWED,
         /** 数值是 NaN 或 Infinity。 */
         NON_FINITE_VALUE,
-        /** 数值超出因子声明的范围（<b>警告级</b>：夹取后继续）。 */
+        /** 数值超出因子声明的最终值范围（<b>警告级</b>：最终合并时夹取后继续）。 */
         OUT_OF_RANGE
     }
 
@@ -99,11 +99,18 @@ public record NodeEffect(String factorId, String op, double value) {
      * <p><b>fatal 与 warning 的分界</b>（用户裁决）：</p>
      * <ul>
      *   <li>未知因子 / 非法 op / 不允许的 op / NaN·Infinity → <b>fatal</b>，隔离节点；</li>
-     *   <li>超出范围 → <b>warning</b>，按 {@link FactorDef#clamp} 夹取继续。</li>
+     *   <li>超出范围（仅 MIN / MAX / OVERRIDE —— 它们的贡献值直接落在因子的最终值空间）
+     *       → <b>warning</b>，最终按 {@link FactorDef#clamp} 夹取继续。</li>
      * </ul>
      *
      * <p>为什么越界只警告：作者的数值可能只是略微超出（如给 1.05 而范围是 [0,1]），
      * 夹到 1.0 是合理的近似；而一个未知因子没有「合理的近似」，只能隔离。</p>
+     *
+     * <p><b>ADD / MULTIPLY / MULTIPLY_RAW 不做范围校验</b>：它们的 {@code value}
+     * 是增量或倍率，不是因子的最终值。{@link FactorDef#min()} / {@link FactorDef#max()}
+     * 描述的是<b>合并完成后</b>的值的闭区间；拿它约束单条贡献会把合法的小倍率
+     * （例如最终下限 0.01、贡献 0.005 的 MULTIPLY）误判为越界。最终值仍由
+     * {@link FactorMerger} 在合并完成后统一夹取。</p>
      */
     public Validation validate() {
         FactorDef def = FactorRegistry.get(this.factorId);
@@ -138,7 +145,8 @@ public record NodeEffect(String factorId, String op, double value) {
                     "因子 '" + this.factorId + "' 的值不是有限数（" + this.value + "）", true);
         }
 
-        if (this.value < def.min() || this.value > def.max()) {
+        if (contributesFinalValue(rule)
+                && (this.value < def.min() || this.value > def.max())) {
             return new Validation(def, rule, Issue.OUT_OF_RANGE,
                     "因子 '" + this.factorId + "' 的值 " + this.value
                             + " 超出范围 [" + def.min() + ", " + def.max()
@@ -147,6 +155,11 @@ public record NodeEffect(String factorId, String op, double value) {
         }
 
         return new Validation(def, rule, null, null, false);
+    }
+
+    /** 该操作的贡献值是否直接落在因子的最终值空间（而不是增量 / 倍率）。 */
+    private static boolean contributesFinalValue(MergeRule rule) {
+        return rule == MergeRule.MIN || rule == MergeRule.MAX || rule == MergeRule.OVERRIDE;
     }
 
     // =====================================================================================
@@ -162,20 +175,22 @@ public record NodeEffect(String factorId, String op, double value) {
      * @param level      节点当前等级（{@code <= 0} 返回 {@code null}）
      * @param nodeId     节点 id（诊断用，会成为 sourceId 的一部分）
      * @param validated  {@link #validate()} 的结果（这里不再重复校验）
-     * @return 贡献；未购买或校验失败时为 {@code null}
+     * @return 贡献；未购买或校验为 fatal 时为 {@code null}（warning 级越界仍会贡献）
      */
     public FactorContribution toContribution(int level, String nodeId,
                                              Validation validated) {
-        if (level <= 0 || validated == null || !validated.ok()
+        if (level <= 0 || validated == null || validated.fatal()
                 || validated.def() == null || validated.rule() == null) {
             return null;
         }
-        // 越界（warning）时先夹取，再展开等级 —— 顺序不能反：
-        // 若先乘 level 再夹取，一个 3 级节点写 0.9（范围 [0,1]）会变成 2.7 → 夹到 1.0，
-        // 而作者的本意是「每级 0.9，最多到 1.0」。先夹 value 更符合直觉。
-        double clamped = validated.def().clamp(this.value);
+        // 只有 MIN / MAX / OVERRIDE 的贡献值本身是候选最终值，才需要（也才可以）
+        // 先按因子范围夹取。ADD / MULTIPLY / MULTIPLY_RAW 的 value 是增量或倍率，
+        // 夹取会改变运算语义；它们的最终值统一由 FactorMerger 在合并完成后夹取。
+        double baseValue = contributesFinalValue(validated.rule())
+                ? validated.def().clamp(this.value)
+                : this.value;
         return FactorContribution.forLevel(
-                this.factorId, validated.rule(), clamped, level,
+                this.factorId, validated.rule(), baseValue, level,
                 "upgrade:" + nodeId);
     }
 

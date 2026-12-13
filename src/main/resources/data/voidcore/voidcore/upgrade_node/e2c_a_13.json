@@ -1,0 +1,1 @@
+{"schema_version":1,"layer":48,"kind":"numeric","role":"mainline","pacing":"numeric_progression","category":"throughput","enabled":true,"note":"中央球体：稳定高压空腔","effects":[{"factor":"voidcore:throughput.batch_ratio","op":"add","value":77.617535}],"costs":[{"tag":"c:gems/diamond","count":160}],"prerequisites":{"all":["e2c_a_12"],"any":[],"groups":[]},"era":2}

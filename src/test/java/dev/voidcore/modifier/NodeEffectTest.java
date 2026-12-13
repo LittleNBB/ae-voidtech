@@ -105,6 +105,34 @@ class NodeEffectTest {
             assertEquals(NodeEffect.Issue.OUT_OF_RANGE, v.issue());
             assertFalse(v.fatal(), "越界只警告，不隔离");
             assertTrue(v.message().contains("夹取"), "应说明会被夹取");
+
+            FactorContribution c = e.toContribution(1, "n", v);
+            assertNotNull(c, "warning 级越界必须夹取后继续，不能静默丢弃");
+            assertEquals(1.0D, c.value(), 1.0E-12D,
+                    "cap_limit 的范围是 [0,1]，5.0 应被夹到 1.0 后继续参与合并");
+        }
+
+        @Test
+        @DisplayName("回归：0.005 MULTIPLY 贡献不被最终下限 0.01 拒绝")
+        void multiplyContributionBelowFinalMinimumIsLegal() {
+            // output.efficiency 的 [0.01, 4.0] 是**合并后最终值**的范围；
+            // 0.005 是 MULTIPLY 的增量（×1.005），不是候选最终值，不能按该范围拒绝。
+            NodeEffect e = new NodeEffect(FactorRegistry.OUTPUT_EFFICIENCY,
+                    "multiply", 0.005);
+            var v = e.validate();
+            assertTrue(v.ok(),
+                    "0.005 是倍率增量，不是最终值，不能按最终范围 [0.01,4.0] 拒绝；实际: "
+                            + v.message());
+            assertEquals(MergeRule.MULTIPLY, v.rule());
+
+            FactorContribution c = e.toContribution(1, "e2m_b_02", v);
+            assertNotNull(c, "合法贡献不能被静默丢弃");
+            assertEquals(0.005, c.value(), 1.0E-12D,
+                    "贡献必须保留原始倍率 0.005，不能被夹成最终下限 0.01");
+
+            FactorMerger.Result merged = FactorMerger.merge(List.of(c), false);
+            assertEquals(1.005D, merged.get(FactorRegistry.OUTPUT_EFFICIENCY), 1.0E-12D,
+                    "默认 η=1.0 × (1 + 0.005) = 1.005；最终范围夹取不应改变该值");
         }
     }
 
