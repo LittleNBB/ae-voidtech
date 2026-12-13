@@ -1,11 +1,15 @@
 package dev.voidcore.item;
 
-import dev.voidcore.registry.ModBlocks;
+import dev.voidcore.block.VoidSpaceBlock;
 import dev.voidcore.compat.ae2.VoidArmorWirelessLink;
+import dev.voidcore.logic.VoidSlashGesture;
 import dev.voidcore.registry.ModDataComponents;
+import dev.voidcore.wand.VoidSlashNetwork;
 import dev.voidcore.wand.VoidSlashService;
 import dev.voidcore.wand.VoidWandPlugins;
 import dev.voidcore.world.VoidTerrain;
+import java.util.HashMap;
+import java.util.Map;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -23,21 +27,37 @@ import net.minecraft.world.item.UseAnim;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
+import org.jetbrains.annotations.Nullable;
 
-/**
- * 右键转化或还原格位。潜行时改为转化普通方块外侧的空气，或将虚空清回空气。
- *
- * <p>用 {@code onItemUseFirst} 统一拦截：它在方块自己的 {@code useItemOn} 之前触发，
- * 工作台、箱子这类右键开界面的方块不会被吞掉点击。客户端拿着手杖点击时返回
- * {@link InteractionResult#SUCCESS} 让本地交互停下，服务端才做实际判定。</p>
- *
- * <p>成功才扣 1 颗 {@code voidcore:void_core}（创造免耗），失败不扣。</p>
- */
 public class VoidWandItem extends Item {
 
     private static final String NEED_CRYSTAL = "item.voidcore.void_wand.need_crystal";
 
     private static final String PROTECTED = "item.voidcore.void_wand.protected";
+    private static final Map<ServerPlayer, Press> PRESSES = new HashMap<>();
+
+    private record Target(BlockPos pos, Direction face, BlockState state, boolean sneaking) {}
+
+    private static final class Press {
+        final ServerLevel level;
+        final InteractionHand hand;
+        final ItemStack wand;
+        final Target target;
+        VoidSlashNetwork.Release release;
+
+        Press(ServerPlayer player, InteractionHand hand, @Nullable Target target) {
+            this.level = player.serverLevel();
+            this.hand = hand;
+            this.wand = player.getItemInHand(hand);
+            this.target = target;
+        }
+
+        boolean active(ServerPlayer player) {
+            return player.isAlive() && !player.isRemoved() && !player.isSpectator() && player.level() == level
+                    && player.isUsingItem() && player.getUsedItemHand() == hand
+                    && player.getItemInHand(hand) == wand && player.getUseItem() == wand;
+        }
+    }
 
     public VoidWandItem(Properties properties) {
         super(properties);
@@ -45,59 +65,125 @@ public class VoidWandItem extends Item {
 
     @Override
     public InteractionResult onItemUseFirst(ItemStack stack, UseOnContext context) {
-        if (context.getLevel().isClientSide()) {
-            // 客户端先停下本地交互，避免工作台之类在服务端被拦后仍开了界面。
-            return InteractionResult.SUCCESS;
-        }
-        if (!(context.getLevel() instanceof ServerLevel serverLevel)) {
-            return InteractionResult.PASS;
-        }
-
         Player player = context.getPlayer();
         if (player == null) {
             return InteractionResult.PASS;
         }
+        return begin(player, context.getHand(), context);
+    }
 
-        BlockPos clicked = context.getClickedPos();
-        // 边界/载入都先确认，避免 getBlockState 在未加载区块上触发加载。
-        if (!serverLevel.isInWorldBounds(clicked) || !serverLevel.hasChunkAt(clicked)) {
-            return InteractionResult.PASS;
+    @Override
+    public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
+        ItemStack stack = player.getItemInHand(hand);
+        if (!VoidSlashService.canSlash(stack)) {
+            return InteractionResultHolder.pass(stack);
         }
-        BlockState clickedState = serverLevel.getBlockState(clicked);
-        // 命中任一虚空变体都算「在还原」—— 领域地表层的可站立虚空也要能用手杖还原。
-        boolean restoring = dev.voidcore.block.VoidSpaceBlock.isVoid(clickedState);
-        boolean sneaking = player.isShiftKeyDown();
+        return new InteractionResultHolder<>(begin(player, hand, null), stack);
+    }
+
+    private InteractionResult begin(Player player, InteractionHand hand, @Nullable UseOnContext context) {
+        if (player.isUsingItem()) {
+            return InteractionResult.CONSUME;
+        }
+        player.startUsingItem(hand);
+        if (player instanceof ServerPlayer serverPlayer && player.isUsingItem()) {
+            Target target = null;
+            if (context != null) {
+                BlockPos pos = context.getClickedPos().immutable();
+                Level level = player.level();
+                if (level.isInWorldBounds(pos) && level.hasChunkAt(pos)) {
+                    target = new Target(pos, context.getClickedFace(), level.getBlockState(pos), player.isShiftKeyDown());
+                }
+            }
+            PRESSES.put(serverPlayer, new Press(serverPlayer, hand, target));
+        }
+        return InteractionResult.sidedSuccess(player.level().isClientSide());
+    }
+
+    public static void submit(ServerPlayer player, VoidSlashNetwork.Release release) {
+        Press press = PRESSES.get(player);
+        if (press != null && press.active(player) && press.release == null) {
+            press.release = release;
+        }
+    }
+
+    public static void discardInvalidPresses() {
+        PRESSES.entrySet().removeIf(entry -> !entry.getValue().active(entry.getKey()));
+    }
+
+    public static void clearPresses() {
+        PRESSES.clear();
+    }
+
+    @Override
+    public void onStopUsing(ItemStack stack, LivingEntity entity, int remaining) {
+        if (entity instanceof ServerPlayer player) {
+            PRESSES.remove(player);
+        }
+    }
+
+    @Override
+    public void releaseUsing(ItemStack stack, Level level, LivingEntity entity, int timeLeft) {
+        if (!(entity instanceof ServerPlayer player)) {
+            return;
+        }
+        Press press = PRESSES.remove(player);
+        if (press == null || !press.active(player) || press.release == null) {
+            return;
+        }
+        var aim = press.release.aim();
+        if (aim != null) {
+            if (aim.valid()) {
+                VoidSlashService.launch(player, stack, aim);
+            }
+        } else if (press.target != null && getUseDuration(stack, player) - timeLeft < VoidSlashGesture.HOLD_TICKS) {
+            editBlock(player, stack, press.target);
+        }
+    }
+
+    private void editBlock(ServerPlayer player, ItemStack stack, Target hit) {
+        ServerLevel serverLevel = player.serverLevel();
+        BlockPos clicked = hit.pos;
+        if (!player.canInteractWithBlock(clicked, 1.0) || !serverLevel.hasChunkAt(clicked)
+                || !serverLevel.mayInteract(player, clicked) || serverLevel.getBlockState(clicked) != hit.state) {
+            return;
+        }
+        boolean restoring = VoidSpaceBlock.isVoid(hit.state);
+        boolean sneaking = hit.sneaking;
 
         // 目标格：命中虚空就还原它；否则默认转化被点格。
         BlockPos target = clicked;
         if (!restoring && sneaking) {
-            BlockPos adjacent = clicked.relative(context.getClickedFace());
+            BlockPos adjacent = clicked.relative(hit.face);
             // 潜行模式只在外侧是可放置的空气时生效，绝不在被占时回退毁掉点击的方块。
             if (!isOpenAir(serverLevel, adjacent)) {
-                return fail(player, PROTECTED);
+                fail(player, PROTECTED);
+                return;
             }
             target = adjacent;
         }
 
         // 先确认付得起（背包或网络）：缺货直接拦下，不执行任何改动。
-        if (!VoidArmorWirelessLink.hasVoidCrystal((ServerPlayer) player)) {
-            return fail(player, NEED_CRYSTAL);
+        if (!VoidArmorWirelessLink.hasVoidCrystal(player)) {
+            needCrystal(player);
+            return;
         }
 
-        if (!mayEdit(serverLevel, player, target, stack, context.getClickedFace())) {
-            return fail(player, PROTECTED);
+        if (!mayEdit(serverLevel, player, target, stack, hit.face)) {
+            fail(player, PROTECTED);
+            return;
         }
 
         boolean applied = restoring
                 ? VoidTerrain.restore(serverLevel, target, sneaking)
                 : VoidTerrain.convert(serverLevel, target);
         if (!applied) {
-            return fail(player, PROTECTED);
+            fail(player, PROTECTED);
+            return;
         }
 
         // 改动成功才扣；创造模式不扣。
-        VoidArmorWirelessLink.consumeVoidCrystal((ServerPlayer) player);
-        return InteractionResult.CONSUME;
+        VoidArmorWirelessLink.consumeVoidCrystal(player);
     }
 
     /** 与放置方块同级的权限检查；{@code mayUseItemAt} 用调用方传入的手杖栈。 */
@@ -121,10 +207,13 @@ public class VoidWandItem extends Item {
         return level.getBlockState(pos).isAir();
     }
 
-    private InteractionResult fail(Player player, String messageKey) {
+    public static void needCrystal(Player player) {
+        fail(player, NEED_CRYSTAL);
+    }
+
+    private static void fail(Player player, String messageKey) {
         player.displayClientMessage(
                 Component.translatable(messageKey).withStyle(ChatFormatting.GRAY), true);
-        return InteractionResult.FAIL;
     }
 
     // =========================================================================
@@ -152,11 +241,6 @@ public class VoidWandItem extends Item {
         }
     }
 
-    // =========================================================================
-    // 虚空斩波（对着空气长按右键）
-    // =========================================================================
-
-    /** 足够长：蓄多久由玩家自己决定，松开即发射。 */
     @Override
     public int getUseDuration(ItemStack stack, LivingEntity entity) {
         return 72000;
@@ -167,39 +251,4 @@ public class VoidWandItem extends Item {
         return UseAnim.NONE;
     }
 
-    /**
-     * 对着空气右键：进入「使用中」，由 {@link VoidSlashService} 判定点按还是长按。
-     *
-     * <p>没装距离插件时直接拒绝 —— 射程为 0 的斩波没有意义。</p>
-     */
-    @Override
-    public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
-        ItemStack stack = player.getItemInHand(hand);
-        if (level.isClientSide()) {
-            return InteractionResultHolder.success(stack);
-        }
-        if (!(player instanceof ServerPlayer serverPlayer) || !VoidSlashService.canSlash(stack)) {
-            return InteractionResultHolder.pass(stack);
-        }
-        VoidSlashService.beginCharge(serverPlayer);
-        player.startUsingItem(hand);
-        return InteractionResultHolder.consume(stack);
-    }
-
-    @Override
-    public void onUseTick(Level level, LivingEntity entity, ItemStack stack, int remainingUseDuration) {
-        if (level.isClientSide() || !(entity instanceof ServerPlayer serverPlayer)) {
-            return;
-        }
-        VoidSlashService.tickCharge(serverPlayer, stack,
-                getUseDuration(stack, entity) - remainingUseDuration);
-    }
-
-    @Override
-    public void releaseUsing(ItemStack stack, Level level, LivingEntity entity, int timeLeft) {
-        if (level.isClientSide() || !(entity instanceof ServerPlayer serverPlayer)) {
-            return;
-        }
-        VoidSlashService.release(serverPlayer, stack, getUseDuration(stack, entity) - timeLeft);
-    }
 }

@@ -298,7 +298,7 @@ public final class ModItems {
             REGISTER.register("void_wand_plugin_range",
                     () -> new VoidWandPluginItem(VoidWandPlugin.RANGE, new Item.Properties()));
 
-    /** 冻结插件：开关式，最多 1 个，让斩波方块冻结实体。 */
+    /** 冻结插件：开关式，最多 1 个，让斩波冻结命中的实体。 */
     public static final DeferredHolder<Item, VoidWandPluginItem> VOID_WAND_PLUGIN_FREEZE =
             REGISTER.register("void_wand_plugin_freeze",
                     () -> new VoidWandPluginItem(VoidWandPlugin.FREEZE, new Item.Properties()));

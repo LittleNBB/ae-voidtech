@@ -17,24 +17,6 @@ import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.phys.Vec3;
 
-/**
- * 虚空斩波方块：斩波扫过空气时生成的<b>临时</b>虚空格，寿命 3 tick。
- *
- * <h2>和 {@code void_space} 的区别</h2>
- *
- * <p>{@code void_space} 是<b>方块转化</b>的产物：有碰撞语义上的历史、有
- * {@code VOID_TERRAIN} 快照、可以还原；斩波方块是<b>空气转化</b>的产物，
- * 不碰快照，寿命到了直接回到原状（空气就变回空气）。</p>
- *
- * <p>因为寿命只有 3 tick，视觉上做成 3 档逐渐缩小（{@link #STAGE}），
- * 玩家看到的是「一道波扫过去，身后的虚空迅速收窄消失」。</p>
- *
- * <h2>伤害</h2>
- *
- * <p>默认<b>只伤害不冻结</b> —— 冻结会把玩家自己卡在波里。
- * 装了冻结插件才冻结（{@link #FREEZE}）。伤害 = 4 + 4 × {@link #DAMAGE} 档位，
- * 封顶 20，与侵蚀领域同高。</p>
- */
 public class VoidSlashBlock extends Block {
 
     /** 缩小阶段：0 最饱满，2 最小，3 tick 寿命走完三档。 */
@@ -77,11 +59,13 @@ public class VoidSlashBlock extends Block {
 
     @Override
     protected void entityInside(BlockState state, Level level, BlockPos pos, Entity entity) {
-        if (!(level instanceof ServerLevel serverLevel)) {
-            return;
+        if (level instanceof ServerLevel serverLevel) {
+            affect(serverLevel, entity, state.getValue(DAMAGE), state.getValue(FREEZE));
         }
-        // 冻结（仅装了冻结插件时）：放在伤害豁免之前，被冻结的占用者才走得出波。
-        if (state.getValue(FREEZE)) {
+    }
+
+    public static void affect(ServerLevel serverLevel, Entity entity, int damageLevel, boolean freeze) {
+        if (freeze) {
             entity.setDeltaMovement(Vec3.ZERO);
             entity.hurtMarked = true;
         }
@@ -101,7 +85,6 @@ public class VoidSlashBlock extends Block {
 
         long now = serverLevel.getGameTime();
         var data = entity.getPersistentData();
-        // 同一 tick 的后续回调只合并，不重复扣 —— AABB 覆盖多格时原版每格调一次。
         if (data.contains(LAST_HURT_TICK_KEY) && data.getLong(LAST_HURT_TICK_KEY) == now) {
             return;
         }
@@ -111,6 +94,6 @@ public class VoidSlashBlock extends Block {
             return;
         }
         data.putLong(LAST_HURT_TICK_KEY, now);
-        living.hurt(source, damageOf(state.getValue(DAMAGE)));
+        living.hurt(source, damageOf(damageLevel));
     }
 }

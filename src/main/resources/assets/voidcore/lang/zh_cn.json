@@ -620,7 +620,7 @@
   "voidcore.tooltip.void_wand.plugin.range.name": "距离插件",
   "voidcore.tooltip.void_wand.plugin.range.desc": "每装 1 颗，斩波多飞 4 格；装满 4 颗飞 16 格。0 颗不能放斩波",
   "voidcore.tooltip.void_wand.plugin.freeze.name": "冻结插件",
-  "voidcore.tooltip.void_wand.plugin.freeze.desc": "让斩波方块冻结实体（最多 1 颗）",
+  "voidcore.tooltip.void_wand.plugin.freeze.desc": "让斩波冻结命中的实体（最多 1 颗）",
   "voidcore.tooltip.void_wand.plugin.damage.name": "伤害插件",
   "voidcore.tooltip.void_wand.plugin.damage.desc": "每装 1 颗，斩波伤害 +4 点/tick；基础 4，封顶 20",
   "voidcore.tooltip.void_wand.plugin.install_hint": "在虚空元件工作台中装入手杖",
