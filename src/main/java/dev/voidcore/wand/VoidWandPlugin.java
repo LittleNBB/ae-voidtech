@@ -12,7 +12,7 @@ import net.minecraft.world.item.ItemStack;
  * <p>三种各自管自己的上限，不设总上限：</p>
  * <ul>
  *   <li>{@link #RANGE} —— 射程。装 1/2/3/4 个，斩波飞 4/8/12/16 格。<b>0 个不能放斩波。</b></li>
- *   <li>{@link #FREEZE} —— 开关式，装 1 个就让斩波方块冻结实体。</li>
+ *   <li>{@link #FREEZE} —— 开关式，装 1 个就让斩波冻结实体。</li>
  *   <li>{@link #DAMAGE} —— 每级 +4 点/tick，基础 4，封顶 20（与侵蚀领域同高），
  *       所以 4 个就封顶。</li>
  * </ul>

@@ -653,7 +653,7 @@
   "voidcore.tooltip.void_wand.plugin.range.name": "Range Plugin",
   "voidcore.tooltip.void_wand.plugin.range.desc": "Each one extends the slash by 4 blocks; 4 of them reach 16. With none the slash cannot be fired",
   "voidcore.tooltip.void_wand.plugin.freeze.name": "Freeze Plugin",
-  "voidcore.tooltip.void_wand.plugin.freeze.desc": "Makes slash blocks freeze entities (max 1)",
+  "voidcore.tooltip.void_wand.plugin.freeze.desc": "Makes the slash freeze entities it hits (max 1)",
   "voidcore.tooltip.void_wand.plugin.damage.name": "Damage Plugin",
   "voidcore.tooltip.void_wand.plugin.damage.desc": "Each one adds 4 damage per tick; base 4, capped at 20",
   "voidcore.tooltip.void_wand.plugin.install_hint": "Install into a Void Wand at a Void Component Workbench",

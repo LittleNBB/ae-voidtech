@@ -83,6 +83,7 @@ public final class VoidCore {
         // 三个包共用一个处理器 —— 它们的服务端前置校验完全相同，
         // 抄三遍就是三份会各自漂移的校验（详见 QueueOpsHandler 类注释）。
         modEventBus.addListener(dev.voidcore.upgrade.net.QueueOpsHandler::registerPayloads);
+        modEventBus.addListener(dev.voidcore.wand.VoidSlashNetwork::registerPayloads);
 
         // 同步的「发送时机」全部收敛在 UpgradeTreeSyncSender 里，这里只做挂载：
         // 玩家登录 → 发当前已发布快照；发布成功 → 由 publish 内部广播。
