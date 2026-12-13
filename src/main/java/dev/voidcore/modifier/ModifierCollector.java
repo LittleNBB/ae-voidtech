@@ -400,7 +400,7 @@ public final class ModifierCollector {
                 //   单次吞吐量 = (throughput.base + Σ batch_bonus) × (1 + Σ batch_ratio)
                 //   吞噬间隔   = 20t × Π interval_remaining
                 // 这两个值在收集层算好，CoreMath 只认「单次量」与「间隔」两个标量。
-                batchOf(params, merged),
+                batchOf(merged),
                 intervalOf(merged),
                 // ---- 输出：六个因子，全部来自 FactorMerger ----
                 merged.get(FactorRegistry.OUTPUT_BASE_AE),
@@ -435,8 +435,7 @@ public final class ModifierCollector {
      *
      * <p><b>夹取</b>：结果为负一律归 0（损坏数据不该让核心倒吐物品）。</p>
      */
-    private static double batchOf(VoidCoreConfig.Params params,
-                                  FactorMerger.Result merged) {
+    public static double batchOf(FactorMerger.Result merged) {
         double base = merged.get(FactorRegistry.THROUGHPUT_BASE);
         double bonus = merged.get(FactorRegistry.THROUGHPUT_BATCH_BONUS);
         double ratio = merged.get(FactorRegistry.THROUGHPUT_BATCH_RATIO);
@@ -458,7 +457,7 @@ public final class ModifierCollector {
      * 时代 / 模块若要改它，将来加一个 {@code throughput.base_interval} 因子，
      * 而不是让节点直接写绝对 tick 数 —— 那会让「比例」与「绝对值」两个真相并存。</p>
      */
-    private static double intervalOf(FactorMerger.Result merged) {
+    public static double intervalOf(FactorMerger.Result merged) {
         double remaining = merged.get(FactorRegistry.THROUGHPUT_INTERVAL_REMAINING);
         // 先夹 remaining 到正数（损坏数据不该产生 0 或负间隔），再乘基础间隔，最后夹 >= 1。
         double safeRemaining = Math.max(1.0E-6D, remaining);

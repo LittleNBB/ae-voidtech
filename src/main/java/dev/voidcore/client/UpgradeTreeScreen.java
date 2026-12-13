@@ -12,14 +12,19 @@ import java.util.Set;
 import org.jetbrains.annotations.Nullable;
 
 import dev.voidcore.VoidCore;
+import dev.voidcore.VoidCoreConfig;
+import dev.voidcore.logic.CrystalReturn;
 import dev.voidcore.menu.CoreStatus;
 import dev.voidcore.menu.UpgradeTreeMenu;
+import dev.voidcore.modifier.ModifierCollector;
+import dev.voidcore.structure.FormationState;
 import dev.voidcore.structure.StructureConstruction;
 import dev.voidcore.upgrade.UpgradeNode;
 import dev.voidcore.upgrade.client.ClientQueueState;
 import dev.voidcore.upgrade.client.ClientTreeState;
 import dev.voidcore.upgrade.client.TreeNodeState;
 import dev.voidcore.upgrade.client.TreeNodeState.NodeState;
+import dev.voidcore.upgrade.client.UpgradeEffectPreview;
 import dev.voidcore.upgrade.layout.BuiltInTreeLayout;
 import dev.voidcore.upgrade.layout.TreeLayout;
 import dev.voidcore.upgrade.layout.TreeLayoutCache;
@@ -784,6 +789,9 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
             }
         }
         if (this.treeVisible() && inInspector(mouseX, mouseY) && button == MOUSE_LEFT) {
+            if (this.inspector.toggleAt(mouseX, mouseY)) {
+                return true;
+            }
             String prerequisite = this.inspector.linkAt(mouseX, mouseY);
             if (prerequisite != null) {
                 locateNode(prerequisite);
@@ -1268,14 +1276,12 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
                 if (compactInspector() || sideInspector()) {
                     NodeView view = selectedNode();
                     UpgradeNode node = view == null ? null : view.node();
-                    NodeState state = node == null ? null : stateOf(node);
                     UpgradeNodeDetails.Detail details = node == null ? null
-                            : UpgradeNodeDetails.describe(node, state, approximateEra(), isQueued(node),
-                                    this::levelOfSlotOf, this::nodeById);
+                            : UpgradeNodeDetails.describe(node, approximateEra(), this::levelOfSlotOf, this::nodeById);
                     int inspectorLeft = sideInspector() ? viewRight() + VIEW_PAD : left;
                     this.inspector.render(g, this.font, inspectorLeft, top, bodyRight(), bottom,
                             compactInspector(), node != null && roomForActions(),
-                            node, state, details, mouseX, mouseY);
+                            node, details, mouseX, mouseY, this::previewEffect);
                 }
             }
         }
@@ -1286,6 +1292,17 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
                     queue.items(), queue.action(), queue.pauseReason(), queue.limit(),
                     queue.autoResearchPaused(), mouseX, mouseY);
         }
+    }
+
+    private UpgradeEffectPreview previewEffect(UpgradeNode node, String factor) {
+        CoreStatus status = this.menu.getCoreStatus();
+        var modules = ModifierCollector.moduleContributions(
+                FormationState.fromId(status.sphere().stateId()) == FormationState.FORMED,
+                FormationState.fromId(status.ring().stateId()) == FormationState.FORMED,
+                CoreStatusPanel.weavingRingActive(status),
+                CrystalReturn.weavingBonusRatio(status.weavingInvested(), status.weavingTarget(),
+                        VoidCoreConfig.weavingContactBonus()));
+        return UpgradeEffectPreview.compare(node, factor, this.appliedNodes, this::levelOfSlotOf, modules);
     }
 
     @Nullable
