@@ -1,6 +1,7 @@
 package dev.voidcore.armor.portal;
 
 import dev.voidcore.VoidCore;
+import dev.voidcore.VoidCoreConfig;
 import dev.voidcore.armor.net.VoidArmorNetHandler;
 import dev.voidcore.armor.VoidArmorItem;
 import dev.voidcore.armor.VoidArmorModule;
@@ -62,6 +63,8 @@ import net.minecraft.world.phys.Vec3;
  *   <li>速度按入口到出口的视线旋转变换后保留 —— 只有位移没有速度会让「冲进去」变成「停在门口」；</li>
  *   <li>视角切成出口朝向，玩家出来就面向门外，而不是背对着墙。</li>
  * </ol>
+ *
+ * <p>两端各自只允许从外侧穿入，出门落在对端的外侧。</p>
  */
 public final class VoidPortalService {
 
@@ -73,9 +76,6 @@ public final class VoidPortalService {
 
     /** 出口从命中面往外的退让距离（格），保证不嵌在方块里。 */
     private static final double EXIT_SURFACE_OFFSET = 0.55D;
-
-    /** 准星射线的最远距离（格）。超出就不生成出口 —— 相当于「太远了打不到」。 */
-    private static final double MAX_AIM_DISTANCE = 32.0D;
 
     /** 出口落点必须能站人时用的碰撞盒宽度/高度（略小于玩家，避免贴墙误判）。 */
     private static final double CLEARANCE_WIDTH = 0.55D;
@@ -171,8 +171,11 @@ public final class VoidPortalService {
         }
 
         // ② 出口：服务端自己打一条射线，绝不用客户端给的坐标。
+        int maxDistance = VoidCoreConfig.PORTAL_MAX_DISTANCE.getAsInt();
         Vec3 eye = player.getEyePosition();
-        Vec3 end = eye.add(player.getLookAngle().scale(MAX_AIM_DISTANCE));
+        // 距离上限按两扇门的底点计算；射线从眼睛出发，命中面到出口底点最多还差一格。
+        double rayLength = maxDistance + eye.distanceTo(entryBase) + 1.0D;
+        Vec3 end = eye.add(look.scale(rayLength));
         BlockHitResult hit = level.clip(new ClipContext(eye, end,
                 ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
         if (hit.getType() != HitResult.Type.BLOCK) {
@@ -185,7 +188,7 @@ public final class VoidPortalService {
             return false;
         }
 
-        // 出口朝向 = 射线来的反方向（门面朝着玩家这一侧），这样玩家从出口出来是「面向外」。
+        // 两端的 yaw 都指向内侧。
         float exitYaw = player.getYRot() + 180.0F;
 
         VoidPortalPair candidate = new VoidPortalPair(
@@ -198,9 +201,9 @@ public final class VoidPortalService {
 
         // ③ 距离与重叠校验：太远传不过去，太近会在两端之间弹。
         double sep = candidate.separationSqr();
-        if (!VoidPortalRules.withinPairRange(sep)) {
+        if (!VoidPortalRules.withinPairRange(sep, maxDistance)) {
             player.displayClientMessage(Component.translatable("voidcore.msg.armor.portal.too_far",
-                    String.valueOf((int) VoidPortalRules.MAX_PAIR_DISTANCE)), true);
+                    maxDistance), true);
             return false;
         }
         if (!VoidPortalRules.separatedEnough(sep)) {
@@ -435,9 +438,7 @@ public final class VoidPortalService {
     // =========================================================================
 
     /**
-     * 每玩家每 tick 的维护入口（由 {@code VoidArmorEvents} 在 {@code PlayerTickEvent.Post} 调）。
-     *
-     * <p>放在 Post 而不是 Pre：穿门要判「玩家<b>走进去之后</b>」的位置。</p>
+     * 按连续两次服务端位置采样检查到期和穿门。
      */
     public static void tickPlayer(ServerPlayer player) {
         if (player == null) {
@@ -468,13 +469,13 @@ public final class VoidPortalService {
             return;
         }
 
-        // ④ 冷却：刚穿完的那一下不许立刻再穿，否则两端互踩会来回弹。
         VoidArmorRuntime.PlayerState state = VoidArmorRuntime.of(player);
-        if (!VoidPortalRules.canTriggerAgain(now, state.lastPortalTriggerTick())) {
+        Vec3 current = player.position();
+        Vec3 previous = state.samplePortalPosition(pair, current, now);
+        if (previous == null || !VoidPortalRules.canTriggerAgain(now, state.lastPortalTriggerTick())) {
             return;
         }
-
-        Boolean entryIsA = pair.entryAt(player.position());
+        Boolean entryIsA = pair.passageAt(previous, current);
         if (entryIsA == null) {
             return;
         }
@@ -488,9 +489,11 @@ public final class VoidPortalService {
         ServerLevel level = player.serverLevel();
 
         Vec3 velocity = player.getDeltaMovement();
-        int entrySide = VoidPortalRules.sideSign(from.point(), from.yaw(),
-                player.getX(), player.getZ(), velocity.x, velocity.z);
-        Vec3 destination = to.exitPosition(EXIT_SURFACE_OFFSET * entrySide);
+        Vec3 destination = to.exitPosition(-EXIT_SURFACE_OFFSET);
+        // 对着墙开出来的门可能只留半格空间。退回靠门的外侧落点，仍从同一面出门。
+        if (!isStandableAt(level, player, destination)) {
+            destination = to.exitPosition(-0.1D);
+        }
         if (!isStandableAt(level, player, destination)) {
             // 出口此刻被方块占了（别人放了方块 / 地形变了）：不传送，只提示，并把门拆掉由玩家重开。
             player.displayClientMessage(Component.translatable("voidcore.msg.armor.portal.exit_blocked"), true);
@@ -500,8 +503,6 @@ public final class VoidPortalService {
         }
 
         // 速度保留：按两端朝向差旋转水平分量。只搬位置的话「冲进去」会变成「停在门口」。
-        // 穿过平面时朝向与平移动量都翻到出口的外侧。两侧进入共享同一旋转，
-        // 入口侧符号只决定出口落在目标门的哪一侧。
         double rotationYaw = to.yaw() - from.yaw() + 180.0D;
         double[] rotatedHorizontal = VoidPortalRules.rotateHorizontal(velocity.x, velocity.z, rotationYaw);
         Vec3 rotated = new Vec3(

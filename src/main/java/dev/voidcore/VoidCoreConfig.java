@@ -1,5 +1,6 @@
 package dev.voidcore;
 
+import dev.voidcore.logic.VoidPortalRules;
 import java.util.function.Consumer;
 
 import net.neoforged.neoforge.common.ModConfigSpec;
@@ -110,6 +111,8 @@ public final class VoidCoreConfig {
     // ---- link ----------------------------------------------------------------------------
     private static ModConfigSpec.DoubleValue LINK_MAX_DISTANCE;
 
+    public static final ModConfigSpec.IntValue PORTAL_MAX_DISTANCE;
+
     // ---- 开关（不是数值参数，不进 Params）--------------------------------------------------
     public static final ModConfigSpec.BooleanValue LINK_CROSS_DIMENSION;
     public static final ModConfigSpec.BooleanValue DEBUG_LOG_ENERGY_PER_SECOND;
@@ -117,6 +120,12 @@ public final class VoidCoreConfig {
     public static final ModConfigSpec SPEC;
 
     static {
+        BUILDER.comment("Void portals.").push("portal");
+        PORTAL_MAX_DISTANCE = BUILDER.comment("Maximum distance in blocks between the two ends of a portal opened with the crosshair.")
+                .translation("voidcore.configuration.portal.maxDistance")
+                .defineInRange("maxDistance", VoidPortalRules.DEFAULT_MAX_PAIR_DISTANCE, 2, 512);
+        BUILDER.pop();
+
         BUILDER.comment("Contact / generation curve.").push("generation");
         BUILDER.comment("Fallback output at contact = 0, in AE/t.", "Default: 1.0");
         BASE_AE_PER_TICK = BUILDER.defineInRange("baseAePerTick", 1.0D, 0.0D, 10000.0D);

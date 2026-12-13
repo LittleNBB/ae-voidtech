@@ -1,12 +1,14 @@
 package dev.voidcore.armor.state;
 
 import dev.voidcore.armor.VoidArmorModule;
+import dev.voidcore.armor.portal.VoidPortalPair;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import javax.annotation.Nullable;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * 虚空装甲的<b>运行时状态</b>（不落盘，纯内存）。
@@ -65,6 +67,9 @@ public final class VoidArmorRuntime {
         private boolean phaseWanted = true;
         private boolean phaseEngaged;
         private long lastPortalTriggerTick = -1L;
+        @Nullable private VoidPortalPair sampledPair;
+        @Nullable private Vec3 lastPortalPosition;
+        private long sampleTick = Long.MIN_VALUE;
 
         private PlayerState(UUID playerId) {
             this.playerId = playerId;
@@ -128,7 +133,17 @@ public final class VoidArmorRuntime {
             this.phaseEngaged = engaged;
         }
 
-        /** 上次穿门时刻（{@code -1} 表示从未触发）。 */
+        /** 只连接同一门对上连续两 tick 的采样。换门、换维度或模块停用后从当前位置重新开始。 */
+        @Nullable
+        public Vec3 samplePortalPosition(VoidPortalPair pair, Vec3 position, long tick) {
+            Vec3 previous = sampledPair == pair && tick == sampleTick + 1 ? lastPortalPosition : null;
+            sampledPair = pair;
+            lastPortalPosition = position;
+            sampleTick = tick;
+            return previous;
+        }
+
+        /** 上次穿门的时刻，-1 表示从未触发。 */
         public long lastPortalTriggerTick() {
             return this.lastPortalTriggerTick;
         }
@@ -145,6 +160,9 @@ public final class VoidArmorRuntime {
             this.phaseWanted = true;
             this.phaseEngaged = false;
             this.lastPortalTriggerTick = -1L;
+            this.sampledPair = null;
+            this.lastPortalPosition = null;
+            this.sampleTick = Long.MIN_VALUE;
         }
 
         @Override

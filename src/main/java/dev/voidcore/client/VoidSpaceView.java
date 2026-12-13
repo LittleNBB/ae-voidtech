@@ -12,6 +12,7 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RenderHighlightEvent;
 import net.neoforged.neoforge.client.event.ViewportEvent;
 
 /**
@@ -61,6 +62,14 @@ public final class VoidSpaceView {
     private static boolean paleMist;
 
     private VoidSpaceView() {
+    }
+
+    @SubscribeEvent
+    public static void hideSelectionOutline(RenderHighlightEvent.Block event) {
+        ClientLevel level = Minecraft.getInstance().level;
+        if (level != null && level.getBlockState(event.getTarget().getBlockPos()).is(ModBlocks.VOID_SPACE.get())) {
+            event.setCanceled(true);
+        }
     }
 
     /**

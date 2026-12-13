@@ -70,8 +70,8 @@ public record VoidPortalPair(
          * 与地面重叠，原版会把「嵌进方块」的玩家往上顶一格，表现为落地抖一下。</p>
          */
         public Vec3 exitPosition(double forwardOffset) {
-            Vec3 dir = forward();
-            return new Vec3(this.x + dir.x * forwardOffset, this.y + 0.1D, this.z + dir.z * forwardOffset);
+            var exit = VoidPortalRules.exitPoint(point(), yaw, forwardOffset);
+            return new Vec3(exit.x(), exit.y(), exit.z());
         }
 
         public CompoundTag save() {
@@ -106,6 +106,16 @@ public record VoidPortalPair(
     public boolean insideEitherSide(Vec3 position) {
         return VoidPortalRules.insideTrigger(this.a.point(), position.x, position.y, position.z)
                 || VoidPortalRules.insideTrigger(this.b.point(), position.x, position.y, position.z);
+    }
+
+    /** 返回沿本地轨迹正向穿过的门端。 */
+    @Nullable
+    public Boolean passageAt(Vec3 previous, Vec3 current) {
+        var start = new VoidPortalRules.Point(previous.x, previous.y, previous.z);
+        var end = new VoidPortalRules.Point(current.x, current.y, current.z);
+        if (VoidPortalRules.crossesEntrance(a.point(), a.yaw(), start, end)) return true;
+        if (VoidPortalRules.crossesEntrance(b.point(), b.yaw(), start, end)) return false;
+        return null;
     }
 
     /** 玩家站在 A 端返回 {@code true}，站在 B 端返回 {@code false}；都不在返回 {@code null}。 */

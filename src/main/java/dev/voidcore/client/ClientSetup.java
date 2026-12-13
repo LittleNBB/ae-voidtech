@@ -11,12 +11,16 @@ import net.minecraft.server.packs.repository.PackSource;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent;
 import net.neoforged.neoforge.client.event.ModelEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
-import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent;
+import net.neoforged.neoforge.client.event.RegisterShadersEvent;
+import net.neoforged.neoforge.client.gui.ConfigurationScreen;
+import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.event.AddPackFindersEvent;
 
 /**
@@ -31,6 +35,12 @@ import net.neoforged.neoforge.event.AddPackFindersEvent;
 public final class ClientSetup {
 
     private ClientSetup() {
+    }
+
+    @SubscribeEvent
+    public static void onRegisterShaders(RegisterShadersEvent event) throws java.io.IOException {
+        VoidPortalSurface.registerShader(event);
+        VoidSpaceRimRenderer.registerShader(event);
     }
 
     @SubscribeEvent
@@ -61,11 +71,6 @@ public final class ClientSetup {
                 ModItems.VOID_ARMOR_CHESTPLATE.get(),
                 ModItems.VOID_ARMOR_LEGGINGS.get(),
                 ModItems.VOID_ARMOR_BOOTS.get());
-    }
-
-    @SubscribeEvent
-    public static void onRegisterAdditionalModels(ModelEvent.RegisterAdditional event) {
-        event.register(VoidSpaceModel.RIM_MODEL);
     }
 
     @SubscribeEvent
@@ -114,6 +119,8 @@ public final class ClientSetup {
      */
     @SubscribeEvent
     public static void onClientSetup(net.neoforged.fml.event.lifecycle.FMLClientSetupEvent event) {
+        ModList.get().getModContainerById(VoidCore.MODID).orElseThrow()
+                .registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
         event.enqueueWork(() -> {
             net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getInstance();
             com.mojang.blaze3d.pipeline.RenderTarget mainTarget = minecraft.getMainRenderTarget();

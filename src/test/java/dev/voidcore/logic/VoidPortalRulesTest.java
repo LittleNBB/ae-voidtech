@@ -77,35 +77,31 @@ class VoidPortalRulesTest {
         @Test
         @DisplayName("零距离不成对（自己穿自己会死循环）")
         void zeroDistanceRejected() {
-            assertFalse(VoidPortalRules.withinPairRange(0.0D));
+            assertFalse(VoidPortalRules.withinPairRange(0.0D, VoidPortalRules.DEFAULT_MAX_PAIR_DISTANCE));
         }
 
         @Test
         @DisplayName("刚好到上限仍在范围内")
         void exactlyMaxAccepted() {
-            assertTrue(VoidPortalRules.withinPairRange(
-                    VoidPortalRules.MAX_PAIR_DISTANCE * VoidPortalRules.MAX_PAIR_DISTANCE));
+            assertEquals(128, VoidPortalRules.DEFAULT_MAX_PAIR_DISTANCE);
+            assertTrue(VoidPortalRules.withinPairRange(128.0D * 128.0D, VoidPortalRules.DEFAULT_MAX_PAIR_DISTANCE));
         }
 
         @Test
         @DisplayName("超过上限一点点就不成对")
         void slightlyOverMaxRejected() {
-            double over = VoidPortalRules.MAX_PAIR_DISTANCE * VoidPortalRules.MAX_PAIR_DISTANCE + 0.01D;
-            assertFalse(VoidPortalRules.withinPairRange(over));
+            double over = Math.nextUp(128.0D * 128.0D);
+            assertFalse(VoidPortalRules.withinPairRange(over, VoidPortalRules.DEFAULT_MAX_PAIR_DISTANCE));
         }
 
         @Test
-        @DisplayName("蹲+记录路径的上限比准星路径宽，且两者互不干扰")
-        void anchorRangeIsWiderThanAimRange() {
-            // 记录路径的上限必须更宽，否则「视野之外布置门」这个用途不成立。
-            assertTrue(VoidPortalRules.MAX_ANCHOR_PAIR_DISTANCE > VoidPortalRules.MAX_PAIR_DISTANCE,
-                    "记录路径上限必须大于准星路径上限");
-
-            // 取一个「准星路径拒绝、记录路径接受」的距离，证明两条判定确实分开。
-            double between = VoidPortalRules.MAX_PAIR_DISTANCE * VoidPortalRules.MAX_PAIR_DISTANCE
-                    + 100.0D;
-            assertFalse(VoidPortalRules.withinPairRange(between), "准星路径应拒绝这个距离");
-            assertTrue(VoidPortalRules.withinAnchorPairRange(between), "记录路径应接受这个距离");
+        @DisplayName("准星范围可调小或调大，锚点门独立判定")
+        void configuredRangeIsIndependentOfAnchors() {
+            assertTrue(VoidPortalRules.withinPairRange(64.0D * 64.0D, 64));
+            assertFalse(VoidPortalRules.withinPairRange(65.0D * 65.0D, 64));
+            assertTrue(VoidPortalRules.withinAnchorPairRange(65.0D * 65.0D));
+            assertTrue(VoidPortalRules.withinPairRange(400.0D * 400.0D, 400));
+            assertFalse(VoidPortalRules.withinAnchorPairRange(400.0D * 400.0D));
         }
 
         @Test

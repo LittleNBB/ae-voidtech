@@ -48,7 +48,7 @@ public record VoidPortalActionPayload(Action action) implements CustomPacketPayl
         /**
          * 蹲下按 V：记录<b>脚下</b>为一个待用端点；已有两个记录点时则用它们架门。
          *
-         * <p>需求背景：普通 CREATE 要求出口在准星视野内（射线最多 32 格），
+         * <p>需求背景：普通 CREATE 要求出口在准星视野内，
          * 因此「想在视野之外布置门」做不到。蹲下按 V 分两次记录两个落点，
          * 就能在任意两处之间架门（上限见 {@code VoidPortalRules.MAX_ANCHOR_PAIR_DISTANCE}）。</p>
          *

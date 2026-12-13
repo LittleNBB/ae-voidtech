@@ -21,6 +21,8 @@ package dev.voidcore.logic;
  *       {@link #REENTRY_COOLDOWN_TICKS} 用一个 1 秒的静默期把「来回弹跳」压住。</li>
  * </ul>
  *
+ * <p>两端保存的 yaw 都朝里。外侧（A、D）的有符号距离为负，只有向内穿过门面的轨迹才能传送。</p>
+ *
  * <h2>为什么触发盒是轴对齐的、不带 yaw</h2>
  * <p>门有朝向，但触发盒<b>故意</b>按世界轴对齐：把玩家从触发盒里漏出去（旋转盒的角点在浮点下
  * 容易算漏）比触发盒略微偏大要难受得多 —— 偏大只是「站得稍远也能进门」，漏判却是「明明站在门口
@@ -29,15 +31,13 @@ package dev.voidcore.logic;
  */
 public final class VoidPortalRules {
 
-    /** 两端最大间距（格）。超过这个距离选择器不把两个门配成一对，避免跨半个地图乱连。 */
-    public static final double MAX_PAIR_DISTANCE = 64.0D;
+    /** 普通准星开门的默认最大间距（格）。 */
+    public static final int DEFAULT_MAX_PAIR_DISTANCE = 128;
 
     /**
      * 用「蹲下按 V 记录两点」方式架门时的最大间距（格）。
      *
-     * <p>比 {@link #MAX_PAIR_DISTANCE} 宽得多，因为这条路径的目的就是<b>在视野之外布置门</b>：
-     * 玩家先在一处记录、走到很远的地方再记录，两地之间才架门。若沿用 48/64 格上限，
-     * 这个功能的核心用途（跨远距离）就不成立了。</p>
+     * <p>记录点允许在视野之外，单独使用锚点距离。</p>
      *
      * <p>为什么不是「无上限」：门对触发时会做传送，两端若相距数万格，服务端要同时
      * 加载两处的区块，成本不可控。256 格既覆盖了「视野之外」，也不至于让
@@ -74,6 +74,9 @@ public final class VoidPortalRules {
 
     /** 触发盒下沿相对门底的下沉量（格）：脚踩在门底平面时不能算「在下界之外」。 */
     private static final double TRIGGER_LOWER_MARGIN = 0.1D;
+
+    /** 门洞高度（格）。 */
+    public static final double APERTURE_HEIGHT = 2.2D;
 
     /** 出口点的上抬量（格）：贴着地面生成容易被判定成卡方块，抬一点直接站住。 */
     private static final double EXIT_LIFT = 0.1D;
@@ -135,25 +138,21 @@ public final class VoidPortalRules {
     }
 
     /**
-     * 是否在配对允许的间距范围内：{@code 0 < d² <= MAX_PAIR_DISTANCE²}。
+     * 是否在给定的两端间距上限内：{@code 0 < d² <= maxDistance²}。
      *
      * <p><b>下界是开区间</b>：{@code d² == 0} 表示两个门在同一坐标，
      * 那是「自己穿自己」的死循环源头，必须拒绝（与 {@link #separatedEnough} 一起构成双保险）。</p>
      */
-    public static boolean withinPairRange(double distanceSqr) {
-        return distanceSqr > 0.0D && distanceSqr <= MAX_PAIR_DISTANCE * MAX_PAIR_DISTANCE;
+    public static boolean withinPairRange(double distanceSqr, double maxDistance) {
+        return maxDistance > 0.0D && distanceSqr > 0.0D && distanceSqr <= maxDistance * maxDistance;
     }
 
     /**
      * 「蹲下按 V 记录两点」路径的间距判定：{@code 0 < d² <= MAX_ANCHOR_PAIR_DISTANCE²}。
      *
-     * <p>与 {@link #withinPairRange} 并列而不是替换：两条路径的意图不同，
-     * 准星开门要求两端都在视野内（短），记录开门允许跨越视野（长）。
-     * 合成一个带阈值参数的方法会让调用方必须显式传常量，反而容易传错。</p>
      */
     public static boolean withinAnchorPairRange(double distanceSqr) {
-        return distanceSqr > 0.0D
-                && distanceSqr <= MAX_ANCHOR_PAIR_DISTANCE * MAX_ANCHOR_PAIR_DISTANCE;
+        return withinPairRange(distanceSqr, MAX_ANCHOR_PAIR_DISTANCE);
     }
 
     /** 两端是否离得够远：{@code d² >= MIN_PAIR_SEPARATION²}（等于边界算通过）。 */
@@ -264,6 +263,31 @@ public final class VoidPortalRules {
         double cos = Math.cos(radians);
         double sin = Math.sin(radians);
         return new double[] {x * cos - z * sin, x * sin + z * cos};
+    }
+
+    private static double planeDistance(Point door, double[] inward, double x, double z) {
+        return (x - door.x()) * inward[0] + (z - door.z()) * inward[1];
+    }
+
+    /** A、D 是朝外的正面，B、C 和门平面本身显示虚空。 */
+    public static boolean isEntranceSide(Point door, double yaw, double x, double z) {
+        return planeDistance(door, forward(yaw), x, z) < 0;
+    }
+
+    /** 用两个服务端位置采样求轨迹与门面的交点，短步和一 tick 跨过整扇门使用同一判据。 */
+    public static boolean crossesEntrance(Point door, double yaw, Point previous, Point current) {
+        double[] inward = forward(yaw);
+        double before = planeDistance(door, inward, previous.x(), previous.z());
+        double after = planeDistance(door, inward, current.x(), current.z());
+        if (before >= 0 || after < 0) {
+            return false;
+        }
+        double t = -before / (after - before);
+        double dx = previous.x() - door.x() + t * (current.x() - previous.x());
+        double dz = previous.z() - door.z() + t * (current.z() - previous.z());
+        double height = previous.y() - door.y() + t * (current.y() - previous.y());
+        double lateral = dx * inward[1] - dz * inward[0];
+        return Math.abs(lateral) <= TRIGGER_HALF_WIDTH && height >= -TRIGGER_LOWER_MARGIN && height <= TRIGGER_HEIGHT;
     }
 
     /**
