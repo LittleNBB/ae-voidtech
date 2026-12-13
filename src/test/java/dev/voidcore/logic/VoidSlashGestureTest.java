@@ -100,6 +100,85 @@ class VoidSlashGestureTest {
     }
 
     @Test
+    void returningAfterAPauseKeepsTheCutAtTheMidpointThroughRelease() {
+        var gesture = new VoidSlashGesture(-20, 0);
+        gesture.update(20, 0, 1);
+        var midpoint = gesture.aim();
+        gesture.update(20, 0, 3);
+        gesture.update(12, 0, 4);
+        assertEquals(midpoint, gesture.aim());
+        gesture.update(4, 0, 5);
+        assertEquals(midpoint, gesture.aim());
+        gesture.finish(0, 0, 6);
+        assertEquals(0, gesture.aim().yaw(), EPSILON);
+        assertEquals(midpoint.angle(), gesture.aim().angle(), EPSILON);
+    }
+
+    @Test
+    void beginsReturningTowardTheMidpointWithoutMovingTheCut() {
+        var gesture = new VoidSlashGesture(-20, 0);
+        gesture.update(20, 0, 1);
+        var midpoint = gesture.aim();
+        gesture.update(10, 0, 2);
+        assertEquals(midpoint, gesture.aim());
+        gesture.update(1, 0, 3);
+        assertEquals(midpoint, gesture.aim());
+        gesture.finish(0, 0, 3);
+        assertEquals(0, gesture.aim().yaw(), EPSILON);
+        assertEquals(midpoint.angle(), gesture.aim().angle(), EPSILON);
+    }
+
+    @Test
+    void sameTickReturnKeepsTheOriginalVerticalCutEvenInsideTheTapThreshold() {
+        var gesture = new VoidSlashGesture(12, -4);
+        gesture.update(12, 4, 0);
+        var midpoint = gesture.aim();
+        gesture.update(12, 2, 0);
+        assertEquals(midpoint, gesture.aim());
+        gesture.finish(12, 0, 0);
+        assertFalse(gesture.isTap(0));
+        assertEquals(0, gesture.aim().pitch(), EPSILON);
+        assertEquals(-90, gesture.aim().angle(), EPSILON);
+    }
+
+    @Test
+    void diagonalReturnHandsAimToTheCrosshairAtTheThreeDimensionalMidpoint() {
+        var gesture = new VoidSlashGesture(-30, -20);
+        gesture.update(30, -60, 1);
+        var midpoint = gesture.aim();
+        gesture.update(8, -51, 2);
+        assertEquals(midpoint, gesture.aim());
+        gesture.update(midpoint.yaw(), midpoint.pitch(), 3);
+        assertEquals(midpoint, gesture.aim());
+        gesture.finish(4, -50, 4);
+        assertEquals(new VoidSlashGesture.Aim(4, -50, midpoint.angle()), gesture.aim());
+    }
+
+    @Test
+    void fastReturnAcrossTheMidpointAndYawWrapKeepsTheOriginalAngle() {
+        var gesture = new VoidSlashGesture(164, 0);
+        gesture.update(-156, 0, 1);
+        assertEquals(-176, gesture.aim().yaw(), EPSILON);
+        gesture.update(-175, 0, 2);
+        assertEquals(-176, gesture.aim().yaw(), EPSILON);
+        gesture.finish(-176, 0, 3);
+        assertEquals(-176, gesture.aim().yaw(), EPSILON);
+        assertEquals(0, gesture.aim().pitch(), EPSILON);
+        assertEquals(0, gesture.aim().angle(), EPSILON);
+    }
+
+    @Test
+    void returningWithinMouseToleranceAllowsFineTuningBackTowardTheEnd() {
+        var gesture = new VoidSlashGesture(23, 0);
+        gesture.update(-23, 0, 1);
+        gesture.update(-0.2F, 0, 2);
+        gesture.finish(-0.2F, 0.1F, 3);
+        assertEquals(-0.2, gesture.aim().yaw(), EPSILON);
+        assertEquals(0.1, gesture.aim().pitch(), EPSILON);
+        assertEquals(180, Math.abs(gesture.aim().angle()), EPSILON);
+    }
+
+    @Test
     void waitingBeforeFirstMovementDoesNotLockTheStartPoint() {
         var gesture = new VoidSlashGesture(1, 0);
         gesture.update(1, 0, 30);
