@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "layer": 10,
+  "layer": 30,
   "kind": "numeric",
   "role": "branch",
   "pacing": "numeric_progression",

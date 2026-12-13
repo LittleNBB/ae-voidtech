@@ -1,28 +1,28 @@
 {
   "schema_version": 1,
-  "layer": 6,
+  "layer": 17,
   "kind": "numeric",
-  "role": "mainline",
+  "role": "sub_branch",
   "pacing": "numeric_progression",
   "category": "throughput",
   "enabled": true,
-  "note": "虚空回响 2：保底发电 +8.64",
+  "note": "载荷共振",
   "effects": [
     {
-      "factor": "voidcore:output.base_ae",
+      "factor": "voidcore:throughput.batch_bonus",
       "op": "add",
-      "value": 8.64
+      "value": 19.175295857988147
     }
   ],
   "costs": [
     {
-      "tag": "c:ingots/netherite",
-      "count": 9
+      "tag": "c:gems/diamond",
+      "count": 38
     }
   ],
   "prerequisites": {
     "all": [
-      "voidb2_1"
+      "thr_6"
     ],
     "any": [],
     "groups": []

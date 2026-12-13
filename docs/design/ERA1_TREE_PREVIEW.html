@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>时代Ⅰ天赋树草案</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #202729;
+      --muted: #667276;
+      --line: #d4dcda;
+      --paper: #f6f8f7;
+      --feed: #167a70;
+      --milestone: #a47a17;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 14px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    header {
+      display: flex;
+      align-items: end;
+      justify-content: space-between;
+      gap: 24px;
+      padding: 18px 24px 14px;
+      border-bottom: 1px solid var(--line);
+      background: #fff;
+    }
+    h1 { margin: 0; font-size: 22px; font-weight: 650; }
+    header p { margin: 3px 0 0; color: var(--muted); }
+    .summary { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 24px;
+      border-bottom: 1px solid var(--line);
+      background: #fff;
+    }
+    input, select, button {
+      min-height: 34px;
+      padding: 5px 9px;
+      border: 1px solid #aebbb7;
+      border-radius: 4px;
+      background: #fff;
+      color: var(--ink);
+      font: inherit;
+    }
+    input { width: min(280px, 100%); }
+    button { cursor: pointer; }
+    button:hover, select:hover, input:focus { border-color: #55746e; }
+    .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-left: auto; color: var(--muted); }
+    .legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .swatch { width: 10px; height: 10px; border-radius: 50%; display: inline-block; background: #167a70; }
+    .swatch.square { border-radius: 2px; background: #9b477e; }
+    .targets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 22px;
+      padding: 10px 24px;
+      border-bottom: 1px solid var(--line);
+      background: #f0f4f2;
+      font-variant-numeric: tabular-nums;
+    }
+    .targets span { color: var(--muted); }
+    .targets strong { display: block; color: var(--ink); font-weight: 650; }
+    main { display: grid; grid-template-columns: minmax(0, 1fr) 310px; min-height: calc(100vh - 130px); }
+    .tree-wrap { min-width: 0; overflow: auto; border-right: 1px solid var(--line); }
+    svg { display: block; width: 1400px; height: 2220px; background: #fbfcfb; }
+    aside { position: sticky; top: 0; align-self: start; max-height: calc(100vh - 24px); overflow: auto; padding: 20px 18px; }
+    aside h2 { margin: 0 0 4px; font-size: 17px; }
+    aside h3 { margin: 16px 0 4px; color: var(--muted); font-size: 12px; font-weight: 650; text-transform: uppercase; }
+    aside p { margin: 0; }
+    .detail-id, .detail-effect { color: var(--muted); overflow-wrap: anywhere; }
+    .detail-block { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+    .node-count { margin-top: 8px; font-variant-numeric: tabular-nums; }
+    .layer-label { fill: #667276; font-size: 12px; text-anchor: end; }
+    .layer-rule { stroke: #e5eae8; stroke-width: 1; stroke-dasharray: 3 8; }
+    .edge { fill: none; stroke: #aebbb7; stroke-width: 1.2; opacity: .72; }
+    .edge.is-related { stroke: #283c3a; stroke-width: 2.4; opacity: 1; }
+    .milestone-line { stroke: var(--milestone); stroke-width: 1.5; stroke-dasharray: 5 5; }
+    .milestone-label { fill: #77570d; font-size: 12px; }
+    .node { cursor: pointer; stroke: #fff; stroke-width: 2; transition: opacity .12s ease; }
+    .node.numeric { r: 17px; fill: var(--feed); }
+    .node.system { fill: var(--feed); stroke: #382536; stroke-width: 2; }
+    .node.dim { opacity: .16; }
+    .node.selected { stroke: #202729; stroke-width: 3.2; }
+    .node.related { stroke: #202729; stroke-width: 2.4; }
+    .node-label { fill: #374245; font-size: 10px; text-anchor: middle; pointer-events: none; }
+    .node-label.key { fill: #172120; font-size: 12px; font-weight: 700; }
+    .gate-badge { fill: #fff6db; stroke: var(--milestone); stroke-width: 1; }
+    .gate-text { fill: #77570d; font-size: 8px; font-weight: 700; text-anchor: middle; }
+    @media (max-width: 900px) {
+      header { align-items: start; flex-direction: column; gap: 4px; }
+      .legend { width: 100%; margin-left: 0; }
+      main { grid-template-columns: minmax(0, 1fr); }
+      .tree-wrap { border-right: 0; border-bottom: 1px solid var(--line); }
+      aside { position: static; max-height: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>初探时代</h1>
+      <p>从微弱回响，到第一次理解虚空 · 190个节点 · 材料与数值待游玩校准。说明栏和25%标记仅供评审，未加入游戏树。</p>
+    </div>
+    <div class="summary" id="summary"></div>
+  </header>
+  <section class="toolbar" aria-label="树图筛选">
+    <input id="search" type="search" placeholder="搜索节点或效果" aria-label="搜索节点">
+    <button id="zoomOut" type="button" title="缩小树图">−</button>
+    <button id="zoomIn" type="button" title="放大树图">+</button>
+    <div class="legend" aria-hidden="true">
+      <span><i class="swatch"></i>数值研究</span>
+      <span><i class="swatch square"></i>机制解锁</span>
+    </div>
+  </section>
+  <section class="targets" aria-label="阶段数值目标">
+    <div><span>开局 · 1当量/t</span><strong>约1,000 FE/t</strong></div>
+    <div><span>25% · 64当量/t</span><strong>约60,000 FE/t</strong></div>
+    <div><span>时代Ⅰ后段 · 40%</span><strong>约1,000,000 FE/t</strong></div>
+    <div><span>时代Ⅱ入口 · 45%</span><strong>约4,400,000 FE/t</strong></div>
+    <div><span>首座巨构运行 · 50%</span><strong>约10,000,000 FE/t</strong></div>
+  </section>
+  <main>
+    <div class="tree-wrap" id="treeWrap">
+      <svg id="tree" viewBox="0 0 1400 2220" role="img" aria-label="从底部虚空核心向上分岔的时代Ⅰ节点树">
+        <g id="layers"></g>
+        <g id="milestones"></g>
+        <g id="edges"></g>
+        <g id="nodes"></g>
+      </svg>
+    </div>
+    <aside aria-live="polite">
+      <div class="detail-block">
+        <h2 id="name">选择一个节点</h2>
+        <p class="detail-id" id="meta">节点详情会显示在这里</p>
+      </div>
+      <h3>效果职责</h3>
+      <p class="detail-effect" id="effect">树图仅为内容与布局草案，具体贡献值按阶段预算校准。</p>
+      <h3>直接前置</h3>
+      <p id="parents">选择节点以查看其直接前置。</p>
+      <h3>设计备注</h3>
+      <p id="notice">层级边只向上。普通支路允许提前结束，关键收束在L25。</p>
+      <p class="node-count" id="visibleCount"></p>
+    </aside>
+  </main>
+  <script>
+    (() => {
+      const counts = [1, 3, 6, 10, 11, 10, 9, 8, 7, 8, 9, 10, 11, 10, 9, 8, 7, 8, 9, 8, 7, 6, 5, 4, 4, 3, 1];
+      const layerNames = [
+        '共同起点', '初始响应', '基础测量', '观测与自动化', '供给拓展', '通道协同',
+        '稳定供料', '相位实验', '联系塑形', '首个里程碑后', '吞噬扩展', '能流校准',
+        '联系保持', '结构自稳', '批次编织', '效率提升', '复杂通道', '输出汇合',
+        '异常诊断', '高密度吞噬', '多路校准', '能力收束', '跨域验证', '末端汇合',
+        '时代准备', '关键前置', '时代入口'
+      ];
+      const catalogs = {
+        throughput: [
+          '边界物量抽样', '脉冲样本比对', '载荷整序', '批次扩容', '吞噬节律', '入口扩展', '脉冲复位', '批次回波同步',
+          '喉道整形', '比例标定', '密度校准', '交替摄入', '液柱分流', '液态缓冲', '流道复用', '双路调度',
+          '残量补流', '潮汐闸控', '间隔收束', '相位错开', '持续吞纳', '吞吐整流', '入口稳压', '回流抑制',
+          '快速脉冲', '交错批次', '流量重排', '脉冲压缩', '高密度填充', '通道谐振', '前馈供料', '批次叠合',
+          '缓冲释料', '喉道拓宽', '液面追随', '载荷共振', '连续摄入', '吞纳回授', '节拍同步', '通量编织',
+          '串行消隙', '密集节律', '余量借流', '边缘吞纳', '供料整形', '双脉冲推进', '相邻批次衔接', '入口压差调谐',
+          '末段流量校正', '转段吞吐复核', '稳定输送校准', '终端吞吐整流'
+        ],
+        contact: [
+          '接触观测', '惯性衰减辨识', '锚点稳定校验', '相位残差缓存', '回波筛噪', '界面追踪', '驻留校准', '迟滞补偿',
+          '隔断识别', '相位锁定', '波形积分', '幅度规整', '联系共振', '稳定框架', '异常前兆筛查', '断供记忆',
+          '长尾回响', '接触重建', '波前标定', '空间回授', '漂移修正', '频谱筛选', '联系迟滞', '边界回读',
+          '干涉抵消', '回声缓存', '脉冲识别', '稳态窗口', '结构自稳', '异常复核', '阈值观测', '界面复测',
+          '多相观测', '相干积累', '虚空边缘测量', '联系增益', '扩散抑制', '接触缓释', '断供缓冲', '偏移抵消',
+          '回波稳定', '相位保持', '边界自校准', '损耗侦测', '接触窗口', '联系放大', '残响追踪', '回响积分',
+          '干扰隔离', '末端告警', '持续耦合', '稳相滤波', '界面补偿', '跨相界面复核', '联系终态标定', '衰减曲线校正'
+        ],
+        power: [
+          '能流谱线采样', '虚空基准', '界面转化', '冷态取能', '余能回收', '基数增幅', '定向导出', '低损变换',
+          '现实侧耦合', '虚空汇聚', '输出整流', '常量偏置', '保底校准', '功率基准', '转换精炼', '能流稳压',
+          '倍率同步', '功率叠层', '输出放大', '基数复核', '能谱整形', '电能导出', '能量回授', '线性增幅',
+          '基础项加固', '输出共鸣', '双相转化', '共振放大', '汇能组网', '边界提取', '传输校准', '转换闭环',
+          '高密度能流', '全域耦合', '连续能转', '终端输出', '分层转换', '虚空压差', '终端能流复核', '出力终端整流'
+        ],
+        system: []
+      };
+      const effectProfiles = {
+        throughput: [
+          '增加单次吞噬批次，扩大每次处理的当量。',
+          '提高批次比例，在基准批次上增加额外吞吐。',
+          '缩短吞噬间隔，提高稳定供料时的长期吞吐。',
+          '为每次脉冲扩展可容纳的物质额度。',
+          '按基础批次比例提升单次吞纳量。',
+          '压缩相邻吞噬脉冲之间的空档。',
+          '提高批次加值，不改变物质当量折算。',
+          '扩大主批次之外的附加吞纳幅度。',
+          '稳定调度节拍，减少处理间隔。'
+        ],
+        contact: [
+          '提高联系度对应的发电增益，不直接增加联系度。',
+          '让已建立的联系更有效地转化为输出，不额外生成联系。',
+          '增强稳定联系下的能流耦合，不能替代持续供料。',
+          '放大联系曲线带来的输出贡献，不改变联系目标值。',
+          '提升虚空联系向现实输出的传递效率，不直接抬高联系度。',
+          '增加联系稳定时的输出收益，不把联系度作为消耗品。'
+        ],
+        power: [
+          '提高虚空能获取基数。',
+          '提高虚空能向现实电能的转换效率。',
+          '提高整体线性输出倍率。',
+          '提高不依赖联系度的基础输出。',
+          '扩展进入转换阶段前的虚空能基准。',
+          '减少虚空能转为现实能量时的损耗。',
+          '在既有输出项上增加线性放大。',
+          '加强断供时仍保留的独立输出项。',
+          '扩大可被现实侧转换的能流规模。',
+          '提升稳定转换后的有效电能比例。',
+          '让多个输出来源共同获得线性增益。',
+          '提高与联系曲线无关的保底发电。'
+        ],
+        system: []
+      };
+      const specials = {
+        '1:0': { id: 'ingest_response', track: 'throughput', name: '吞噬响应', effect: '开始测量核心单次吞噬量与处理节律。', parents: ['root'] },
+        '1:1': { id: 'contact_observation', track: 'contact', name: '联系观测', effect: '建立联系度与输入波动的基础观测。', parents: ['root'] },
+        '1:2': { id: 'energy_mapping', track: 'power', name: '能流测绘', effect: '测量虚空能基数与现实侧转化效率。', parents: ['root'] },
+        '2:0': { id: 'particle_counting', track: 'throughput', name: '颗粒计量', effect: '校准单次物品吞噬量。', parents: [0] },
+        '2:1': { id: 'sample_grouping', track: 'throughput', name: '样本编组', effect: '建立稳定样本序列，为自动化供料研究提供基础。', parents: [0] },
+        '2:2': { id: 'phase_mapping', track: 'contact', name: '相位描图', effect: '观测联系增长与供料脉冲之间的相位关系。', parents: [1] },
+        '2:3': { id: 'contact_inertia', track: 'contact', name: '联系惯性', effect: '改善断供初期的联系衰减阶段。', parents: [1] },
+        '2:4': { id: 'void_baseline_1', track: 'power', name: '虚空能基准 I', effect: '提高虚空能获取基数。', parents: [2] },
+        '2:5': { id: 'conversion_refine_1', track: 'power', name: '转换精炼 I', effect: '提高虚空能向现实电能的转换效率。', parents: [2] },
+        '3:0': { id: 'batch_calibration', track: 'throughput', name: '批次校准', effect: '增加单次吞噬批次。', parents: [0, 1] },
+        '3:1': { id: 'interval_calibration', track: 'throughput', name: '吞噬节律校准', effect: '缩短处理间隔。', parents: [0] },
+        '3:2': { id: 'contact_sampling', track: 'contact', name: '联系采样', effect: '改进对持续输入和短时脉冲的联系观测。', parents: [2] },
+        '3:3': { id: 'outage_observation', track: 'contact', name: '断供观测', effect: '测量停止供料后联系开始衰减的时点。', parents: [3] },
+        '3:4': { id: 'linear_output_1', track: 'power', name: '线性输出 I', effect: '提高整体线性输出倍率。', parents: [4] },
+        '3:5': { id: 'conversion_refine_2', track: 'power', name: '转换精炼 II', effect: '进一步提高转换效率。', parents: [5] },
+        '3:6': { id: 'auto_research', track: 'system', name: '自动研究', effect: '解锁自动排队；研究目标仍由玩家指定。', parents: [2, 1] },
+        '3:7': { id: 'ae_extract', track: 'system', name: 'ME主动抽取', effect: '解锁从ME网络主动抽取物品。', parents: [0, 1] },
+        '3:8': { id: 'batch_ratio_1', track: 'throughput', name: '批次比例 I', effect: '提高单次吞噬的批次比例。', parents: [0] },
+        '3:9': { id: 'base_power_1', track: 'power', name: '保底供能 I', effect: '提高与联系度无关的基础输出。', parents: [4, 5] },
+        '4:0': { id: 'fluid_input', track: 'system', name: '流体灌注', effect: '解锁流体输入。时代Ⅰ只扩展到流体。', parents: [7] },
+        '4:1': { id: 'batch_expansion_1', track: 'throughput', name: '批次扩容 I', effect: '增加单次吞噬批次。', parents: [0] },
+        '4:2': { id: 'batch_ratio_2', track: 'throughput', name: '批次比例 II', effect: '提高单次吞噬的批次比例。', parents: [8] },
+        '4:3': { id: 'interval_compression_1', track: 'throughput', name: '间隔收束 I', effect: '进一步缩短吞噬间隔。', parents: [1] },
+        '4:4': { id: 'contact_coupling_1', track: 'contact', name: '接触耦合 I', effect: '提高联系度对应的输出增益，不直接增加联系度。', parents: [2] },
+        '4:5': { id: 'feed_stability_1', track: 'contact', name: '供料稳态 I', effect: '减少输入波动对联系保持的影响。', parents: [3] },
+        '4:6': { id: 'void_baseline_2', track: 'power', name: '虚空能基准 II', effect: '提高虚空能获取基数。', parents: [4] },
+        '4:7': { id: 'conversion_refine_3', track: 'power', name: '转换精炼 III', effect: '提高现实侧转化效率。', parents: [5] },
+        '4:8': { id: 'linear_output_2', track: 'power', name: '线性输出 II', effect: '提高整体线性输出倍率。', parents: [4] },
+        '4:9': { id: 'idle_borrow', track: 'system', name: '闲置额度借用', effect: '其他输入通道的闲置额度可借用，跨通道折算率为50%，不递归转借。', parents: [0, 1] },
+        '4:10': { id: 'base_power_2', track: 'power', name: '保底供能 II', effect: '提高断供时仍存在的基础输出。', parents: [9] },
+        '5:0': { id: 'fluid_buffer', track: 'system', name: '流体节律缓冲', effect: '提高流体输入节律的稳定性。', parents: [0] },
+        '5:1': { id: 'parallel_intake', track: 'system', name: '自适应并行吞噬', effect: '液态与物品通道可以借用闲置额度；借用部分按50%计入且不可递归转借。', parents: [0, 9] },
+        '5:2': { id: 'batch_resonance_1', track: 'throughput', name: '批次共鸣 I', effect: '增加单次吞噬批次。', parents: [1] },
+        '5:3': { id: 'batch_ratio_3', track: 'throughput', name: '批次比例 III', effect: '提高单次吞噬的批次比例。', parents: [2] },
+        '5:4': { id: 'interval_compression_2', track: 'throughput', name: '间隔收束 II', effect: '进一步缩短吞噬间隔。', parents: [3] },
+        '5:5': { id: 'space_anchor', track: 'contact', name: '空间锚定', effect: '改善分阶段衰减中的空间锚定阶段。', parents: [5] },
+        '5:6': { id: 'phase_echo_1', track: 'contact', name: '相位回波 I', effect: '提高对短时接触脉冲的观测稳定性。', parents: [4, 5] },
+        '5:7': { id: 'void_baseline_3', track: 'power', name: '虚空能基准 III', effect: '提高虚空能获取基数。', parents: [6] },
+        '5:8': { id: 'conversion_refine_4', track: 'power', name: '转换精炼 IV', effect: '进一步提高现实侧转化效率。', parents: [7] },
+        '5:9': { id: 'linear_output_3', track: 'power', name: '线性输出 III', effect: '提高整体线性输出倍率。', parents: [8] },
+        '9:6': { id: 'crystal_sieve_1', track: 'system', name: '晶体偏析', effect: '25%里程碑后开放的结晶处理研究。里程碑按物质消耗量的1%返还虚空结晶；储备由虚空编织环承担。', milestone: true, parents: [1] },
+        '9:2': { id: 'phase_memory', track: 'contact', name: '相位记忆', effect: '改善分阶段衰减中的相位保持阶段。' },
+        '6:2': { id: 'contact_filter_1', track: 'contact', name: '接触滤波 I', effect: '降低短时输入噪声对联系估计的扰动。' },
+        '13:4': { id: 'self_stability', track: 'contact', name: '自稳定结构', effect: '改善分阶段衰减中的结构稳定阶段。' },
+        '18:4': { id: 'anomaly_warning', track: 'contact', name: '异常预警', effect: '改善异常供料时的后段衰减，并提供异常诊断方向。' },
+        '25:0': { id: 'feed_crown', track: 'throughput', name: '吞噬体系定型', effect: '时代Ⅱ必要前置：收束批次、节律、流体输入与并行吞噬路线。', key: true, parents: ['e1_l24_01', 'e1_l24_02'] },
+        '25:1': { id: 'contact_crown', track: 'contact', name: '联系闭环', effect: '时代Ⅱ必要前置：收束联系观测、分阶段衰减与供料稳定路线。', key: true, parents: ['e1_l24_02', 'e1_l24_04'] },
+        '25:2': { id: 'power_crown', track: 'power', name: '虚空能工程', effect: '时代Ⅱ必要前置：收束虚空能基数、转化效率、保底输出与线性增益。', key: true, parents: ['e1_l24_03'] },
+        '26:0': { id: 'era2_entry', track: 'system', name: '巨构时代', effect: '时代Ⅱ入口。研究后解锁首座巨构配方。', key: true, parents: ['feed_crown', 'contact_crown', 'power_crown'] }
+      };
+      const baseFamilies = ['throughput', 'power', 'contact', 'throughput', 'contact', 'power', 'throughput', 'power', 'contact', 'throughput', 'contact'];
+      const trackOffset = { throughput: -12, contact: 14, power: 3, system: 22 };
+      const nodes = [];
+      const catalogIndexByTrack = { throughput: 0, contact: 0, power: 0, system: 0 };
+
+      function planTrack(layer, index) {
+        if (layer === 1) return ['throughput', 'contact', 'power'][index];
+        if (layer === 2) return ['throughput', 'power', 'contact', 'throughput', 'contact', 'power'][index];
+        if (layer === 3) return ['throughput', 'contact', 'power', 'throughput', 'power', 'contact', 'system', 'system', 'power', 'contact'][index];
+        if (layer === 8) return ['throughput', 'contact', 'power', 'contact', 'throughput', 'contact', 'power'][index];
+        if (layer === 23) return ['throughput', 'contact', 'power', 'throughput'][index];
+        if (layer === 24) return ['throughput', 'contact', 'power', 'contact'][index];
+        if (layer === 25) return ['throughput', 'contact', 'power'][index];
+        if (layer === 26) return 'system';
+        if (layer === 4 && (index === 4 || index === 8)) return 'system';
+        if (layer === 9 && index === 6) return 'system';
+        return baseFamilies[(index * 5 + layer * 7) % baseFamilies.length];
+      }
+
+      for (let layer = 1; layer < counts.length; layer++) {
+        for (let index = 0; index < counts[layer]; index++) {
+          const special = specials[`${layer}:${index}`];
+          const track = special?.track ?? planTrack(layer, index);
+          const catalog = catalogs[track];
+          const catalogIndex = catalogIndexByTrack[track];
+          const name = special?.name ?? catalog[catalogIndex];
+          const effect = special?.effect ?? effectProfiles[track][catalogIndex % effectProfiles[track].length];
+          if (!special) catalogIndexByTrack[track]++;
+          const id = special?.id ?? `e1_l${layer}_${String(index + 1).padStart(2, '0')}`;
+          const node = { id, name, layer, track, effect, index, count: counts[layer], key: Boolean(special?.key), milestone: Boolean(special?.milestone), parents: [] };
+          const previous = nodes.filter(candidate => candidate.layer === layer - 1 && candidate.id !== id);
+          if (special?.parents) {
+            node.parents = special.parents.map(parent => typeof parent === 'number' ? previous[parent % previous.length]?.id : parent).filter(Boolean);
+          } else if (layer === 1) {
+            node.parents = ['root'];
+          } else {
+            const compatible = previous.filter(candidate => candidate.track === track);
+            const pool = compatible.length ? compatible : previous;
+            const targetIndex = Math.round(index * Math.max(0, pool.length - 1) / Math.max(1, counts[layer] - 1));
+            node.parents = [pool[targetIndex]?.id ?? previous[0]?.id].filter(Boolean);
+          }
+          node.role = node.key || node.parents.length > 1 ? 'junction' : (index % 4 === 0 ? 'branch' : 'sub_branch');
+          node.x = 700 + (index - (counts[layer] - 1) / 2) * 82 + trackOffset[track] + ((layer % 3) - 1) * 16;
+          node.y = 2170 - layer * 76;
+          nodes.push(node);
+        }
+      }
+      nodes.unshift({ id: 'root', name: '虛空核心', layer: 0, track: 'power', effect: '时代Ⅰ共同起点。', parents: [], role: 'root', x: 700, y: 2170, key: true, milestone: false });
+      const byId = new Map(nodes.map(node => [node.id, node]));
+      for (const node of nodes) node.children = [];
+      for (const node of nodes) for (const parentId of node.parents) byId.get(parentId)?.children.push(node.id);
+
+      const maxLayer = Math.max(...nodes.map(node => node.layer));
+      const baseLayerOrders = Array.from({ length: maxLayer + 1 }, (_, layer) => nodes
+        .filter(node => node.layer === layer)
+        .sort((a, b) => a.x - b.x));
+      const rankMap = layer => new Map(layer.map((node, index) => [node.id, index]));
+      function averageRank(ids, ranks) {
+        let total = 0;
+        let count = 0;
+        for (const id of ids) {
+          const rank = ranks.get(id);
+          if (rank === undefined) continue;
+          total += rank;
+          count++;
+        }
+        return count ? total / count : null;
+      }
+      function stableNoise(value) {
+        let hash = 2166136261;
+        for (const char of value) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+        return ((hash >>> 0) / 4294967295) * 2 - 1;
+      }
+      function countLayerCrossings(upper, lower) {
+        const upperRanks = rankMap(upper);
+        const lowerRanks = rankMap(lower);
+        const edges = [];
+        for (const child of lower) {
+          for (const parentId of child.parents) {
+            if (upperRanks.has(parentId)) edges.push([parentId, child.id, upperRanks.get(parentId), lowerRanks.get(child.id)]);
+          }
+        }
+        let total = 0;
+        for (let first = 0; first < edges.length; first++) {
+          for (let second = first + 1; second < edges.length; second++) {
+            const a = edges[first];
+            const b = edges[second];
+            if (a[0] !== b[0] && a[1] !== b[1] && (a[2] - b[2]) * (a[3] - b[3]) < 0) total++;
+          }
+        }
+        return total;
+      }
+      function countCrossings(order) {
+        return order.slice(0, maxLayer).reduce((total, layer, index) => total + countLayerCrossings(layer, order[index + 1]), 0);
+      }
+      function optimizeLayerOrders(order) {
+        for (let pass = 0; pass < 24; pass++) {
+          for (let layer = 1; layer <= maxLayer; layer++) {
+            const parentRanks = rankMap(order[layer - 1]);
+            const previousRanks = rankMap(order[layer]);
+            order[layer].sort((a, b) => {
+              const aRank = averageRank(a.parents.filter(id => byId.get(id)?.layer === layer - 1), parentRanks) ?? previousRanks.get(a.id);
+              const bRank = averageRank(b.parents.filter(id => byId.get(id)?.layer === layer - 1), parentRanks) ?? previousRanks.get(b.id);
+              return aRank - bRank || previousRanks.get(a.id) - previousRanks.get(b.id);
+            });
+          }
+          for (let layer = maxLayer - 1; layer >= 1; layer--) {
+            const childRanks = rankMap(order[layer + 1]);
+            const previousRanks = rankMap(order[layer]);
+            order[layer].sort((a, b) => {
+              const aRank = averageRank(a.children.filter(id => byId.get(id)?.layer === layer + 1), childRanks) ?? previousRanks.get(a.id);
+              const bRank = averageRank(b.children.filter(id => byId.get(id)?.layer === layer + 1), childRanks) ?? previousRanks.get(b.id);
+              return aRank - bRank || previousRanks.get(a.id) - previousRanks.get(b.id);
+            });
+          }
+        }
+        let improved = true;
+        while (improved) {
+          improved = false;
+          for (let layer = 1; layer < maxLayer; layer++) {
+            for (let index = 0; index + 1 < order[layer].length; index++) {
+              const before = countLayerCrossings(order[layer - 1], order[layer]) + countLayerCrossings(order[layer], order[layer + 1]);
+              [order[layer][index], order[layer][index + 1]] = [order[layer][index + 1], order[layer][index]];
+              const after = countLayerCrossings(order[layer - 1], order[layer]) + countLayerCrossings(order[layer], order[layer + 1]);
+              if (after < before) improved = true;
+              else [order[layer][index], order[layer][index + 1]] = [order[layer][index + 1], order[layer][index]];
+            }
+          }
+        }
+        return countCrossings(order);
+      }
+      let layerOrders = baseLayerOrders;
+      let minimumCrossings = optimizeLayerOrders(layerOrders);
+      for (let seed = 1; seed < 32; seed++) {
+        const candidate = baseLayerOrders.map((layer, index) => {
+          const order = layer.slice();
+          if (index > 0 && index < maxLayer) {
+            order.sort((a, b) => {
+              const difference = stableNoise(`${a.id}:layout:${seed}`) - stableNoise(`${b.id}:layout:${seed}`);
+              return difference || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+            });
+          }
+          return order;
+        });
+        const crossings = optimizeLayerOrders(candidate);
+        if (crossings < minimumCrossings) {
+          minimumCrossings = crossings;
+          layerOrders = candidate;
+        }
+      }
+      let treeDrift = 0;
+      for (let layerIndex = 0; layerIndex < layerOrders.length; layerIndex++) {
+        const layer = layerOrders[layerIndex];
+        treeDrift = Math.max(-48, Math.min(48, treeDrift * 0.7 + stableNoise(`layer:${layerIndex}`) * 24));
+        const gaps = layer.slice(1).map((node, index) => {
+          const previous = layer[index];
+          const sharesParent = node.parents.some(parent => previous.parents.includes(parent));
+          const branchGap = sharesParent ? 0 : 14;
+          const categoryGap = node.track === previous.track ? 0 : 5;
+          const naturalGap = 62 + branchGap + categoryGap + stableNoise(`${previous.id}:${node.id}:gap`) * 5;
+          return previous.key || node.key ? Math.max(112, naturalGap) : naturalGap;
+        });
+        const totalWidth = gaps.reduce((total, gap) => total + gap, 0);
+        const rowOffset = stableNoise(`row:${layerIndex}`) * 12;
+        let cursor = 700 + treeDrift - totalWidth / 2;
+        layer.forEach((node, index) => {
+          if (index > 0) cursor += gaps[index - 1];
+          node.x = node.layer === 0 ? 700 : cursor + stableNoise(`${node.id}:x`) * 7;
+          node.y = node.layer === 0 ? 2170 : 2170 - layerIndex * 76 + rowOffset + stableNoise(`${node.id}:y`) * 5;
+        });
+      }
+
+      const svg = document.getElementById('tree');
+      const edgeLayer = document.getElementById('edges');
+      const nodeLayer = document.getElementById('nodes');
+      const search = document.getElementById('search');
+      const selectedTitle = document.getElementById('name');
+      const selectedMeta = document.getElementById('meta');
+      const selectedEffect = document.getElementById('effect');
+      const selectedParents = document.getElementById('parents');
+      const selectedNotice = document.getElementById('notice');
+      const visibleCount = document.getElementById('visibleCount');
+      let selected = 'root';
+      let zoom = 1;
+
+      function esc(value) {
+        return String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+      }
+      function relatedSet(node) {
+        return new Set([node.id, ...node.parents, ...node.children]);
+      }
+      function updateDetails(node) {
+        selectedTitle.textContent = node.name;
+        selectedMeta.textContent = `${node.id} · L${node.layer} · ${node.role}`;
+        selectedEffect.textContent = node.effect;
+        selectedParents.textContent = node.parents.length ? node.parents.map(id => byId.get(id)?.name ?? id).join('、') : '无（时代根节点）';
+        selectedNotice.textContent = node.milestone
+          ? '该研究应位于25%联系度里程碑之后。当前节点条件系统不能表达联系度阈值，预览仅标示设计关系。'
+          : node.id === 'era2_entry'
+            ? '三个L25前置全部完成后进入时代Ⅱ；更高联系度里程碑奖励不在本稿范围内。'
+            : node.key
+              ? '时代关键节点；此处的拓扑位置用于评审，最终直接前置仍需逐条确认。'
+              : '效果贡献值按该阶段的吞吐与发电预算校准；节点本身不是固定的三列分支。';
+      }
+      function draw() {
+        const query = search.value.trim().toLowerCase();
+        const active = node => !query || `${node.name} ${node.id} ${node.effect}`.toLowerCase().includes(query);
+        const current = byId.get(selected) ?? byId.get('root');
+        const related = relatedSet(current);
+        document.getElementById('layers').innerHTML = counts.map((count, layer) => {
+          const y = 2170 - layer * 76;
+          return `<line class="layer-rule" x1="80" y1="${y}" x2="1320" y2="${y}"/><text class="layer-label" x="66" y="${y - 20}">L${layer} · ${layerNames[layer]}</text>`;
+        }).join('');
+        const markerY = (2170 - 8 * 76 + 2170 - 9 * 76) / 2;
+        document.getElementById('milestones').innerHTML = `<line class="milestone-line" x1="92" y1="${markerY}" x2="1315" y2="${markerY}"/><text class="milestone-label" x="102" y="${markerY - 7}">25%里程碑 · 按物质消耗量返还1%虚空结晶</text>`;
+        edgeLayer.innerHTML = nodes.flatMap(node => node.parents.map(parentId => {
+          const parent = byId.get(parentId);
+          if (!parent) return '';
+          const mid = (parent.y + node.y) / 2;
+          return `<path class="edge ${related.has(node.id) && related.has(parentId) ? 'is-related' : ''}" d="M ${parent.x} ${parent.y - 15} C ${parent.x} ${mid}, ${node.x} ${mid}, ${node.x} ${node.y + 17}"/>`;
+        })).join('');
+        nodeLayer.innerHTML = nodes.map(node => {
+          const isActive = active(node);
+          const classes = `node ${node.role === 'root' || node.track === 'system' ? 'system' : 'numeric'} ${!isActive ? 'dim' : ''} ${selected === node.id ? 'selected' : ''} ${related.has(node.id) ? 'related' : ''}`;
+          const shape = node.role === 'root' || node.track === 'system'
+            ? `<rect x="${node.x - 15}" y="${node.y - 15}" width="30" height="30" rx="2" class="${classes}" data-id="${esc(node.id)}"/>`
+            : `<circle cx="${node.x}" cy="${node.y}" r="17" class="${classes}" data-id="${esc(node.id)}"/>`;
+          const labelClass = node.key ? 'node-label key' : 'node-label';
+          const label = node.key || node.layer <= 2 ? `<text class="${labelClass}" x="${node.x}" y="${node.y + 34}">${esc(node.name)}</text>` : '';
+          const badge = node.milestone ? `<rect class="gate-badge" x="${node.x + 10}" y="${node.y - 28}" width="28" height="15" rx="2"/><text class="gate-text" x="${node.x + 24}" y="${node.y - 17}">25%后</text>` : '';
+          return `<g class="node-group" data-id="${esc(node.id)}">${shape}${label}${badge}<title>${esc(node.name)} · ${esc(node.effect)}</title></g>`;
+        }).join('');
+        for (const group of nodeLayer.querySelectorAll('.node-group')) group.addEventListener('click', () => {
+          selected = group.dataset.id;
+          updateDetails(byId.get(selected));
+          draw();
+        });
+        const era1Count = nodes.filter(node => node.layer > 0 && node.layer < 26).length;
+        document.getElementById('summary').textContent = `时代Ⅰ ${era1Count} 节点 · 27层 · 非对称汇合`;
+        visibleCount.textContent = `${nodes.filter(active).length} / ${nodes.length} 个节点匹配`;
+      }
+
+      document.getElementById('summary').textContent = '';
+      document.getElementById('zoomIn').addEventListener('click', () => { zoom = Math.min(1.5, zoom + 0.1); svg.style.width = `${1400 * zoom}px`; svg.style.height = `${2220 * zoom}px`; });
+      document.getElementById('zoomOut').addEventListener('click', () => { zoom = Math.max(0.65, zoom - 0.1); svg.style.width = `${1400 * zoom}px`; svg.style.height = `${2220 * zoom}px`; });
+      search.addEventListener('input', draw);
+      updateDetails(byId.get(selected));
+      draw();
+    })();
+  </script>
+</body>
+</html>

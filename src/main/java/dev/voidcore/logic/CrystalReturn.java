@@ -3,8 +3,8 @@ package dev.voidcore.logic;
 /** 虚空结晶返还与编织进度的整数记账。余数以百分之一颗结晶为单位跨批次累计。 */
 public final class CrystalReturn {
 
-    /** 实际联系度首次达到 10% 时永久解锁。 */
-    public static final double UNLOCK_CONTACT = 0.1D;
+    /** 实际联系度首次达到 25% 时永久解锁。 */
+    public static final double UNLOCK_CONTACT = 0.25D;
 
     /** 未形成<b>物质转换环</b>时的返还率（百分比整数）。 */
     public static final int PERCENT_NORMAL = 1;

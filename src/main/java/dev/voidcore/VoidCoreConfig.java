@@ -158,13 +158,11 @@ public final class VoidCoreConfig {
         BUILDER.pop();
 
         BUILDER.comment("Contact target curve (logarithmic input mapping).").push("contact");
-        BUILDER.comment("Reference throughput, in items per tick, at which C_target reaches C_max.",
-                "This is the throughput axis' scale: feed below it and contact is partial.",
-                "TEST VALUE (64/t = 1280 items/s). Real numbers are still undecided.");
+        BUILDER.comment("Reference throughput, in items per tick. At 64/t the target contact is 25%.",
+                "The target follows ln(1 + kQ) / (4 ln(1 + kQ_reference)).");
         CONTACT_Q_REFERENCE = BUILDER.defineInRange("qReference", 64.0D, 1.0E-6D, 1.0E9D);
-        BUILDER.comment("How sharply the logarithmic curve bends. Larger = closer to a hard",
-                "threshold. TEST VALUE. Real balance is still undecided.");
-        CONTACT_LOG_BEND = BUILDER.defineInRange("logBend", 10.0D, 1.0E-6D, 1.0E6D);
+        BUILDER.comment("Logarithmic curve scale. The default 1.0 gives 4.15% target contact at 1/t.");
+        CONTACT_LOG_BEND = BUILDER.defineInRange("logBend", 1.0D, 1.0E-6D, 1.0E6D);
         BUILDER.comment("Upper bound of contact from the input mapping alone.",
                 "The era cap (C_cap) is applied on top of this elsewhere.");
         CONTACT_MAX = BUILDER.defineInRange("contactMax", 1.0D, 0.0D, 1.0D);
@@ -376,7 +374,7 @@ public final class VoidCoreConfig {
 
             // ---- contact -----------------------------------------------------------------
             public double contactQReference = 64.0D;
-            public double contactLogBend = 10.0D;
+            public double contactLogBend = 1.0D;
             public double contactMax = 1.0D;
             public double contactRiseMinPerTick = 0.005D;
             public int contactRiseTicksMax = 200;

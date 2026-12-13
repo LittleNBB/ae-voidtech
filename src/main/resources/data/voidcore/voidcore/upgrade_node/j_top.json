@@ -1,34 +1,28 @@
 {
   "schema_version": 1,
-  "layer": 7,
+  "layer": 19,
   "kind": "numeric",
-  "role": "junction",
+  "role": "sub_branch",
   "pacing": "numeric_progression",
-  "category": "convenience",
+  "category": "throughput",
   "enabled": true,
-  "note": "联系回响与吞吐回响合流：同时获得多种加成",
+  "note": "串行消隙",
   "effects": [
     {
-      "factor": "voidcore:output.contact_bonus",
+      "factor": "voidcore:throughput.batch_bonus",
       "op": "add",
-      "value": 0.29
-    },
-    {
-      "factor": "voidcore:throughput.batch_ratio",
-      "op": "add",
-      "value": 0.116
+      "value": 19.17529585798809
     }
   ],
   "costs": [
     {
-      "tag": "c:blocks/iron",
-      "count": 20
+      "tag": "c:gems/diamond",
+      "count": 42
     }
   ],
   "prerequisites": {
     "all": [
-      "conb2_2",
-      "thrb2_2"
+      "fastbr_3"
     ],
     "any": [],
     "groups": []

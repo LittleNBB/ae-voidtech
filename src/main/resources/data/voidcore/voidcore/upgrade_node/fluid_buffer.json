@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "layer": 5,
+  "kind": "system",
+  "role": "branch",
+  "pacing": "minor_unlock",
+  "category": "convenience",
+  "enabled": true,
+  "note": "流体节律缓冲",
+  "effects": [],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 14
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "fluid_input"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

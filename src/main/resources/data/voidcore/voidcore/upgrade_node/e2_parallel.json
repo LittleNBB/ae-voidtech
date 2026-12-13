@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "layer": 11,
+  "layer": 31,
   "kind": "system",
   "role": "junction",
   "pacing": "major_mechanism",

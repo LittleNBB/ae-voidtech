@@ -1,23 +1,23 @@
 {
   "schema_version": 1,
-  "layer": 6,
+  "layer": 9,
   "kind": "numeric",
-  "role": "branch",
+  "role": "sub_branch",
   "pacing": "numeric_progression",
   "category": "contact",
   "enabled": true,
-  "note": "联系扩容 3：联系上限 +1.0",
+  "note": "隔断识别",
   "effects": [
     {
-      "factor": "voidcore:contact.cap_bonus",
+      "factor": "voidcore:output.contact_bonus",
       "op": "add",
-      "value": 1.0
+      "value": 0.03125
     }
   ],
   "costs": [
     {
-      "tag": "c:gems/quartz",
-      "count": 20
+      "tag": "c:gems/diamond",
+      "count": 22
     }
   ],
   "prerequisites": {

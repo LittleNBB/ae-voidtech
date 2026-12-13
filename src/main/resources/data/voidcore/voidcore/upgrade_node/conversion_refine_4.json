@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 5,
+  "kind": "numeric",
+  "role": "branch",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "转换精炼 IV",
+  "effects": [
+    {
+      "factor": "voidcore:output.multiplier_bonus",
+      "op": "add",
+      "value": 0.16670000000000001
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 14
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "conversion_refine_3"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

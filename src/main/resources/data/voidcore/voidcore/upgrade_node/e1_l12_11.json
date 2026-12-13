@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 12,
+  "kind": "numeric",
+  "role": "sub_branch",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "倍率同步",
+  "effects": [
+    {
+      "factor": "voidcore:output.efficiency",
+      "op": "add",
+      "value": 0.07692307692307693
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 28
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "e1_l11_09"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

@@ -1,28 +1,28 @@
 {
   "schema_version": 1,
-  "layer": 5,
+  "layer": 8,
   "kind": "numeric",
-  "role": "mainline",
+  "role": "sub_branch",
   "pacing": "numeric_progression",
   "category": "contact",
   "enabled": true,
-  "note": "联系扩容 2：联系度 +0.27",
+  "note": "界面追踪",
   "effects": [
     {
       "factor": "voidcore:output.contact_bonus",
       "op": "add",
-      "value": 0.27
+      "value": 0.058823529411764705
     }
   ],
   "costs": [
     {
-      "tag": "c:gems/quartz",
-      "count": 15
+      "tag": "c:gems/diamond",
+      "count": 20
     }
   ],
   "prerequisites": {
     "all": [
-      "capbr_1"
+      "con_3"
     ],
     "any": [],
     "groups": []

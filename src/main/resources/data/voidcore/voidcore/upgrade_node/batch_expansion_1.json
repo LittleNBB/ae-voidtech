@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 4,
+  "kind": "numeric",
+  "role": "sub_branch",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "批次扩容 I",
+  "effects": [
+    {
+      "factor": "voidcore:throughput.interval_remaining",
+      "op": "multiply_raw",
+      "value": 0.68
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 12
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "batch_calibration"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

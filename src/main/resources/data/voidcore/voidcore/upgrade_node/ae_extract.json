@@ -6,16 +6,18 @@
   "pacing": "major_mechanism",
   "category": "convenience",
   "enabled": true,
-  "note": "虚空抽取：解锁从 ME 网络主动抽取，改变核心的供给方式（机制节点）",
+  "note": "ME主动抽取",
+  "effects": [],
   "costs": [
     {
       "tag": "c:gems/diamond",
-      "count": 40
+      "count": 10
     }
   ],
   "prerequisites": {
     "all": [
-      "thr_2"
+      "particle_counting",
+      "sample_grouping"
     ],
     "any": [],
     "groups": []

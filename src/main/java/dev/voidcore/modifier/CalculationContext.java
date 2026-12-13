@@ -189,7 +189,7 @@ public record CalculationContext(
      * <p><b>P_base 是加性首项</b>，不受联系度、{@code M_C}、η、{@code M_o} 影响
      * （ADR-F4）。{@code C=0} 时 {@code F=0}，本方法返回恰好 {@code P_base}。</p>
      *
-     * <p><b>C=1 且全部默认</b>：{@code 1 + 256·1·1·1·1 = 257}。这是公式定义直接推出的
+     * <p><b>C=1 且全部默认</b>：{@code 1 + 36864·1·1·1·1 = 36865}。这是公式定义直接推出的
      * 结果，不是 off-by-one（用户 2026-11-29 明确要求不改 V_max=255、不删 P_base）。</p>
      */
     public double aePerTick(double contact) {

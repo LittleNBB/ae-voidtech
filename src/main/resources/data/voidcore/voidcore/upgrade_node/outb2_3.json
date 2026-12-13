@@ -1,28 +1,28 @@
 {
   "schema_version": 1,
-  "layer": 7,
+  "layer": 20,
   "kind": "numeric",
   "role": "branch",
   "pacing": "numeric_progression",
   "category": "throughput",
   "enabled": true,
-  "note": "输出共振 3：输出倍率 +0.29",
+  "note": "余量借流",
   "effects": [
     {
-      "factor": "voidcore:output.multiplier_bonus",
+      "factor": "voidcore:throughput.batch_bonus",
       "op": "add",
-      "value": 0.29
+      "value": 38.35059171597641
     }
   ],
   "costs": [
     {
       "tag": "c:gems/diamond",
-      "count": 8
+      "count": 44
     }
   ],
   "prerequisites": {
     "all": [
-      "outb2_2"
+      "j_top"
     ],
     "any": [],
     "groups": []

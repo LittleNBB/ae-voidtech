@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 23,
+  "kind": "numeric",
+  "role": "sub_branch",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "转段吞吐复核",
+  "effects": [
+    {
+      "factor": "voidcore:throughput.batch_bonus",
+      "op": "add",
+      "value": 37.626995645863644
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 50
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "voidb2_3"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

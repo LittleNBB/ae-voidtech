@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 4,
+  "kind": "numeric",
+  "role": "sub_branch",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "保底供能 II",
+  "effects": [
+    {
+      "factor": "voidcore:output.efficiency",
+      "op": "add",
+      "value": 0.045454545454545456
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 12
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "base_power_1"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

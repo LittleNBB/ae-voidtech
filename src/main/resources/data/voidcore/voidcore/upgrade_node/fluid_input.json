@@ -6,11 +6,12 @@
   "pacing": "minor_unlock",
   "category": "convenience",
   "enabled": true,
-  "note": "流体灌注：解锁流体输入，资源类型扩展（机制节点）",
+  "note": "流体灌注",
+  "effects": [],
   "costs": [
     {
       "tag": "c:gems/diamond",
-      "count": 24
+      "count": 12
     }
   ],
   "prerequisites": {

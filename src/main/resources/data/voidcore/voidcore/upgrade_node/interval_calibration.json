@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 3,
+  "kind": "numeric",
+  "role": "sub_branch",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "吞噬节律校准",
+  "effects": [
+    {
+      "factor": "voidcore:throughput.interval_remaining",
+      "op": "multiply_raw",
+      "value": 0.68
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 10
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "particle_counting"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

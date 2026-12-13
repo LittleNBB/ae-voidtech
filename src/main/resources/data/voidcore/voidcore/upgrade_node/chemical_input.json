@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
-  "layer": 5,
+  "layer": 27,
   "kind": "system",
   "role": "branch",
   "pacing": "minor_unlock",
   "category": "convenience",
   "enabled": true,
-  "note": "化学侵蚀：解锁化学品输入（机制节点）",
+  "note": "化学侵蚀：时代Ⅱ解锁化学品输入",
   "costs": [
     {
       "tag": "c:gems/diamond",
@@ -15,10 +15,10 @@
   ],
   "prerequisites": {
     "all": [
-      "fluid_input"
+      "era2_entry"
     ],
     "any": [],
     "groups": []
   },
-  "era": 1
+  "era": 2
 }

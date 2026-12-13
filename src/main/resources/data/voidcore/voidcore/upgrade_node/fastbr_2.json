@@ -1,28 +1,28 @@
 {
   "schema_version": 1,
-  "layer": 6,
+  "layer": 15,
   "kind": "numeric",
-  "role": "mainline",
+  "role": "branch",
   "pacing": "numeric_progression",
   "category": "throughput",
   "enabled": true,
-  "note": "急速吞噬 2：批次 +21.6",
+  "note": "脉冲压缩",
   "effects": [
     {
-      "factor": "voidcore:throughput.batch_bonus",
+      "factor": "voidcore:throughput.batch_ratio",
       "op": "add",
-      "value": 21.6
+      "value": 0.02
     }
   ],
   "costs": [
     {
-      "tag": "c:dusts/redstone",
-      "count": 18
+      "tag": "c:gems/diamond",
+      "count": 34
     }
   ],
   "prerequisites": {
     "all": [
-      "fastbr_1"
+      "void_5"
     ],
     "any": [],
     "groups": []

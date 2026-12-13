@@ -1,23 +1,23 @@
 {
   "schema_version": 1,
-  "layer": 4,
+  "layer": 10,
   "kind": "numeric",
-  "role": "mainline",
+  "role": "sub_branch",
   "pacing": "numeric_progression",
   "category": "throughput",
   "enabled": true,
-  "note": "保底强化 1：保底发电 +8.0",
+  "note": "交替摄入",
   "effects": [
     {
-      "factor": "voidcore:output.base_ae",
+      "factor": "voidcore:throughput.batch_bonus",
       "op": "add",
-      "value": 8.0
+      "value": 45.6875
     }
   ],
   "costs": [
     {
-      "tag": "c:ingots/netherite",
-      "count": 6
+      "tag": "c:gems/diamond",
+      "count": 24
     }
   ],
   "prerequisites": {

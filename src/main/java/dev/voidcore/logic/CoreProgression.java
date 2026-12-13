@@ -25,7 +25,7 @@ import java.util.Map;
  * <p>所有 {@code withXxx} 都返回新实例，不就地改。BE 因此可以用
  * {@code settled != prog} 判断「本 tick 有没有账目变化」，而不必自己逐字段比。</p>
  *
- * @param unlocked           结晶返还是否已永久解锁（首次实际联系度 ≥ 10% 后为 {@code true}，永不回落）
+ * @param unlocked           结晶返还是否已永久解锁（新进度在首次实际联系度 ≥ 25% 后置真，永不回落）
  * @param residueHundredths  「百分之一颗」的余数，恒在 {@code [0, 99]}
  * @param pendingCrystals    已发出但还没进 ME / 还没被玩家领取的结晶数，恒 {@code >= 0}
  * @param weavingInvested    已投入虚境编织环的结晶数，恒 {@code >= 0}
@@ -65,7 +65,7 @@ public record CoreProgression(boolean unlocked,
      * <p><b>{@code unlocked} 只做单调化，不再判一次</b>：调用方（BE）已经用
      * {@code CrystalReturn.unlockedAt(...)} 判过本 tick 的解锁，并把结论体现在
      * {@code returnPercent} 上（未解锁时它恒为 0）。若这里再判一遍，就会出现两处真相 ——
-     * 而两处判定迟早会在「刚好等于 10%」的边界上分叉。所以这里只保证
+     * 而两处判定迟早会在里程碑边界上分叉。所以这里只保证
      * 「已解锁的不会因为这次 returnPercent 为 0 而回落」。</p>
      *
      * <p><b>余数只在这里推进</b>：不要再另写一份浮点累计。返还是整数账，
@@ -129,7 +129,7 @@ public record CoreProgression(boolean unlocked,
      *
      * <p>「缺键」是正常情况，不是错误：老存档根本没有 {@code progression} 键，
      * 掉落恢复时物品上也可能只带了其中一部分。所以这里绝不抛 —— 缺什么就当成默认值，
-     * 由 BE 那边再补「老档的 10% 引导」。{@code null} 等同空 map。</p>
+     * 缺键时按未解锁处理；已有存档里的解锁位会照常保留。{@code null} 等同空 map。</p>
      */
     public static CoreProgression fromMap(Map<String, Long> map) {
         if (map == null || map.isEmpty()) {

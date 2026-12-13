@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "layer": 25,
+  "kind": "numeric",
+  "role": "junction",
+  "pacing": "milestone",
+  "category": "throughput",
+  "enabled": true,
+  "note": "吞噬体系定型",
+  "effects": [
+    {
+      "factor": "voidcore:throughput.batch_bonus",
+      "op": "add",
+      "value": 75.25399129172706
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 54
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "e1_l24_01",
+      "e1_l24_02"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

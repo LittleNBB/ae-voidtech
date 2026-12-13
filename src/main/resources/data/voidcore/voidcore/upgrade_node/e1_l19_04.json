@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 19,
+  "kind": "numeric",
+  "role": "sub_branch",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "转换闭环",
+  "effects": [
+    {
+      "factor": "voidcore:output.multiplier_bonus",
+      "op": "add",
+      "value": 0.3022307692307692
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 42
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "e1_l18_07"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

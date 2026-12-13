@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "layer": 5,
+  "kind": "numeric",
+  "role": "junction",
+  "pacing": "numeric_progression",
+  "category": "contact",
+  "enabled": true,
+  "note": "相位回波 I",
+  "effects": [
+    {
+      "factor": "voidcore:output.contact_bonus",
+      "op": "add",
+      "value": 0.058823529411764705
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 14
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "contact_coupling_1",
+      "feed_stability_1"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

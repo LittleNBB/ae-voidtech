@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 23,
+  "kind": "numeric",
+  "role": "sub_branch",
+  "pacing": "numeric_progression",
+  "category": "contact",
+  "enabled": true,
+  "note": "干扰隔离",
+  "effects": [
+    {
+      "factor": "voidcore:output.contact_bonus",
+      "op": "add",
+      "value": 0.03125
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 50
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "e1_l22_03"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

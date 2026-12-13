@@ -2,33 +2,27 @@
   "schema_version": 1,
   "layer": 7,
   "kind": "numeric",
-  "role": "junction",
+  "role": "branch",
   "pacing": "numeric_progression",
-  "category": "convenience",
+  "category": "throughput",
   "enabled": true,
-  "note": "虚空回响与输出共振合流：同时获得多种加成",
+  "note": "冷态取能",
   "effects": [
     {
-      "factor": "voidcore:output.max_void_energy",
+      "factor": "voidcore:output.multiplier_bonus",
       "op": "add",
-      "value": 74.24
-    },
-    {
-      "factor": "voidcore:output.efficiency",
-      "op": "add",
-      "value": 0.174
+      "value": 0.16670000000000001
     }
   ],
   "costs": [
     {
-      "tag": "c:blocks/iron",
-      "count": 20
+      "tag": "c:gems/diamond",
+      "count": 18
     }
   ],
   "prerequisites": {
     "all": [
-      "voidb2_2",
-      "outb2_2"
+      "j_out_void"
     ],
     "any": [],
     "groups": []

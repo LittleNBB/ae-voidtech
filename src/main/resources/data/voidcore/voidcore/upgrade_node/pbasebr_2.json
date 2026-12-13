@@ -1,28 +1,28 @@
 {
   "schema_version": 1,
-  "layer": 5,
+  "layer": 12,
   "kind": "numeric",
-  "role": "mainline",
+  "role": "branch",
   "pacing": "numeric_progression",
   "category": "throughput",
   "enabled": true,
-  "note": "保底强化 2：虚空基数 +69.12",
+  "note": "持续吞纳",
   "effects": [
     {
-      "factor": "voidcore:output.max_void_energy",
+      "factor": "voidcore:throughput.batch_bonus",
       "op": "add",
-      "value": 69.12
+      "value": 55.72058823529411
     }
   ],
   "costs": [
     {
-      "tag": "c:ingots/netherite",
-      "count": 9
+      "tag": "c:gems/diamond",
+      "count": 28
     }
   ],
   "prerequisites": {
     "all": [
-      "pbasebr_1"
+      "fastbr_1"
     ],
     "any": [],
     "groups": []

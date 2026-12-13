@@ -1,28 +1,28 @@
 {
   "schema_version": 1,
-  "layer": 5,
+  "layer": 14,
   "kind": "numeric",
-  "role": "branch",
+  "role": "sub_branch",
   "pacing": "numeric_progression",
   "category": "throughput",
   "enabled": true,
-  "note": "虚空共鸣 5：保底发电 +10.56",
+  "note": "快速脉冲",
   "effects": [
     {
-      "factor": "voidcore:output.base_ae",
+      "factor": "voidcore:throughput.batch_bonus",
       "op": "add",
-      "value": 10.56
+      "value": 26.068376068376097
     }
   ],
   "costs": [
     {
-      "tag": "c:ingots/netherite",
-      "count": 18
+      "tag": "c:gems/diamond",
+      "count": 32
     }
   ],
   "prerequisites": {
     "all": [
-      "void_4"
+      "thr_5"
     ],
     "any": [],
     "groups": []

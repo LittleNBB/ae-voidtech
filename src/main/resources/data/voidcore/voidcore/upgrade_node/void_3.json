@@ -1,28 +1,28 @@
 {
   "schema_version": 1,
-  "layer": 3,
+  "layer": 9,
   "kind": "numeric",
   "role": "branch",
   "pacing": "numeric_progression",
   "category": "throughput",
   "enabled": true,
-  "note": "虚空共鸣 3：虚空基数 +74.24",
+  "note": "喉道整形",
   "effects": [
     {
-      "factor": "voidcore:output.max_void_energy",
+      "factor": "voidcore:throughput.batch_bonus",
       "op": "add",
-      "value": 74.24
+      "value": 91.375
     }
   ],
   "costs": [
     {
-      "tag": "c:ingots/netherite",
-      "count": 12
+      "tag": "c:gems/diamond",
+      "count": 22
     }
   ],
   "prerequisites": {
     "all": [
-      "void_2"
+      "thr_3"
     ],
     "any": [],
     "groups": []

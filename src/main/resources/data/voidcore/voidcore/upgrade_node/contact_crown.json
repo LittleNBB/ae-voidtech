@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "layer": 25,
+  "kind": "numeric",
+  "role": "junction",
+  "pacing": "milestone",
+  "category": "contact",
+  "enabled": true,
+  "note": "联系闭环",
+  "effects": [
+    {
+      "factor": "voidcore:output.contact_bonus",
+      "op": "add",
+      "value": 0.03125
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 54
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "e1_l24_02",
+      "e1_l24_04"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

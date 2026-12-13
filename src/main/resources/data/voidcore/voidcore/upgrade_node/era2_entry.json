@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
-  "layer": 8,
+  "layer": 26,
   "kind": "system",
   "role": "junction",
   "pacing": "milestone",
   "category": "convenience",
   "enabled": true,
-  "note": "时代Ⅱ入口：时代Ⅰ三组收束全部达成",
+  "note": "时代Ⅱ入口：完成时代Ⅰ三组收束后解锁首座巨构配方",
   "costs": [
     {
       "tag": "c:gems/diamond",
@@ -15,9 +15,9 @@
   ],
   "prerequisites": {
     "all": [
-      "j_all_a",
-      "j_void_b2",
-      "j_top"
+      "feed_crown",
+      "contact_crown",
+      "power_crown"
     ],
     "any": [],
     "groups": []

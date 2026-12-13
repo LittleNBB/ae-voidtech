@@ -1,34 +1,28 @@
 {
   "schema_version": 1,
-  "layer": 5,
+  "layer": 6,
   "kind": "numeric",
-  "role": "junction",
+  "role": "sub_branch",
   "pacing": "numeric_progression",
-  "category": "convenience",
+  "category": "throughput",
   "enabled": true,
-  "note": "输出与虚空合流：同时获得多种加成",
+  "note": "能流谱线采样",
   "effects": [
     {
       "factor": "voidcore:output.multiplier_bonus",
       "op": "add",
-      "value": 0.29
-    },
-    {
-      "factor": "voidcore:output.max_void_energy",
-      "op": "add",
-      "value": 74.24
+      "value": 0.16670000000000001
     }
   ],
   "costs": [
     {
-      "tag": "c:blocks/iron",
-      "count": 12
+      "tag": "c:gems/diamond",
+      "count": 16
     }
   ],
   "prerequisites": {
     "all": [
-      "out_4",
-      "void_4"
+      "conversion_refine_4"
     ],
     "any": [],
     "groups": []

@@ -1,28 +1,28 @@
 {
   "schema_version": 1,
-  "layer": 4,
+  "layer": 9,
   "kind": "numeric",
-  "role": "mainline",
+  "role": "sub_branch",
   "pacing": "numeric_progression",
   "category": "throughput",
   "enabled": true,
-  "note": "转化精炼 1：转化效率 +0.15",
+  "note": "比例标定",
   "effects": [
     {
-      "factor": "voidcore:output.efficiency",
+      "factor": "voidcore:throughput.batch_bonus",
       "op": "add",
-      "value": 0.15
+      "value": 91.375
     }
   ],
   "costs": [
     {
       "tag": "c:gems/diamond",
-      "count": 4
+      "count": 22
     }
   ],
   "prerequisites": {
     "all": [
-      "out_3"
+      "thr_3"
     ],
     "any": [],
     "groups": []

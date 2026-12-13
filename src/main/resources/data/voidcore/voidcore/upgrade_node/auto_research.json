@@ -6,16 +6,18 @@
   "pacing": "minor_unlock",
   "category": "convenience",
   "enabled": true,
-  "note": "自动研究：解锁系统自动把可购买的升级排入队列（机制节点）",
+  "note": "自动研究",
+  "effects": [],
   "costs": [
     {
       "tag": "c:gems/diamond",
-      "count": 16
+      "count": 10
     }
   ],
   "prerequisites": {
     "all": [
-      "con_2"
+      "phase_mapping",
+      "sample_grouping"
     ],
     "any": [],
     "groups": []

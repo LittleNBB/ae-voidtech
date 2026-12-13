@@ -1,28 +1,28 @@
 {
   "schema_version": 1,
-  "layer": 6,
+  "layer": 17,
   "kind": "numeric",
-  "role": "branch",
+  "role": "sub_branch",
   "pacing": "numeric_progression",
   "category": "throughput",
   "enabled": true,
-  "note": "虚空共鸣 6：虚空基数 +89.6",
+  "note": "液面追随",
   "effects": [
     {
-      "factor": "voidcore:output.max_void_energy",
+      "factor": "voidcore:throughput.batch_bonus",
       "op": "add",
-      "value": 89.6
+      "value": 19.175295857988147
     }
   ],
   "costs": [
     {
-      "tag": "c:ingots/netherite",
-      "count": 21
+      "tag": "c:gems/diamond",
+      "count": 38
     }
   ],
   "prerequisites": {
     "all": [
-      "void_5"
+      "ratiobr_3"
     ],
     "any": [],
     "groups": []

@@ -20,7 +20,7 @@ import dev.voidcore.modifier.CalculationContext;
  * 阶段①  输入吞吐 → 目标联系度（对数映射，边际收益递减）
  *         Q          = min(本 tick 吞噬量, 带宽)
  *         emaRate    = 平滑后的 Q（EMA，抹平抖动）
- *         C_target   = C_max * ln(1 + k*emaRate) / ln(1 + k*Q_ref)
+ *         C_target   = C_max * ln(1 + k*emaRate) / (4 * ln(1 + k*Q_ref))
  *
  * 阶段②  当前联系度平滑追随目标
  *         上升：gap = C_target - C        （gap &gt; 0）
@@ -290,18 +290,18 @@ public final class CoreMath {
     // -------------------------------------------------------------------------------------
 
     /**
-     * 对数型映射：{@code C_target = C_max * ln(1 + k*Q) / ln(1 + k*Q_ref)}。
+     * 对数型映射：{@code C_target = C_max * ln(1 + k*Q) / (4 * ln(1 + k*Q_ref))}。
      *
      * <p>性质（均由 {@code CoreMathTest} 锁定）：</p>
      * <ul>
      *   <li>{@code Q = 0 ⇒ C_target = 0}（无输入无联系，{@code C=0 ⇒ P=0} 的要求）；</li>
-     *   <li>{@code Q ≥ Q_ref ⇒ C_target = C_max}（对数曲线必然在 Q_ref 处饱和到上限）；</li>
+     *   <li>默认参数下 {@code Q = 64 ⇒ C_target = 25%}；联系度需更高吞吐才继续增长；</li>
      *   <li>单调递增且边际收益递减（对数函数的天然性质）；</li>
      *   <li>{@code Q} 极小但大于 0 时仍给出正 target —— <b>没有低速死区</b>。</li>
      * </ul>
      *
-     * <p>旧模型的双曲饱和 {@code E/(E+E_ref)} 是渐近线，永远到不了 1.0；对数型能在有限
-     * {@code Q_ref} 处真正达到上限，这是本次改用对数的原因之一（用户裁决）。</p>
+     * <p>除以 4 让 {@code Q_ref = 64} 对应 25% 联系度，并保留对数曲线的边际递减；
+     * 在更高吞吐下仍可逐步接近 100%。</p>
      */
     public static double contactTarget(double qPerTick, CalculationContext ctx) {
         return contactTarget(qPerTick, ctx, false);
@@ -322,7 +322,7 @@ public final class CoreMath {
         double k = Math.max(ctx.contactLogBend(), EPS);
         double qRef = Math.max(ctx.contactQReference(), EPS);
         double numerator = Math.log(1.0D + k * qPerTick);
-        double denominator = Math.log(1.0D + k * qRef);
+        double denominator = 4.0D * Math.log(1.0D + k * qRef);
         double cMax = ctx.contactMax();
         if (!(denominator > 0.0D)) {
             // qRef 或 k 被配成 0/负数：映射无意义，退回「有输入就满联系」。
@@ -333,7 +333,7 @@ public final class CoreMath {
             return 0.0D;
         }
         double target = Math.max(0.0D, cMax * ratio);
-        // 夹到 [0, C_max]：对数比值在 Q > Q_ref 时会 > 1。
+        // 夹到 [0, C_max]：除以 4 后需要显著高于 Q_ref 才能达到 C_max。
         return allowOvercap ? clampContact(target) : Math.min(cMax, target);
     }
 

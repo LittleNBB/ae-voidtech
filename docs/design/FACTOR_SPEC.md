@@ -263,25 +263,27 @@ Q_tick   = Q_batch / I              ← 每 tick 吞吐（个/tick）★ 联系�
 
 | 链条位置 | 因子 id | 类型 | 默认 | 允许 op | 范围 | 阶段 |
 |---|---|---|---|---|---|---|
-| 吞吐 | `throughput.base` | DOUBLE | 1.0 | ADD/MULTIPLY/OVERRIDE | [0, 1e9] | THROUGHPUT |
-| 吞吐 | `throughput.per_level` | DOUBLE | 1.0 | ADD/MULTIPLY | [0, 1e9] | THROUGHPUT |
 | G(Q) 尺度 | `contact.q_reference` | DOUBLE | 64 | MULTIPLY/OVERRIDE | [1e-6, 1e9] | CONTACT_TARGET |
-| G(Q) 弯曲 | `contact.log_bend`（= `k_g`） | DOUBLE | 10 | MULTIPLY/OVERRIDE | [1e-6, 1e6] | CONTACT_TARGET |
+| G(Q) 弯曲 | `contact.log_bend`（= `k_g`） | DOUBLE | 1 | MULTIPLY/OVERRIDE | [1e-6, 1e6] | CONTACT_TARGET |
 | 联系度上限 | `contact.cap_base` | DOUBLE | 1.0 | OVERRIDE only | [0, 1] | CONTACT_TARGET |
 | 联系度上限 | `contact.cap_bonus` | DOUBLE | 0.0 | **ADD only** | [-1, 1] | CONTACT_TARGET |
 | 联系度上限 | `contact.cap_limit` | DOUBLE | 1.0 | **MIN only** | [0, 1] | CONTACT_TARGET |
 | 追随 | `contact.rise_min` | DOUBLE | 0.005 | MULTIPLY/OVERRIDE | [1e-6, 1] | CONTACT_FOLLOW |
 | 追随 | `contact.rise_ticks` | INT | 200 | MIN/OVERRIDE | [1, 20000] | CONTACT_FOLLOW |
-| 追随 | `contact.decay_ticks` | INT | 20000 | MAX/OVERRIDE | [200, 200000] | CONTACT_FOLLOW |
+| 追随 | `contact.decay_ticks` | INT | 0 | ADD only | [0, 180000] | CONTACT_FOLLOW |
+| 吞吐 | `throughput.base` | DOUBLE | 20.0 | ADD/MULTIPLY/OVERRIDE | [0, 1e9] | THROUGHPUT |
+| 吞吐 | `throughput.batch_bonus` | DOUBLE | 0.0 | ADD only | [0, 1e9] | THROUGHPUT |
+| 吞吐 | `throughput.batch_ratio` | DOUBLE | 0.0 | ADD only | [-0.99, 1e6] | THROUGHPUT |
+| 吞吐 | `throughput.interval_remaining` | DOUBLE | 1.0 | MULTIPLY_RAW only | [0.01, 100] | THROUGHPUT |
 | **F(C) 形状** | **`output.contact_curve_k`**（= `k`） | DOUBLE | **2.0** | **MULTIPLY/OVERRIDE** | **[0.01, 20.0]** | OUTPUT |
 | **M_C** | **`output.contact_bonus`**（= `B_C`） | DOUBLE | 0.0 | **ADD only** | [0, 100] | OUTPUT |
-| **V_max** | **`output.max_void_energy`** | DOUBLE | 256 | MULTIPLY/OVERRIDE | [0, 1e9] | OUTPUT |
+| **V_max** | **`output.max_void_energy`** | DOUBLE | 36864 | ADD/MULTIPLY/OVERRIDE | [0, 1e9] | OUTPUT |
 | **η** | **`output.efficiency`** | DOUBLE | 1.0 | ADD/MULTIPLY | **[0.01, 4.0]** | OUTPUT |
 | **M_o** | `output.multiplier_bonus`（= `B_o`） | DOUBLE | 0.0 | **ADD only** | [0, 100] | OUTPUT |
 | **P_base** | **`output.base_ae`** | DOUBLE | 1.0 | ADD/OVERRIDE | [0, 1e6] | OUTPUT |
 | ~~曲线指数~~ | ~~`output.contact_exp`~~ | — | — | — | — | **删除，由 `contact_curve_k` 取代** |
 
-**共 16 个因子，全部已注册**（13 个既有 −1 删除 +4 新增 = 16，改名不改数量）。
+**共 18 个当前因子，全部已注册**（8 个联系度、4 个吞吐、6 个输出）。`throughput.per_level` 已退役，不再注册。`output.max_void_energy` 的 ADD 表示增加基数，随后再执行乘区缩放。
 
 > `output.contact_curve_k` 的默认值 `2.0`、允许 op `MULTIPLY/OVERRIDE`、范围 `[0.01, 20.0]`，以及 `output.efficiency` 的下限 `0.01`，均为用户 **2026-11-29 正式裁决值**（原 `OPEN` 项，见 §〇 声明 3 与文末附录）。粗体行是本次链条定案带来的新增或语义变更项。
 

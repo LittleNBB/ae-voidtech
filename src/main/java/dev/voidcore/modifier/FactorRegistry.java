@@ -171,9 +171,9 @@ public final class FactorRegistry {
                 MergeRule.MULTIPLY, Set.of(MergeRule.MULTIPLY, MergeRule.OVERRIDE),
                 1.0E-6D, 1.0E9D, Stage.CONTACT_TARGET,
                 "items/tick",
-                "达到 C_max 所需的参考吞吐。对数曲线的横轴尺度。");
+                "联系度曲线的参考吞吐；默认 Q_ref=64、k=1 时对应 25% 联系度。对数曲线的横轴尺度。");
 
-        reg(CONTACT_LOG_BEND, FactorDef.FactorType.DOUBLE, 10.0D,
+        reg(CONTACT_LOG_BEND, FactorDef.FactorType.DOUBLE, 1.0D,
                 MergeRule.MULTIPLY, Set.of(MergeRule.MULTIPLY, MergeRule.OVERRIDE),
                 1.0E-6D, 1.0E6D, Stage.CONTACT_TARGET,
                 "dimensionless",
@@ -213,11 +213,11 @@ public final class FactorRegistry {
                 "ticks",
                 "任何上升必须在这个 tick 数内完成（200 = 10 秒）。");
 
-        reg(CONTACT_DECAY_TICKS, FactorDef.FactorType.INT, 20000.0D,
-                MergeRule.MAX, Set.of(MergeRule.MAX, MergeRule.OVERRIDE),
-                200.0D, 200000.0D, Stage.CONTACT_FOLLOW,
+        reg(CONTACT_DECAY_TICKS, FactorDef.FactorType.INT, 0.0D,
+                MergeRule.ADD, onlyAdd(),
+                0.0D, 180000.0D, Stage.CONTACT_FOLLOW,
                 "ticks",
-                "满量程下降所需 tick 数（20000 = 1000 秒）。");
+                "节点对基础下降时长的累加量；默认 0，由配置提供基础值。");
 
         // ---- ① 吞吐（Phase 2 / M2-061：三维结构）-------------------------------------------
         //
@@ -299,11 +299,11 @@ public final class FactorRegistry {
         // ⚠ 旧名 output.base 已改为 output.max_void_energy（2026-11-29）。
         // 它放大的是「虚空能获取量 V」，不是最终 AE/t 硬上限 ——
         // 旧名会被读成「产出不能超过 256」，那是对本因子的误读。
-        reg(OUTPUT_MAX_VOID_ENERGY, FactorDef.FactorType.DOUBLE, 256.0D,
-                MergeRule.MULTIPLY, Set.of(MergeRule.MULTIPLY, MergeRule.OVERRIDE),
+        reg(OUTPUT_MAX_VOID_ENERGY, FactorDef.FactorType.DOUBLE, 36864.0D,
+                MergeRule.MULTIPLY, Set.of(MergeRule.ADD, MergeRule.MULTIPLY, MergeRule.OVERRIDE),
                 0.0D, 1.0E9D, Stage.OUTPUT,
                 "void_energy",
-                "V_max：虚空能获取基数，放大整个 V（不是最终 AE/t 硬上限）。");
+                "V_max：虚空能获取基数，放大整个 V（不是最终 AE/t 硬上限）；ADD 提升基数，MULTIPLY 按 (1 + value) 复利缩放，例如 value=0.03 表示 +3%。");
 
         // ⚠⚠ contact_curve_k 与 contact.log_bend（k_g）是**两个不同参数**。
         // 前者决定 F(C) 的曲线形状，后者决定 G(Q) 的弯曲度，禁止混用。

@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 10,
+  "kind": "numeric",
+  "role": "branch",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "虚空汇聚",
+  "effects": [
+    {
+      "factor": "voidcore:output.max_void_energy",
+      "op": "multiply",
+      "value": 0.03
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 24
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "e1_l9_02"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

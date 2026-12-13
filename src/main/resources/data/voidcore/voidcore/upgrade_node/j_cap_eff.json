@@ -1,34 +1,28 @@
 {
   "schema_version": 1,
-  "layer": 7,
+  "layer": 11,
   "kind": "numeric",
-  "role": "junction",
+  "role": "sub_branch",
   "pacing": "numeric_progression",
-  "category": "convenience",
+  "category": "contact",
   "enabled": true,
-  "note": "联系扩容与转化精炼合流：同时获得多种加成",
+  "note": "异常前兆筛查",
   "effects": [
     {
-      "factor": "voidcore:contact.cap_bonus",
+      "factor": "voidcore:output.contact_bonus",
       "op": "add",
-      "value": 1.0
-    },
-    {
-      "factor": "voidcore:output.efficiency",
-      "op": "add",
-      "value": 0.174
+      "value": 0.03125
     }
   ],
   "costs": [
     {
-      "tag": "c:blocks/iron",
-      "count": 20
+      "tag": "c:gems/diamond",
+      "count": 26
     }
   ],
   "prerequisites": {
     "all": [
-      "capbr_3",
-      "effbr_3"
+      "capbr_4"
     ],
     "any": [],
     "groups": []

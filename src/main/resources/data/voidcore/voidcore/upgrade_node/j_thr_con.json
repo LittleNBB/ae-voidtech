@@ -1,34 +1,28 @@
 {
   "schema_version": 1,
-  "layer": 5,
+  "layer": 12,
   "kind": "numeric",
-  "role": "junction",
+  "role": "sub_branch",
   "pacing": "numeric_progression",
-  "category": "convenience",
+  "category": "throughput",
   "enabled": true,
-  "note": "吞吐与联系合流：同时获得多种加成",
+  "note": "潮汐闸控",
   "effects": [
     {
-      "factor": "voidcore:throughput.batch_bonus",
+      "factor": "voidcore:throughput.batch_ratio",
       "op": "add",
-      "value": 23.2
-    },
-    {
-      "factor": "voidcore:output.contact_bonus",
-      "op": "add",
-      "value": 0.29
+      "value": 0.02
     }
   ],
   "costs": [
     {
-      "tag": "c:blocks/iron",
-      "count": 12
+      "tag": "c:gems/diamond",
+      "count": 28
     }
   ],
   "prerequisites": {
     "all": [
-      "thr_4",
-      "con_4"
+      "void_4"
     ],
     "any": [],
     "groups": []

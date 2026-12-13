@@ -305,8 +305,8 @@ public final class ModifierCollector {
      *
      * <h2>运算顺序（不可调换）</h2>
      * <ol>
-     *   <li>从 {@code params} 取<b>非输出侧</b>的基线（联系度映射、追随、吞吐）；</li>
-     *   <li>从 {@code FactorMerger} 取<b>输出侧</b>六个因子的已合并值；</li>
+     *   <li>从 {@code params} 取配置基线（联系度映射、追随、吞吐）；</li>
+     *   <li>合并升级与模块贡献，计算吞吐、联系衰减时长和六个输出因子；</li>
      *   <li>两者合成 Context，再把运行期状态塞进去。</li>
      * </ol>
      *
@@ -392,10 +392,10 @@ public final class ModifierCollector {
                 0.0D,                       // capBonus：暂无节点声明，默认 0
                 1.0D,                       // capBase：默认 1.0
                 params.contactMax,          // capLimit：旧 contactMax 作为外部限制
-                // ---- 联系度追随：来自配置 ----
+                // ---- 联系度追随：上升来自配置，下降时长叠加节点贡献 ----
                 params.contactRiseMinPerTick,
                 params.contactRiseTicksMax,
-                params.contactDecayTicks,
+                contactDecayTicksOf(merged, params.contactDecayTicks),
                 // ---- 吞吐（Phase 2 三维结构）----
                 //   单次吞吐量 = (throughput.base + Σ batch_bonus) × (1 + Σ batch_ratio)
                 //   吞噬间隔   = 20t × Π interval_remaining
@@ -462,6 +462,12 @@ public final class ModifierCollector {
         // 先夹 remaining 到正数（损坏数据不该产生 0 或负间隔），再乘基础间隔，最后夹 >= 1。
         double safeRemaining = Math.max(1.0E-6D, remaining);
         return Math.max(1.0D, BASE_INTERVAL_TICKS * safeRemaining);
+    }
+
+    private static int contactDecayTicksOf(FactorMerger.Result merged, int configuredBaseTicks) {
+        double addedTicks = merged.get(FactorRegistry.CONTACT_DECAY_TICKS);
+        double totalTicks = Math.max(200.0D, configuredBaseTicks + addedTicks);
+        return (int) Math.min(200000.0D, Math.round(totalTicks));
     }
 
     /**

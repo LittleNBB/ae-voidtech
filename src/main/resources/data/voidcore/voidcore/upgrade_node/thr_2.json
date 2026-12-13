@@ -1,22 +1,22 @@
 {
   "schema_version": 1,
-  "layer": 2,
+  "layer": 7,
   "kind": "numeric",
-  "role": "mainline",
+  "role": "sub_branch",
   "pacing": "numeric_progression",
   "category": "throughput",
   "enabled": true,
-  "note": "虚空吞吐 2：批次 +21.6",
+  "note": "吞噬节律",
   "effects": [
     {
       "factor": "voidcore:throughput.batch_bonus",
       "op": "add",
-      "value": 21.6
+      "value": 3.6666666666666665
     }
   ],
   "costs": [
     {
-      "tag": "c:dusts/redstone",
+      "tag": "c:gems/diamond",
       "count": 18
     }
   ],

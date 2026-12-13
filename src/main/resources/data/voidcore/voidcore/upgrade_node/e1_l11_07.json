@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 11,
+  "kind": "numeric",
+  "role": "sub_branch",
+  "pacing": "numeric_progression",
+  "category": "contact",
+  "enabled": true,
+  "note": "断供记忆",
+  "effects": [
+    {
+      "factor": "voidcore:output.contact_bonus",
+      "op": "add",
+      "value": 0.03125
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 26
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "capbr_4"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

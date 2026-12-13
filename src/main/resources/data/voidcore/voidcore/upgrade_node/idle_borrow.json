@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "layer": 4,
+  "kind": "system",
+  "role": "junction",
+  "pacing": "minor_unlock",
+  "category": "convenience",
+  "enabled": true,
+  "note": "闲置额度借用",
+  "effects": [],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 12
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "batch_calibration",
+      "interval_calibration"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

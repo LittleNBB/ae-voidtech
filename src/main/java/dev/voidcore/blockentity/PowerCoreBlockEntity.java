@@ -519,7 +519,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     // BE 的字段是「当前真值」，而 CoreProgression 是不可变的中间层 —— 每 tick 构造、
     // 算完再写回。持有实例会让「谁来 set」变成两处真相。
 
-    /** 结晶返还是否已永久解锁（首次实际联系度 ≥ 10% 后置真，永不回落）。 */
+    /** 结晶返还是否已永久解锁（新进度首次达到25%联系度后置真，永不回落）。 */
     private boolean crystalReturnUnlocked;
 
     /** 「百分之一颗」的余数，{@code [0, 99]}；只在 {@link CoreProgression#withSettlement} 里推进。 */
@@ -3269,10 +3269,10 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 卡槽 / 输入槽 / 奇点 / 产物缓冲区都由 {@code addAdditionalDrops} 掉成物品，
      * AE 节点与队列归属由 AE2 自己的生命周期负责。这里搬它们等于凭空复制资产。</p>
      *
-     * <h2>为什么这里<b>不</b>做「10% 老档引导」</h2>
+     * <h2>为什么这里不重新判断里程碑</h2>
      * <p>物品上带着的 {@code unlocked} 就是权威：它是从同一台核心的整体账本复制下来的。
      * 若这里再看 {@code this.contact}（新建方块时刻恒为 0），会把一个已解锁核心的
-     * 解锁位按「当前无联系度」判成假 —— 玩家会看到「拆了重放，返还率从 10% 掉回 0」。</p>
+     * 解锁位按「当前无联系度」判成假 —— 玩家会看到拆放核心后返还率回到 0。</p>
      *
      * @param progression 物品 {@code CUSTOM_DATA} 里的 {@code progression} 复合键（可为 {@code null}）
      * @param levelsNew   物品里的 {@code upg2} 复合键（可为 {@code null}）

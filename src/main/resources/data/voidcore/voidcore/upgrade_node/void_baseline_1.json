@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "layer": 2,
+  "kind": "numeric",
+  "role": "branch",
+  "pacing": "numeric_progression",
+  "category": "throughput",
+  "enabled": true,
+  "note": "虚空能基准 I",
+  "effects": [
+    {
+      "factor": "voidcore:output.efficiency",
+      "op": "add",
+      "value": 0.045454545454545456
+    }
+  ],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 8
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "energy_mapping"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

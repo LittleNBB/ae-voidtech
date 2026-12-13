@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "layer": 9,
+  "kind": "system",
+  "role": "sub_branch",
+  "pacing": "minor_unlock",
+  "category": "convenience",
+  "enabled": true,
+  "note": "晶体偏析",
+  "effects": [],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 22
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "con_4"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}

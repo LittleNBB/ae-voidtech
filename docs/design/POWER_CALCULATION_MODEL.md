@@ -1,20 +1,20 @@
 # POWER_CALCULATION_MODEL.md — 发电计算模型（当前实现）
 
-> **时效：A 现行** · 快照 2026-11-30 · 复核 2026-12-06 · 基准 `cc8eae2`
+> **时效：A 现行** · 快照 2026-12-13
 >
-> 复核确认：核心公式、吞吐三维、EMA、联系度、AE/FE 出口、模块接入边界**均与代码一致**。
+> 当前实现采用四分之一归一化的对数联系曲线，默认 `64/t` 对应 `25%`；虚空能基数按时代一成长预算调整为 `36,864 AE/t`。
 > 联系度**超限**需要虚境编织环成型且编织进度达到 100%。编织按进度增加 `output.contact_bonus`，
-> 发电曲线仍在 100% 联系度饱和。13 个 `contact.cap_bonus` 节点的接入见 `STATUS.md` §6.2。
+> 发电曲线仍在 100% 联系度饱和。
 > 见 `docs/DOC_STATUS_POLICY.md` §二。
 
-- 更新：2026-11-30（**2026-12-06 复核，公式无变化**）
+- 更新：2026-12-13（时代一曲线与基准数值调整）
 - 状态：**当前生产实现的集中说明**
 - 范围：输入当量、吞吐、EMA、联系度、输出公式、AE/FE 出口、状态持久化，以及模块/核辐射物品的接入边界
 - 不覆盖：升级树拓扑、材料成本、GUI 布局、自动升级队列
 
-> **文档优先级**：源码与测试是最终事实；本文记录 2026-11-30 的实现快照。若代码与本文冲突，应先确认代码意图，再同步本文与相关测试。
+> **文档优先级**：源码与测试是最终事实；本文记录 2026-12-13 的实现快照。若代码与本文冲突，应先确认代码意图，再同步本文与相关测试。
 >
-> `CONTACT_MODEL.md`、`ENERGY_ECONOMY_MODEL.md`、`FACTOR_SPEC.md`、`MODIFIER_ARCHITECTURE.md` 中仍有历史段落，涉及当前公式、因子数量或 Step 3 进度时，以本文和代码为准。
+> `CONTACT_MODEL.md`、`ENERGY_ECONOMY_MODEL.md`、`MODIFIER_ARCHITECTURE.md` 中仍有历史段落，涉及当前公式、因子数量或 Step 3 进度时，以本文和代码为准。
 
 ---
 
@@ -37,7 +37,7 @@
 
 目标联系度：
   C_max     = min(cap_base + cap_bonus, cap_limit)
-  C_target  = C_max × ln(1 + k_g × Q_eff) / ln(1 + k_g × Q_ref)
+  C_target  = C_max × ln(1 + k_g × Q_eff) / (4 × ln(1 + k_g × Q_ref))
 
 联系度追随：
   上升：C += min(gap, max(rise_min, gap / rise_ticks))
@@ -49,11 +49,12 @@
   P_AE   = P_base + V
 ```
 
-默认参数下：
+默认参数 `Q_ref = 64`、`k_g = 1`、`V_max = 36,864 AE/t` 下：
 
 - 单次吞 `20` 个当量，每 `20` tick 一次，即长期 `1` 当量/tick。
-- 持续满载且联系度收敛后，`C_target ≈ 0.371017`，`P_AE ≈ 45.0835 AE/t`。
-- 满联系度 `C = 1` 时，默认输出 `257 AE/t`。
+- `Q_eff = 1/t` 时，`C_target ≈ 4.15%`，默认稳态约 `500 AE/t`，按 `2 FE/AE` 约为 `1,000 FE/t`。
+- `Q_eff = 64/t` 时，`C_target = 25%`；时代一目标锚点还包括 `795/t → 40%`、`1,832/t → 45%`、`4,224/t → 50%`。
+- 满联系度 `C = 1` 时，默认输出 `36,865 AE/t`，即 `73,730 FE/t`。
 
 ---
 
@@ -199,16 +200,18 @@ C_max = min(cap_base + cap_bonus, cap_limit)
 
 C_target = C_max
            × ln(1 + k_g × Q_eff)
-           / ln(1 + k_g × Q_ref)
+           / (4 × ln(1 + k_g × Q_ref))
 ```
 
 性质：
 
 - `Q_eff <= 0` 或 NaN 时，`C_target = 0`。
-- `Q_eff >= Q_ref` 时，`C_target = C_max`。
-- 结果夹在 `[0, C_max]`。
+- 默认参数下 `Q_eff = Q_ref = 64/t` 时，`C_target = 25% × C_max`；继续增加吞吐才会继续提高目标联系度。
+- 普通模式将结果夹在 `[0, C_max]`；编织环完成后，超限模式继续沿曲线增长。
 - 任意 `Q_eff > 0` 都产生正目标，没有低速死区。
-- 默认 `Q_ref = 64`、`k_g = 10`、`C_max = 1`。
+- 默认 `Q_ref = 64`、`k_g = 1`、`C_max = 1`。
+
+默认 `Q_eff = 1/t` 时目标联系度约 `4.15%`；`Q_eff = 64/t` 达到第一个 `25%` 里程碑；高吞吐继续沿对数曲线增长。
 
 这里的 `k_g = contact.log_bend` 与输出曲线参数 `k = output.contact_curve_k` 是两个不同参数，禁止混用。
 
@@ -278,7 +281,7 @@ P_AE = output.base_ae + V
 | 输出因子 | 默认值 | 含义 |
 |---|---:|---|
 | `output.base_ae` | 1 | 独立加性保底输出 |
-| `output.max_void_energy` | 256 | 虚空能获取基数 |
+| `output.max_void_energy` | 36,864 | 虚空能获取基数 |
 | `output.contact_bonus` | 0 | 联系度产出倍率增量 `B_C` |
 | `output.multiplier_bonus` | 0 | 整体输出倍率增量 `B_o` |
 | `output.efficiency` | 1 | 转化效率 `η` |
@@ -296,11 +299,11 @@ P_AE = output.base_ae + V
 | 条件 | 结果 |
 |---|---:|
 | 默认因子，`C = 0` | `1 AE/t` |
-| 默认因子，`C = 1` | `257 AE/t` |
-| `B_C = 0.5`，`C = 1` | `385 AE/t` |
-| `B_o = 0.5`，`C = 1` | `385 AE/t` |
-| `η = 1.5`，`C = 1` | `385 AE/t` |
-| `B_C = B_o = 2.5`，`C = 1` | `1601 AE/t` |
+| 默认因子，`C = 1` | `36,865 AE/t` |
+| `B_C = 0.5`，`C = 1` | `55,297 AE/t` |
+| `B_o = 0.5`，`C = 1` | `55,297 AE/t` |
+| `η = 1.5`，`C = 1` | `55,297 AE/t` |
+| `B_C = B_o = 2.5`，`C = 1` | `451,585 AE/t` |
 
 ---
 
@@ -344,6 +347,7 @@ waste   = feGain - accepted
 | 吞吐 | `throughput.batch_bonus` | `ModifierCollector.batchOf()` |
 | 吞吐 | `throughput.batch_ratio` | `ModifierCollector.batchOf()` |
 | 吞吐 | `throughput.interval_remaining` | `ModifierCollector.intervalOf()` |
+| 联系 | `contact.decay_ticks` | `ModifierCollector.contactDecayTicksOf()`，基础配置加节点贡献 |
 | 输出 | `output.base_ae` | `CalculationContext.aePerTick()` |
 | 输出 | `output.max_void_energy` | `CalculationContext.voidEnergyOutput()` |
 | 输出 | `output.contact_bonus` | `CalculationContext.contactOutputMultiplier()` |
@@ -362,9 +366,8 @@ waste   = feGain - accepted
 | `contact.cap_limit` | `params.contactMax` | 注册存在，合并值未接入 |
 | `contact.rise_min` | `params.contactRiseMinPerTick` | 注册存在，合并值未接入 |
 | `contact.rise_ticks` | `params.contactRiseTicksMax` | 注册存在，合并值未接入 |
-| `contact.decay_ticks` | `params.contactDecayTicks` | 注册存在，合并值未接入 |
 
-> **接入缺口**：当前给这 8 个联系度因子写节点效果，不会通过 `ModifierCollector.collect(...)` 改变生产联系度。后续要接通时，应在收集层读取 `merged.get(...)`，不能把这些逻辑塞进 `CoreMath`。
+> **接入缺口**：当前给这 7 个联系度因子写节点效果，不会通过 `ModifierCollector.collect(...)` 改变生产联系度。衰减时长因子已在收集层接入，不能把节点合并逻辑塞进 `CoreMath`。
 
 ### 8.3 模块贡献尚未接入
 

@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "layer": 5,
+  "kind": "system",
+  "role": "junction",
+  "pacing": "minor_unlock",
+  "category": "convenience",
+  "enabled": true,
+  "note": "自适应并行吞噬",
+  "effects": [],
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 14
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "fluid_input",
+      "idle_borrow"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 1
+}
