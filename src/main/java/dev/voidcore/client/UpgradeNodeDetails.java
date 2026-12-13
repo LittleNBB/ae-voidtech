@@ -10,6 +10,7 @@ import org.jetbrains.annotations.Nullable;
 
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
@@ -19,11 +20,13 @@ import net.minecraft.world.item.Items;
 
 import dev.voidcore.logic.CostEntry;
 import dev.voidcore.modifier.FactorRegistry;
+import dev.voidcore.modifier.Stage;
 import dev.voidcore.upgrade.UpgradeNode;
 import dev.voidcore.upgrade.client.TreeNodeState.NodeState;
+import dev.voidcore.upgrade.client.UpgradeEffectPreview;
 
 /**
- * 升级节点「详情」的<b>只读数据投影</b>：节点名、状态、材料与前置条目。
+ * 升级节点「详情」的<b>只读数据投影</b>：节点名、效果、材料、前置与描述。
  *
  * <h2>它是哪一层</h2>
  * <p>本类只把已有的判定结果与数据包定义翻译成<b>可渲染的数据</b>，不画任何像素、
@@ -33,9 +36,9 @@ import dev.voidcore.upgrade.client.TreeNodeState.NodeState;
  * <h2>数据来源</h2>
  * <ol>
  *   <li>显示文案来自本地化资源以及节点、物品和标签定义。</li>
- *   <li><b>不改动判定</b>：状态、前置进度、是否入队都是入参，本类只读不写；
+ *   <li><b>不改动判定</b>：前置进度来自入参，本类只读不写；
  *       判定口径仍由 {@link TreeNodeState} 与服务端 {@code UpgradeUnlockEvaluator} 负责。</li>
- *   <li><b>不猜客户端存储</b>：材料只从节点的 {@code singleCost()} 派生，
+ *   <li><b>不猜客户端存储</b>：材料只从节点的 {@code costs()} 派生，
  *       不读背包 / ME / 队列快照，因此<b>绝不</b>声称「材料已备齐」。</li>
  * </ol>
  *
@@ -56,7 +59,6 @@ final class UpgradeNodeDetails {
     /** 前置条目里「未满足」的行首标记（与 {@link #MARK_MET} 成对）。 */
     static final String MARK_MISSING = "✗ ";
 
-    /** 状态后缀分隔符（状态 + 入队标记共用一行时使用）。 */
     private static final String STATUS_SEPARATOR = " · ";
 
     /** 原版物品标签名的 key 前缀（{@code tag.item.<namespace>.<path 的 / 换成 .>}）。 */
@@ -82,19 +84,11 @@ final class UpgradeNodeDetails {
     record Material(ItemStack icon, Component caption, Component tooltip) {
     }
 
-    /**
-     * 整个详情面板的数据。
-     *
-     * @param status       状态文案（已购买 / 前置已满足 / 未解锁 / 不可用，可能带「已入队」）
-     * @param material     {@code null} 表示<b>没有材料需求</b>，此时渲染层用
-     *                     {@code gui.voidcore.cost.free}；非 {@code null} 时即便节点已购买也照常给出
-     * @param requirements 前置与解释条目，<b>已购买时同样给出</b>（玩家仍需要看到它靠什么解锁）
-     */
-    record Detail(Component status, @Nullable Material material, List<Row> requirements) {
+    record Effect(Component text, @Nullable String factor) {
+    }
 
-        Detail {
-            requirements = requirements == null ? List.of() : List.copyOf(requirements);
-        }
+    record Detail(List<Effect> effects, List<Material> materials, List<Row> requirements,
+                  int completed, int required, boolean researched, @Nullable Component description) {
     }
 
     /** 条目的语气。渲染层据此选颜色；本层不决定任何色值。 */
@@ -125,17 +119,13 @@ final class UpgradeNodeDetails {
      * 生成详情数据。
      *
      * @param node    被查看节点（非 {@code null}）
-     * @param state   已经算好的视觉状态（{@code null} 按「不可用」处理，读路径不抛异常）
      * @param era     当前时代（客户端近似值，调用方每帧算一次）
-     * @param queued  该节点是否已在自动研究队列里
      * @param levelOf 「nodeId → 等级」，查不到<b>必须返回 0</b>；{@code null} 视为全 0
      * @param lookup  「nodeId → 节点定义」，查不到返回 {@code null}；
-     *                用于把候选前置的 id 换成显示名，缺失时行内直接显示裸 id
+     *                用于把候选前置的 id 换成显示名，缺失时不可跳转
      */
     static Detail describe(UpgradeNode node,
-                           NodeState state,
                            int era,
-                           boolean queued,
                            ToIntFunction<String> levelOf,
                            Function<String, UpgradeNode> lookup) {
         Objects.requireNonNull(node, "node");
@@ -156,27 +146,25 @@ final class UpgradeNodeDetails {
             rows.add(new Row(Component.translatable("gui.voidcore.tree.blocked.disabled"),
                     Tone.MUTED, null));
         }
-        // ModifierCollector 当前仍以固定值计算联系度上限。
-        if (node.effects().stream().anyMatch(effect -> FactorRegistry.CONTACT_CAP_BONUS.equals(effect.factorId()))) {
-            rows.add(new Row(Component.translatable("gui.voidcore.tree.effect.contact_cap_pending"),
-                    Tone.MUTED, null));
-        }
 
         // ③ 排除条件：只报**已成立**的那些 —— 未成立时它不影响任何事，列出来只会让人以为有门槛。
         //    行上带 nodeId，渲染层可以让玩家跳到那个「把门关上」的节点。
         for (String notId : node.notNodes()) {
             if (levels.applyAsInt(notId) >= 1) {
+                UpgradeNode excluded = lookup.apply(notId);
                 Component text = Component.empty()
                         .append(Component.translatable("gui.voidcore.tree.blocked.not"))
                         .append(" ")
-                        .append(nameOf(notId, lookup));
-                rows.add(new Row(text, Tone.MISSING, notId));
+                        .append(prerequisiteName(excluded));
+                rows.add(new Row(text, Tone.MISSING, excluded == null ? null : notId));
             }
         }
 
         // ④ 前置条件：走 effectiveGroups()，于是 all / any / N-of-M 只有一条路径。
         //    每组先给一行「已完成 s · 需 r/t」，再逐个列出候选：
         //    组头说明「还差几个」，候选行说明「差哪一个」。
+        int completed = 0;
+        int required = 0;
         for (UpgradeNode.PrereqGroup group : node.effectiveGroups()) {
             int satisfied = 0;
             for (String candidate : group.nodes()) {
@@ -184,6 +172,8 @@ final class UpgradeNodeDetails {
                     satisfied++;
                 }
             }
+            completed += Math.min(satisfied, group.minRequired());
+            required += group.minRequired();
             boolean groupMet = satisfied >= group.minRequired();
             rows.add(new Row(Component.translatable("gui.voidcore.tree.ui.group",
                     satisfied, group.minRequired(), group.nodes().size()),
@@ -191,20 +181,57 @@ final class UpgradeNodeDetails {
 
             for (String candidate : group.nodes()) {
                 boolean done = levels.applyAsInt(candidate) >= 1;
+                UpgradeNode prerequisite = lookup.apply(candidate);
                 Component text = Component.literal(done ? MARK_MET : MARK_MISSING)
-                        .append(nameOf(candidate, lookup));
-                rows.add(new Row(text, done ? Tone.MET : Tone.MISSING, candidate));
+                        .append(prerequisiteName(prerequisite));
+                rows.add(new Row(text, done ? Tone.MET : Tone.MISSING, prerequisite == null ? null : candidate));
             }
         }
 
-        return new Detail(statusOf(state, queued), materialOf(node), rows);
+        boolean researched = levels.applyAsInt(node.id()) > 0;
+        String key = node.nameKey() + (researched ? ".description.after" : ".description.before");
+        Component description = Component.translatableWithFallback(key, "");
+        return new Detail(effectsOf(node), node.costs().stream().map(UpgradeNodeDetails::materialOf).toList(),
+                List.copyOf(rows), completed, required, researched, description.getString().isBlank() ? null : description);
+    }
+
+    private static List<Effect> effectsOf(UpgradeNode node) {
+        List<Effect> effects = new ArrayList<>();
+        for (var effect : node.effects()) {
+            var validation = effect.validate();
+            var contribution = effect.toContribution(1, node.id(), validation);
+            if (contribution == null) {
+                continue;
+            }
+            String factor = contribution.factor();
+            String label = "gui.voidcore.tree.effect." + factor.substring(factor.indexOf(':') + 1);
+            if (FactorRegistry.THROUGHPUT_INTERVAL_REMAINING.equals(factor)) {
+                label += contribution.value() > 1 ? ".longer" : ".shorter";
+            }
+            var text = Component.translatableWithFallback(label, factor).append(" ")
+                    .append(UpgradeEffectPreview.change(contribution));
+            Stage stage = validation.def().stage();
+            if (stage == Stage.CONTACT_TARGET || stage == Stage.CONTACT_FOLLOW) {
+                text.append(" ").append(Component.translatable("gui.voidcore.tree.effect.pending"));
+                effects.add(new Effect(text, null));
+            } else {
+                effects.add(new Effect(text, factor));
+            }
+        }
+        String mechanismKey = node.nameKey() + ".effect";
+        if (Language.getInstance().has(mechanismKey)) {
+            effects.add(new Effect(Component.translatable(mechanismKey), null));
+        } else if (node.isEraEntry()) {
+            effects.add(new Effect(Component.translatable("gui.voidcore.tree.effect.era", node.eraRank()), null));
+        }
+        return List.copyOf(effects);
     }
 
     /**
      * 状态文案。
      *
      * <p>「已购买」复用既有的 {@code gui.voidcore.upgrade.max}，不新造一个同义 key ——
-     * 同一个状态在树 tooltip 与详情面板里必须是同一句话。</p>
+     * 同一个状态在树 tooltip 与操作按钮里必须是同一句话。</p>
      *
      * <p><b>入队标记覆盖除「已购买 / 不可用」以外的全部状态</b>：
      * {@code handleAdd} 允许把<b>锁定</b>节点先入队等前置（所以 LOCKED 必须显示「已入队」，
@@ -227,19 +254,6 @@ final class UpgradeNodeDetails {
                     .append(Component.translatable("gui.voidcore.tree.ui.queued"));
         }
         return base;
-    }
-
-    /**
-     * 材料：{@code null} = 无需材料（纯前置 / 解锁类节点）。
-     *
-     * <p>只读 {@link UpgradeNode#singleCost()}：Phase 3 之后节点一次性购买，
-     * 下标 0 就是唯一一份价格；读 {@code costs} 列表再自己挑会让「只取第一项」
-     * 这条规则出现第二个实现。</p>
-     */
-    @Nullable
-    private static Material materialOf(UpgradeNode node) {
-        CostEntry cost = node.singleCost();
-        return cost == null ? null : materialOf(cost);
     }
 
     private static Material materialOf(CostEntry cost) {
@@ -301,16 +315,8 @@ final class UpgradeNodeDetails {
         return item == null || item == Items.AIR ? ItemStack.EMPTY : new ItemStack(item);
     }
 
-    /**
-     * 候选前置的显示名：定义在就按节点名，定义缺失（数据包换版本、id 拼错）时显示裸 id。
-     *
-     * <p>裸 id 比「未知节点」有用：玩家与作者看到的都是可以直接去 JSON 里搜的字符串。</p>
-     */
-    private static Component nameOf(@Nullable String nodeId, @Nullable Function<String, UpgradeNode> lookup) {
-        if (nodeId == null) {
-            return Component.empty();
-        }
-        UpgradeNode ref = lookup == null ? null : lookup.apply(nodeId);
-        return ref == null ? Component.literal(nodeId) : name(ref);
+    private static Component prerequisiteName(@Nullable UpgradeNode prerequisite) {
+        return prerequisite == null ? Component.translatable("gui.voidcore.tree.ui.prerequisite_unknown")
+                : name(prerequisite);
     }
 }

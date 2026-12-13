@@ -2,18 +2,20 @@ package dev.voidcore.client;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiFunction;
 
 import org.jetbrains.annotations.Nullable;
 
 import dev.voidcore.upgrade.UpgradeNode;
-import dev.voidcore.upgrade.client.TreeNodeState.NodeState;
+import dev.voidcore.upgrade.client.UpgradeEffectPreview;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
 
-/** The selected node's costs and direct prerequisites. Scroll affects this panel only. */
+/** The selected node's details. Scroll affects this panel only. */
 final class UpgradeTreeInspector {
     static final int HEADER = 18;
     static final int ACTIONS = 23;
@@ -21,22 +23,36 @@ final class UpgradeTreeInspector {
     private static final int PAD = 8;
     private static final int ROW = 13;
     private static final int LINE = 10;
+    private static final int SECTION = 18;
+    private static final int GAP = 4;
 
     private final List<Link> links = new ArrayList<>();
     private int scroll;
     private int maxScroll;
     private List<Component> tooltip = List.of();
+    @Nullable private SectionHit materialsHit;
+    @Nullable private SectionHit requirementsHit;
+    private boolean materialsExpanded;
+    private boolean requirementsExpanded;
 
     void reset() {
         this.scroll = 0;
         this.maxScroll = 0;
+        this.materialsExpanded = false;
+        this.requirementsExpanded = false;
+        clearHits();
+    }
+
+    private void clearHits() {
         this.links.clear();
         this.tooltip = List.of();
+        this.materialsHit = null;
+        this.requirementsHit = null;
     }
 
     void scroll(double amount) {
         this.scroll = Mth.clamp(this.scroll - (int) Math.round(amount * 28), 0, this.maxScroll);
-        this.links.clear();
+        clearHits();
     }
 
     @Nullable
@@ -53,11 +69,23 @@ final class UpgradeTreeInspector {
         return this.tooltip;
     }
 
+    boolean toggleAt(double x, double y) {
+        if (this.materialsHit != null && this.materialsHit.contains(x, y)) {
+            this.materialsExpanded = !this.materialsExpanded;
+        } else if (this.requirementsHit != null && this.requirementsHit.contains(x, y)) {
+            this.requirementsExpanded = !this.requirementsExpanded;
+        } else {
+            return false;
+        }
+        clearHits();
+        return true;
+    }
+
     void render(GuiGraphics g, Font font, int left, int top, int right, int bottom, boolean compact,
-                boolean showActions, @Nullable UpgradeNode node, @Nullable NodeState state,
-                @Nullable UpgradeNodeDetails.Detail detail, int mouseX, int mouseY) {
-        this.links.clear();
-        this.tooltip = List.of();
+                boolean showActions, @Nullable UpgradeNode node,
+                @Nullable UpgradeNodeDetails.Detail detail, int mouseX, int mouseY,
+                BiFunction<UpgradeNode, String, UpgradeEffectPreview> preview) {
+        clearHits();
         if (right <= left + 2 || bottom <= top + 2) {
             return;
         }
@@ -86,64 +114,96 @@ final class UpgradeTreeInspector {
 
         g.enableScissor(left + 1, bodyTop + 1, right - 1, bodyBottom);
         try {
-            if (node == null || state == null || detail == null) {
+            if (node == null || detail == null) {
                 renderEmpty(g, font, innerLeft, bodyTop + 10, width, bodyBottom);
                 return;
             }
 
-            Component title = UpgradeNodeDetails.name(node);
-            List<FormattedCharSequence> titleLines = font.split(title, width);
-            var material = detail.material();
-            boolean hasIcon = material != null && !material.icon().isEmpty() && width >= 45;
-            Component materialText = material == null
-                    ? Component.translatable("gui.voidcore.cost.free") : material.caption();
-            List<FormattedCharSequence> materialLines = font.split(materialText,
-                    Math.max(1, width - (hasIcon ? 26 : 8)));
-            int cardHeight = Math.max(hasIcon ? 22 : 16, materialLines.size() * LINE + 6);
-            int contentHeight = 8 + titleLines.size() * LINE + 3 + 13 + 8 + 11 + cardHeight + 10;
+            var titleLines = font.split(UpgradeNodeDetails.name(node), width);
+            var effectLines = detail.effects().stream()
+                    .map(effect -> font.split(effect.text(), Math.max(1, width - 9))).toList();
+            var cards = materialCards(font, detail.materials(), width);
+            var requirements = this.requirementsExpanded ? detail.requirements() : List.<UpgradeNodeDetails.Row>of();
+            var rowLines = requirements.stream().map(row -> font.split(row.text(),
+                    Math.max(1, width - (row.nodeId() != null ? 12 : 4)))).toList();
+            var description = detail.description() == null ? List.<FormattedCharSequence>of()
+                    : font.split(detail.description(), width);
+            int contentHeight = 2 * PAD + titleLines.size() * LINE + 2 * GAP + SECTION;
+            for (var lines : effectLines) {
+                contentHeight += lines.size() * LINE + GAP;
+            }
+            for (var card : cards) {
+                contentHeight += card.height() + GAP;
+            }
             if (!detail.requirements().isEmpty()) {
-                contentHeight += 11 + detail.requirements().size() * ROW;
+                contentHeight += SECTION;
+            }
+            for (var lines : rowLines) {
+                contentHeight += lines.size() * LINE + GAP;
+            }
+            if (!description.isEmpty()) {
+                contentHeight += SECTION + description.size() * LINE;
             }
             this.maxScroll = Math.max(0, contentHeight - (bodyBottom - bodyTop - 1));
             this.scroll = Math.min(this.scroll, this.maxScroll);
-            int y = bodyTop + 9 - this.scroll;
-
-            y = drawLines(g, font, titleLines, innerLeft, y, UpgradeTreeArtwork.TEXT) + 3;
-            int signal = UpgradeTreeArtwork.signal(state);
-            g.fill(innerLeft, y + 2, innerLeft + 3, y + 7, signal);
-            String status = detail.status().getString();
-            drawText(g, font, status, innerLeft + 7, y, width - 7, signal);
-            if (font.width(status) > width - 7
-                    && inside(mouseX, mouseY, innerLeft, Math.max(y, bodyTop + 1),
-                    innerRight, Math.min(y + LINE, bodyBottom))) {
-                this.tooltip = List.of(detail.status());
-            }
-            y += 21;
-
-            drawSection(g, font, "gui.voidcore.tree.ui.materials", innerLeft, y, width);
-            y += 11;
-            g.fill(innerLeft, y, innerRight, y + cardHeight, UpgradeTreeArtwork.SURFACE);
-            if (hasIcon && y + cardHeight > bodyTop && y < bodyBottom) {
-                g.renderItem(material.icon(), innerLeft + 3, y + (cardHeight - 16) / 2);
-            }
-            drawLines(g, font, materialLines, innerLeft + (hasIcon ? 23 : 4),
-                    y + (cardHeight - materialLines.size() * LINE) / 2, UpgradeTreeArtwork.TEXT);
-            if (material != null && inside(mouseX, mouseY, innerLeft, Math.max(y, bodyTop + 1),
-                    innerRight, Math.min(y + cardHeight, bodyBottom))) {
-                this.tooltip = List.of(material.tooltip());
-            }
-            y += cardHeight + 8;
-
-            if (!detail.requirements().isEmpty()) {
-                drawSection(g, font, "gui.voidcore.tree.ui.requirements", innerLeft, y, width);
-                y += 11;
-                for (UpgradeNodeDetails.Row row : detail.requirements()) {
-                    if (y + ROW > bodyTop + 1 && y < bodyBottom) {
-                        drawRow(g, font, row, innerLeft, innerRight, y, bodyTop + 1, bodyBottom,
-                                mouseX, mouseY);
-                    }
-                    y += ROW;
+            int cursor = bodyTop + 1 + PAD - this.scroll;
+            cursor = drawLines(g, font, titleLines, innerLeft, cursor, UpgradeTreeArtwork.TEXT) + GAP;
+            for (int index = 0; index < effectLines.size(); index++) {
+                var effect = detail.effects().get(index);
+                var lines = effectLines.get(index);
+                int height = lines.size() * LINE + GAP;
+                if (effect.factor() != null && inside(mouseX, mouseY, innerLeft, Math.max(cursor, bodyTop + 1),
+                        innerRight, Math.min(cursor + height, bodyBottom))) {
+                    g.fill(innerLeft, cursor, innerRight, cursor + height, UpgradeTreeArtwork.SURFACE);
+                    var values = preview.apply(node, effect.factor());
+                    this.tooltip = List.of(effect.text(),
+                            Component.translatable(detail.researched() ? "gui.voidcore.tree.ui.preview.without"
+                                    : "gui.voidcore.tree.ui.preview.current", values.without()).withStyle(ChatFormatting.GRAY),
+                            Component.translatable(detail.researched() ? "gui.voidcore.tree.ui.preview.current"
+                                    : "gui.voidcore.tree.ui.preview.with", values.with()).withStyle(ChatFormatting.AQUA));
                 }
+                g.fill(innerLeft + 1, cursor + 4, innerLeft + 4, cursor + 9, UpgradeTreeArtwork.OWNED);
+                drawLines(g, font, lines, innerLeft + 8, cursor + 2, UpgradeTreeArtwork.OWNED);
+                cursor += height;
+            }
+            cursor += GAP;
+            this.materialsHit = drawToggle(g, font, "gui.voidcore.tree.ui.materials",
+                    Component.translatable("gui.voidcore.tree.ui.material_count", detail.materials().size()).getString(),
+                    this.materialsExpanded, innerLeft, cursor, innerRight, bodyTop + 1, bodyBottom, mouseX, mouseY);
+            cursor += SECTION;
+            for (var card : cards) {
+                if (cursor + card.height() > bodyTop + 1 && cursor < bodyBottom) {
+                    g.fill(innerLeft, cursor, innerRight, cursor + card.height(), UpgradeTreeArtwork.SURFACE);
+                    if (card.showIcon()) {
+                        g.renderItem(card.material().icon(), innerLeft + 3, cursor + (card.height() - 16) / 2);
+                    }
+                    drawLines(g, font, card.lines(), innerLeft + (card.showIcon() ? 23 : 4),
+                            cursor + (card.height() - card.lines().size() * LINE) / 2, UpgradeTreeArtwork.TEXT);
+                    if (card.material() != null && inside(mouseX, mouseY, innerLeft, Math.max(cursor, bodyTop + 1),
+                            innerRight, Math.min(cursor + card.height(), bodyBottom))) {
+                        this.tooltip = List.of(card.material().tooltip());
+                    }
+                }
+                cursor += card.height() + GAP;
+            }
+            if (!detail.requirements().isEmpty()) {
+                String progress = detail.required() > 0 ? detail.completed() + "/" + detail.required() : "";
+                this.requirementsHit = drawToggle(g, font, "gui.voidcore.tree.ui.requirements", progress,
+                        this.requirementsExpanded, innerLeft, cursor, innerRight, bodyTop + 1, bodyBottom, mouseX, mouseY);
+                cursor += SECTION;
+            }
+            for (int index = 0; index < rowLines.size(); index++) {
+                var lines = rowLines.get(index);
+                int height = lines.size() * LINE + GAP;
+                if (cursor + height > bodyTop + 1 && cursor < bodyBottom) {
+                    drawRow(g, font, requirements.get(index), lines, innerLeft, innerRight, cursor,
+                            bodyTop + 1, bodyBottom, mouseX, mouseY);
+                }
+                cursor += height;
+            }
+            if (!description.isEmpty()) {
+                drawSection(g, font, "gui.voidcore.tree.ui.description", innerLeft, cursor + 5, width);
+                drawLines(g, font, description, innerLeft, cursor + SECTION, UpgradeTreeArtwork.TEXT);
             }
         } finally {
             g.disableScissor();
@@ -159,16 +219,63 @@ final class UpgradeTreeInspector {
         }
     }
 
-    private void drawRow(GuiGraphics g, Font font, UpgradeNodeDetails.Row row, int left, int right,
+    private List<MaterialCard> materialCards(Font font, List<UpgradeNodeDetails.Material> materials, int width) {
+        if (!this.materialsExpanded) {
+            return List.of();
+        }
+        if (materials.isEmpty()) {
+            return List.of(new MaterialCard(null, false, font.split(
+                    Component.translatable("gui.voidcore.cost.free"), Math.max(1, width - 8))));
+        }
+        return materials.stream().map(material -> {
+            boolean showIcon = !material.icon().isEmpty() && width >= 45;
+            return new MaterialCard(material, showIcon,
+                    font.split(material.caption(), Math.max(1, width - (showIcon ? 26 : 8))));
+        }).toList();
+    }
+
+    private static SectionHit drawToggle(GuiGraphics graphics, Font font, String key, String summary,
+                                          boolean expanded, int left, int cursor, int right, int top, int bottom,
+                                          int mouseX, int mouseY) {
+        var hit = new SectionHit(left, Math.max(cursor, top), right, Math.min(cursor + SECTION, bottom));
+        boolean hover = hit.contains(mouseX, mouseY);
+        int color = hover ? UpgradeTreeArtwork.FOCUS : UpgradeTreeArtwork.SECONDARY;
+        if (hover) {
+            graphics.fill(left, cursor + 1, right, cursor + SECTION - 1, UpgradeTreeArtwork.SURFACE);
+        }
+        for (int step = 0; step < 3; step++) {
+            if (expanded) {
+                graphics.fill(left + 2 + step, cursor + 7 + step, left + 7 - step, cursor + 8 + step, color);
+            } else {
+                graphics.fill(left + 3 + step, cursor + 6 + step, left + 4 + step, cursor + 11 - step, color);
+            }
+        }
+        int labelLeft = left + 11;
+        int summaryLeft = right - font.width(summary) - 2;
+        String label = Component.translatable(key).getString();
+        drawText(graphics, font, label, labelLeft, cursor + 5, Math.max(0, summaryLeft - labelLeft - 4), color);
+        int divider = labelLeft + font.width(label) + 5;
+        if (divider < summaryLeft - 4) {
+            graphics.fill(divider, cursor + 9, summaryLeft - 4, cursor + 10, UpgradeTreeArtwork.SEAM);
+        }
+        if (summaryLeft >= labelLeft) {
+            graphics.drawString(font, summary, summaryLeft, cursor + 5, UpgradeTreeArtwork.TEXT, false);
+        }
+        return hit;
+    }
+
+    private void drawRow(GuiGraphics g, Font font, UpgradeNodeDetails.Row row, List<FormattedCharSequence> lines,
+                         int left, int right,
                          int y, int top, int bottom, int mouseX, int mouseY) {
+        int height = lines.size() * LINE + GAP;
         int clipTop = Math.max(y, top);
-        int clipBottom = Math.min(y + ROW, bottom);
+        int clipBottom = Math.min(y + height, bottom);
         boolean linked = row.nodeId() != null;
         boolean hover = inside(mouseX, mouseY, left, clipTop, right, clipBottom);
         if (linked) {
             this.links.add(new Link(left, right, clipTop, clipBottom, row.nodeId()));
             if (hover) {
-                g.fill(left, y, right, y + ROW, UpgradeTreeArtwork.SURFACE);
+                g.fill(left, y, right, y + height, UpgradeTreeArtwork.SURFACE);
             }
             g.drawString(font, "›", right - 6, y + 2, UpgradeTreeArtwork.SECONDARY, false);
         }
@@ -178,13 +285,9 @@ final class UpgradeTreeInspector {
             case MET -> UpgradeTreeArtwork.OWNED;
             case MISSING -> UpgradeTreeArtwork.MISSING;
         };
-        int width = right - left - (linked ? 12 : 4);
-        String text = row.text().getString();
-        drawText(g, font, text, left + 2, y + 2, width, color);
+        drawLines(g, font, lines, left + 2, y + 2, color);
         if (hover && linked) {
             this.tooltip = List.of(row.text(), Component.translatable("gui.voidcore.tree.ui.jump"));
-        } else if (hover && font.width(text) > width) {
-            this.tooltip = List.of(row.text());
         }
     }
 
@@ -236,6 +339,19 @@ final class UpgradeTreeInspector {
     }
 
     private record Link(int left, int right, int top, int bottom, String nodeId) {
+    }
+
+    private record SectionHit(int left, int top, int right, int bottom) {
+        boolean contains(double mouseX, double mouseY) {
+            return inside(mouseX, mouseY, left, top, right, bottom);
+        }
+    }
+
+    private record MaterialCard(@Nullable UpgradeNodeDetails.Material material, boolean showIcon,
+                                List<FormattedCharSequence> lines) {
+        int height() {
+            return Math.max(showIcon ? 22 : 16, lines.size() * LINE + 6);
+        }
     }
 }
 
