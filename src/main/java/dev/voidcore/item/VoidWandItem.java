@@ -1,5 +1,6 @@
 package dev.voidcore.item;
 
+import dev.voidcore.armor.erosion.VoidErosionService;
 import dev.voidcore.block.VoidSpaceBlock;
 import dev.voidcore.compat.ae2.VoidArmorWirelessLink;
 import dev.voidcore.logic.VoidSlashGesture;
@@ -148,7 +149,11 @@ public class VoidWandItem extends Item {
                 || !serverLevel.mayInteract(player, clicked) || serverLevel.getBlockState(clicked) != hit.state) {
             return;
         }
-        boolean restoring = VoidSpaceBlock.isVoid(hit.state);
+        // 命中任一虚空变体都算「在还原」—— 领域地表层的可站立虚空也要能用手杖还原。
+        // inField 单独记一份：领域内的格子要走 release（逐格释放并重算转化范围），
+        // 不能走 VoidTerrain.restore —— 后者只还原单个方块，领域状态不会跟着更新。
+        boolean inField = VoidErosionService.protectedBlock(serverLevel, clicked);
+        boolean restoring = inField || VoidSpaceBlock.isVoid(hit.state);
         boolean sneaking = hit.sneaking;
 
         // 目标格：命中虚空就还原它；否则默认转化被点格。
@@ -174,7 +179,7 @@ public class VoidWandItem extends Item {
             return;
         }
 
-        boolean applied = restoring
+        boolean applied = inField ? VoidErosionService.release(serverLevel, target) : restoring
                 ? VoidTerrain.restore(serverLevel, target, sneaking)
                 : VoidTerrain.convert(serverLevel, target);
         if (!applied) {

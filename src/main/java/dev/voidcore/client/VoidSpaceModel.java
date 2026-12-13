@@ -29,6 +29,8 @@ import org.jetbrains.annotations.Nullable;
 final class VoidSpaceModel extends BakedModelWrapper<BakedModel> {
     private static final ModelResourceLocation SPACE_MODEL = new ModelResourceLocation(
             ResourceLocation.fromNamespaceAndPath(VoidCore.MODID, "void_space"), "");
+    private static final ModelResourceLocation STANDABLE_MODEL = new ModelResourceLocation(
+            VoidCore.id("void_space_standable"), "");
     private static final ModelProperty<Surface> SURFACE = new ModelProperty<>();
     private static final int TILES = 4;
 
@@ -37,7 +39,12 @@ final class VoidSpaceModel extends BakedModelWrapper<BakedModel> {
     static void wrap(Map<ModelResourceLocation, BakedModel> models) {
         BakedModel space = models.get(SPACE_MODEL);
         if (space != null) {
-            models.put(SPACE_MODEL, new VoidSpaceModel(space));
+            // 2026-12 合并：棱边（rim）已由 VoidSpaceRimRenderer 接管，本类只负责雾面切片。
+            // 但可站立变体（void_space_standable）必须共用同一份包装模型，
+            // 否则领域地表层会退化成没有雾面的裸方块。
+            VoidSpaceModel wrapped = new VoidSpaceModel(space);
+            models.put(SPACE_MODEL, wrapped);
+            models.replace(STANDABLE_MODEL, wrapped);
         }
     }
 

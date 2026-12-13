@@ -95,7 +95,7 @@ class VoidSpaceBlockContractTest {
     void singleHurtCall() throws Exception {
         String code = code();
         int dedupe = code.indexOf("LAST_HURT_TICK_KEY) == now");
-        int hurt = code.indexOf("living.hurt(source, HURT_DAMAGE)");
+        int hurt = code.indexOf("living.hurt(source, damage)");
         assertTrue(hurt > 0, "缺少伤害结算");
         assertTrue(hurt > dedupe, "hurt 必须在同 tick 去重之后，否则去重形同虚设");
 
@@ -112,11 +112,11 @@ class VoidSpaceBlockContractTest {
                 "伤害被按格累乘：AABB 覆盖多格时会成倍扣血");
         assertFalse(code.contains("HURT_DAMAGE +="),
                 "伤害被按格累加：AABB 覆盖多格时会成倍扣血");
-        assertTrue(code.contains("living.hurt(source, HURT_DAMAGE)"),
-                "伤害应以固定常量结算一次");
+        assertTrue(code.contains("living.hurt(source, damage)"));
+        assertTrue(code.contains("applyErosion(serverLevel, entity, HURT_DAMAGE)"));
         // 去重标记必须写在 hurt 之前（先占位再结算，防止重入重复扣）。
         int put = code.indexOf("data.putLong(LAST_HURT_TICK_KEY, now)");
-        int hurt = code.indexOf("living.hurt(source, HURT_DAMAGE)");
+        int hurt = code.indexOf("living.hurt(source, damage)");
         assertTrue(put > 0 && put < hurt,
                 "标记必须先写入再结算：hurt 内部的监听器可能重入本方法");
     }
@@ -128,7 +128,7 @@ class VoidSpaceBlockContractTest {
         int velocityReset = code.indexOf("entity.setDeltaMovement(Vec3.ZERO)");
         int creative = code.indexOf("player.isCreative()");
         int fullSet = code.indexOf("VoidArmorItem.isFullSet(armored)");
-        int hurt = code.indexOf("living.hurt(source, HURT_DAMAGE)");
+        int hurt = code.indexOf("living.hurt(source, damage)");
         assertTrue(velocityReset > 0, "缺少速度清零");
         assertTrue(creative > 0, "缺少创造模式豁免");
         assertTrue(fullSet > 0, "缺少整套虚空装甲免疫");

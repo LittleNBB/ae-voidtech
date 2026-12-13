@@ -95,9 +95,7 @@ public final class VoidArmorNet {
                 VoidPortalSyncPayload.STREAM_CODEC,
                 VoidArmorNetHandler::handlePortalSync);
 
-        // 侵蚀领域状态（雾距）：写到两端可加载的 VoidErosionClientState，
-        // VoidSpaceView 由它自己读。只发给领域所有者本人。
-        reg.playToClient(
+        reg.versioned("erosion-3").playToClient(
                 VoidErosionFieldStatePayload.TYPE,
                 VoidErosionFieldStatePayload.STREAM_CODEC,
                 VoidArmorNetHandler::handleErosionFieldState);

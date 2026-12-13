@@ -361,8 +361,7 @@ class VoidErosionFieldStateTest {
         }
         assertEquals(4, state.currentExpandLayer(), "已做完 0..3 共 4 层");
         assertTrue(state.beginRetract(START + 10));
-        assertEquals(geometry.layerCount() - 1, state.currentRetractLayer(),
-                "收回游标固定从最外层起（外层那些格从未转化，遍历时会自然跳过）");
+        assertEquals(3, state.currentRetractLayer(), "收回从已展开的最外层起");
     }
 
     @Test

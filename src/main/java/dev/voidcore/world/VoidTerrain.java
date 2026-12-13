@@ -2,8 +2,13 @@ package dev.voidcore.world;
 
 import dev.voidcore.VoidCore;
 import dev.voidcore.block.VoidSpaceBlock;
+import dev.voidcore.logic.VoidErosionExposure;
+import dev.voidcore.logic.VoidErosionRules;
+import dev.voidcore.logic.VoidErosionRules.RestoreDecision;
 import dev.voidcore.registry.ModAttachments;
 import dev.voidcore.registry.ModBlocks;
+import java.util.List;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.core.registries.Registries;
@@ -12,8 +17,10 @@ import net.minecraft.nbt.NbtUtils;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.shapes.CollisionContext;
@@ -35,6 +42,8 @@ import org.jetbrains.annotations.Nullable;
  * 快照与还原逻辑对两者完全一致 —— 记的都是被替换掉的真方块。</p>
  */
 public final class VoidTerrain {
+    private static final String FIELD_SNAPSHOT = "voidcore:erosion";
+    private static final int FIELD_UPDATE = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS;
 
     /** 免转化方块标签：{@code data/voidcore/tags/block/immune_to_void_conversion.json}。 */
     private static final TagKey<Block> IMMUNE_TO_VOID_CONVERSION =
@@ -42,6 +51,25 @@ public final class VoidTerrain {
                     ResourceLocation.fromNamespaceAndPath(VoidCore.MODID, "immune_to_void_conversion"));
 
     private VoidTerrain() {
+    }
+
+    public static boolean canErode(BlockGetter level, BlockPos pos, BlockState state) {
+        return !state.isAir() && !state.hasBlockEntity() && !state.is(IMMUNE_TO_VOID_CONVERSION)
+                && !VoidSpaceBlock.isVoid(state) && (state.getBlock() instanceof LiquidBlock
+                || state.getDestroySpeed(level, pos) >= 0.0F);
+    }
+
+    public static boolean erodeSolid(ServerLevel level, BlockPos pos) {
+        LevelChunk chunk = loadedChunk(level, pos);
+        if (chunk == null) return false;
+        BlockState original = chunk.getBlockState(pos);
+        if (original.isAir()) return false;
+        boolean eligible = canErode(level, pos, original);
+        boolean preserve = !original.getFluidState().isEmpty() || original.getBlock().hasDynamicShape()
+                || original.isSignalSource() || original.hasAnalogOutputSignal();
+        if (VoidErosionExposure.classify(eligible, eligible && !preserve && original.isCollisionShapeFullBlock(level, pos), preserve)
+                != VoidErosionExposure.Kind.STANDABLE) return false;
+        return writeVoid(level, chunk, pos, original, ModBlocks.VOID_SPACE_STANDABLE.get().defaultBlockState(), true);
     }
 
     /** 转化一格（普通虚空）。只有真正写入成功才返回 {@code true}。 */
@@ -75,7 +103,12 @@ public final class VoidTerrain {
                 || original.getDestroySpeed(level, pos) < 0.0F) {
             return false;
         }
-        if (!level.setBlock(pos, target, Block.UPDATE_ALL)) {
+        return writeVoid(level, chunk, pos, original, target, false);
+    }
+
+    private static boolean writeVoid(ServerLevel level, LevelChunk chunk, BlockPos pos,
+                                     BlockState original, BlockState target, boolean erosion) {
+        if (!level.setBlock(pos, target, erosion ? FIELD_UPDATE : Block.UPDATE_ALL)) {
             return false;
         }
 
@@ -88,7 +121,9 @@ public final class VoidTerrain {
                 chunk.setUnsaved(true);
             }
         } else {
-            records.put(key, NbtUtils.writeBlockState(original));
+            CompoundTag snapshot = NbtUtils.writeBlockState(original);
+            if (erosion) snapshot.putBoolean(FIELD_SNAPSHOT, true);
+            records.put(key, snapshot);
             chunk.setUnsaved(true);
         }
         return true;
@@ -130,30 +165,54 @@ public final class VoidTerrain {
 
     /** 潜行时还原为空气，便于清理原方块已失去支撑的虚空格。 */
     public static boolean restore(ServerLevel level, BlockPos pos, boolean toAir) {
-        LevelChunk chunk = loadedChunk(level, pos);
-        if (chunk == null) {
-            return false;
+        return restore(level, pos, toAir, false) == RestoreDecision.DONE;
+    }
+
+    public static RestoreDecision restoreErosion(ServerLevel level, BlockPos pos) {
+        return restore(level, pos, false, true);
+    }
+
+    public static void recoverErosion(ServerLevel level, LevelChunk chunk, Predicate<BlockPos> owned) {
+        CompoundTag records = chunk.getExistingDataOrNull(ModAttachments.VOID_TERRAIN);
+        if (records == null || records.isEmpty()) return;
+        for (String key : List.copyOf(records.getAllKeys())) {
+            boolean marked = records.getCompound(key).getBoolean(FIELD_SNAPSHOT);
+            if (!marked) continue;
+            BlockPos pos;
+            try {
+                pos = BlockPos.of(Long.parseLong(key));
+            } catch (NumberFormatException invalidKey) {
+                continue;
+            }
+            if (pos.getX() >> 4 != chunk.getPos().x || pos.getZ() >> 4 != chunk.getPos().z) continue;
+            boolean standable = chunk.getBlockState(pos).is(ModBlocks.VOID_SPACE_STANDABLE.get());
+            if (VoidErosionRules.recoverable(marked, standable, owned.test(pos))) restoreErosion(level, pos);
         }
-        if (!VoidSpaceBlock.isVoid(chunk.getBlockState(pos))) {
-            return false;
+    }
+
+    private static RestoreDecision restore(ServerLevel level, BlockPos pos, boolean toAir, boolean erosion) {
+        LevelChunk chunk = erosion ? level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) : loadedChunk(level, pos);
+        if (chunk == null) return RestoreDecision.RETRY;
+        BlockState current = chunk.getBlockState(pos);
+        if (erosion ? !current.is(ModBlocks.VOID_SPACE_STANDABLE.get()) : !VoidSpaceBlock.isVoid(current)) {
+            return RestoreDecision.ABANDON;
         }
 
         CompoundTag records = chunk.getExistingDataOrNull(ModAttachments.VOID_TERRAIN);
+        if (erosion && (records == null || !records.getCompound(key(pos)).getBoolean(FIELD_SNAPSHOT))) {
+            return RestoreDecision.ABANDON;
+        }
         BlockState original = toAir ? Blocks.AIR.defaultBlockState() : originalState(level, records, pos);
-        if (original == null) {
-            // 记录解析失败（旧档引用了已删除的方块）：宁可不动。
-            return false;
+        if (original == null || (erosion && original.isAir())) {
+            return RestoreDecision.ABANDON;
         }
-        // 用精确形状判定是否卡实体，而不是包围盒 —— 半砖、栏杆之类的非实心块不会被误判。
-        if (!level.isUnobstructed(original, pos, CollisionContext.empty())) {
-            return false;
-        }
-        if (!original.isAir() && !original.canSurvive(level, pos)) {
-            return false;
+        if (!erosion && (!level.isUnobstructed(original, pos, CollisionContext.empty())
+                || !original.isAir() && !original.canSurvive(level, pos))) {
+            return RestoreDecision.RETRY;
         }
 
-        if (!level.setBlock(pos, original, Block.UPDATE_ALL)) {
-            return false;
+        if (!level.setBlock(pos, original, erosion ? FIELD_UPDATE : Block.UPDATE_ALL)) {
+            return RestoreDecision.RETRY;
         }
         if (records != null) {
             String key = key(pos);
@@ -162,7 +221,7 @@ public final class VoidTerrain {
                 chunk.setUnsaved(true);
             }
         }
-        return true;
+        return RestoreDecision.DONE;
     }
 
     /**
