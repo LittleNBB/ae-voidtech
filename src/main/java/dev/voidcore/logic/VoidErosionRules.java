@@ -20,6 +20,22 @@ package dev.voidcore.logic;
  * {@link #pay(Purse)}，让 JUnit 直接钉死：空包付不出、一包只扣一颗、创造不扣。</p>
  */
 public final class VoidErosionRules {
+    public static final float FIELD_DAMAGE = 4.0F;
+
+    public enum WandAction { RESTORE_FIELD, RESTORE_EXISTING, RELEASE_SURFACE }
+
+    public static WandAction wandAction(boolean owned, boolean voidBlock) {
+        if (!voidBlock) return WandAction.RELEASE_SURFACE;
+        return owned ? WandAction.RESTORE_FIELD : WandAction.RESTORE_EXISTING;
+    }
+
+    public static boolean blocksExit(boolean active, boolean immune, boolean inside, boolean destinationInside) {
+        return active && !immune && inside && !destinationInside;
+    }
+
+    public static boolean recoverable(boolean fieldSnapshot, boolean stillStandable, boolean owned) {
+        return fieldSnapshot && stillStandable && !owned;
+    }
 
     /** 每 tick 消耗的虚空结晶数量。<b>口径固定为 1，不提供配置项。</b> */
     public static final int CRYSTALS_PER_TICK = 1;
@@ -130,15 +146,25 @@ public final class VoidErosionRules {
         return true;
     }
 
-    /**
-     * 两个球（半径 {@code radiusA} / {@code radiusB}）是否重叠。
-     *
-     * <p>用于「禁止与正在维持的其他领域空间重叠」：两者球心距离
-     * {@code <= radiusA + radiusB} 时存在至少一格的交集。</p>
-     */
     public static boolean spheresOverlap(long dx, long dy, long dz, int radiusA, int radiusB) {
         long reach = (long) radiusA + radiusB;
-        return dx * dx + dy * dy + dz * dz <= reach * reach;
+        if (Math.abs(dx) > reach || Math.abs(dy) > reach || Math.abs(dz) > reach) return false;
+        long distance = dx * dx + dy * dy + dz * dz;
+        if (distance <= reach * reach) return true;
+        if (distance >= (reach + 2) * (reach + 2)) return false;
+        for (int offsetX = 0; offsetX <= Math.abs(dx); offsetX++) {
+            for (int offsetY = 0; offsetY <= Math.abs(dy); offsetY++) {
+                int remainingA = (radiusA + 1) * (radiusA + 1) - 1 - offsetX * offsetX - offsetY * offsetY;
+                if (remainingA < 0) continue;
+                int otherX = (int) Math.abs(dx) - offsetX;
+                int otherY = (int) Math.abs(dy) - offsetY;
+                int remainingB = (radiusB + 1) * (radiusB + 1) - 1 - otherX * otherX - otherY * otherY;
+                if (remainingB >= 0 && (int) Math.sqrt(remainingA) + (int) Math.sqrt(remainingB) >= Math.abs(dz)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**

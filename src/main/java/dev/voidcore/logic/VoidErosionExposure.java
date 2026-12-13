@@ -1,109 +1,84 @@
 package dev.voidcore.logic;
 
-/**
- * 侵蚀领域「这一格该怎么处理」的<b>分类判据</b>（纯 JDK，零 Minecraft 依赖，可单测）。
- *
- * <h2>2026-12 需求变更：从「保留表面」改成「地表层可站立」</h2>
- *
- * <p><b>旧规格</b>（已废弃）：「只掏空被六邻域完全包裹的格，所有暴露表面一律保留」。
- * 实测证明这条是错的 —— 球在地表展开时全部表面都被保留，地形一点不变，
- * <b>从外面完全看不到领域存在，也看不到扩张</b>。</p>
- *
- * <p><b>新规格</b>（用户裁决）：「所有方块都变成虚空方块，只是地表那一层能站住」。</p>
- *
- * <p>三分类：</p>
- * <ul>
- *   <li>{@link Kind#STANDABLE} —— <b>地表层</b>。上方是空气、下方是实心，
- *       也就是「玩家脚下这一层」。转成<b>可站立的虚空方块</b>（外观相同、保留碰撞箱），
- *       于是视觉上它变了，但人站得住；</li>
- *   <li>{@link Kind#VOID} —— <b>内部层</b>。转成普通虚空方块（无碰撞）。
- *       挖空后能掉下去，这是虚空该有的样子；</li>
- *   <li>{@link Kind#SKIP} —— 不处理（已在球外 / 已是虚空 / 本领域已有归属）。</li>
- * </ul>
- *
- * <h2>为什么「地表层」判据是「上方空气 + 下方实心」而不是「上方空气」</h2>
- *
- * <p>只看「上方是空气」会把<b>树叶、草、花</b>这类悬空方块也判成地表层，
- * 它们变成可站立的虚空后会形成一片「浮在空中的地板」，既不像虚空也不好看。
- * 加上「下方实心」把它们排除掉 —— 真正的站立面必须下面有东西撑着。
- * 树干、建筑顶部同理被排除（下方是它们自己的结构，球内部分会按内部层处理）。</p>
- *
- * <h2>★ 为什么必须用「原始实心度快照」而不是实时读世界</h2>
- *
- * <p>扩张是<b>内→外</b>。处理层 3 时，它的内邻（层 2）<b>已经被转成虚空了</b>，
- * 而虚空的 {@code canOcclude()} 为 {@code false}。若实时判「下方是否实心」，
- * 内层刚变虚空就会让外层全都判不出地表层 —— 整个球的分类随扩张进度漂移，
- * 每次展开结果都不一致。所以调用方必须维护原始实心度快照，
- * 本类只消费「转化前」的值。</p>
- *
- * <h2>为什么入参是裸 {@code boolean} 而不是枚举数组</h2>
- *
- * <p>① 调用点零分配（每 tick 要判上千格）；② JUnit 可以<b>直接穷举</b>
- * 「上方 × 下方 × 球内 × 已虚空 × 已归属」的全部组合，把每条分类钉死。</p>
- */
-public final class VoidErosionExposure {
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 
-    /** 一格的处置方式。 */
-    public enum Kind {
-        /** 不处理：球外 / 已是虚空 / 本领域已有归属。 */
-        SKIP,
-        /** 地表层：转成<b>可站立</b>的虚空方块（保留碰撞箱，人能站）。 */
-        STANDABLE,
-        /** 内部层：转成普通虚空方块（无碰撞）。 */
-        VOID
-    }
+public final class VoidErosionExposure {
+    public enum Kind { SKIP, STANDABLE, PROJECT }
 
     private VoidErosionExposure() {
     }
 
-    /**
-     * 判定这一格该怎么处理。
-     *
-     * @param insideSphere      是否在有效球体内（凸起层裁掉后的范围）
-     * @param alreadyVoid       该格当前是否已是虚空方块（普通或可站立）
-     * @param ownedByThisField  该格是否已归本领域所有
-     * @param selfSolid         该格自身的<b>原始</b>实心度
-     * @param aboveSolid        上方邻格的<b>原始</b>实心度
-     * @param belowSolid        下方邻格的<b>原始</b>实心度
-     * @return 处置方式
-     */
-    public static Kind classify(boolean insideSphere,
-                                boolean alreadyVoid,
-                                boolean ownedByThisField,
-                                boolean selfSolid,
-                                boolean aboveSolid,
-                                boolean belowSolid) {
-        // ① 球外不碰。
-        if (!insideSphere) {
-            return Kind.SKIP;
-        }
-        // ② 已是虚空 / 已是本领域：跳过。
-        //    绝不能重新转化 —— VoidTerrain.convert 会把「当前状态」（虚空本身）
-        //    写进快照，覆盖掉真正的原方块，那格此后永久不可还原。
-        if (alreadyVoid || ownedByThisField) {
-            return Kind.SKIP;
-        }
-        // ③ 自身不是实心（空气 / 水 / 火把这类）→ 没有可转化的实体，跳过。
-        //    注意：空气格本来也无需处理，它已经是「空」的了。
-        if (!selfSolid) {
-            return Kind.SKIP;
-        }
-        // ④ 地表层：上方是空气、下方有支撑 → 可站立。
-        if (!aboveSolid && belowSolid) {
-            return Kind.STANDABLE;
-        }
-        // ⑤ 其余实心格一律转普通虚空（内部层）。
-        return Kind.VOID;
+    public static boolean covers(int layers, int dx, int dy, int dz) {
+        return dx > -layers && dx < layers && dy > -layers && dy < layers && dz > -layers && dz < layers
+                && dx * dx + dy * dy + dz * dz < layers * layers;
     }
 
-    /**
-     * 该分类是否需要写入方块。
-     *
-     * <p>单独开一个方法是为了让调用点的语义显式：
-     * {@code if (!needsWrite(kind)) continue;} 比
-     * {@code if (kind == SKIP) continue;} 更难写错方向。</p>
-     */
-    public static boolean needsWrite(Kind kind) {
-        return kind == Kind.STANDABLE || kind == Kind.VOID;
+    public static float progress(float layers, int radius) {
+        float fraction = Math.clamp(layers / (radius + 1), 0.0F, 1.0F);
+        return fraction * fraction * (3.0F - 2.0F * fraction);
+    }
+
+    public static float fogEnd(float strength, int radius) {
+        return 1.5F + (radius * 1.6F - 1.5F) / Math.max(strength, 0.001F);
+    }
+
+    public static float textureU(int side, int blockX, int blockZ, float localX, float localZ) {
+        return switch (side) {
+            case 2 -> ((-blockX - 1 & 3) + 1 - localX) / 4;
+            case 4 -> ((blockZ & 3) + localZ) / 4;
+            case 5 -> ((-blockZ - 1 & 3) + 1 - localZ) / 4;
+            default -> ((blockX & 3) + localX) / 4;
+        };
+    }
+
+    public static float textureV(int side, int blockY, int blockZ, float localY, float localZ) {
+        return switch (side) {
+            case 0 -> ((-blockZ - 1 & 3) + 1 - localZ) / 4;
+            case 1 -> ((blockZ & 3) + localZ) / 4;
+            default -> ((-blockY - 1 & 3) + 1 - localY) / 4;
+        };
+    }
+
+    public static boolean sectionChanged(int dx, int dy, int dz, int before, int after) {
+        if (before == after) return false;
+        int nearX = Math.clamp(0, dx, dx + 15);
+        int nearY = Math.clamp(0, dy, dy + 15);
+        int nearZ = Math.clamp(0, dz, dz + 15);
+        int farX = Math.max(Math.abs(dx), Math.abs(dx + 15));
+        int farY = Math.max(Math.abs(dy), Math.abs(dy + 15));
+        int farZ = Math.max(Math.abs(dz), Math.abs(dz + 15));
+        return covers(Math.max(before, after), nearX, nearY, nearZ)
+                && !covers(Math.min(before, after), farX, farY, farZ);
+    }
+
+    public record Face(int dx, int dy, int dz, int side) {}
+
+    public static int shellFloor(int layers, int radius) {
+        return layers == 0 ? radius + 1 : radius - 2 * (layers - 1);
+    }
+
+    public static List<Face> shell(VoidSphereGeometry sphere) {
+        List<Face> faces = new ArrayList<>();
+        int layer = sphere.radius();
+        for (int index = 0; index < sphere.layerSize(layer); index++) {
+            int dx = sphere.offsetX(layer, index);
+            int dy = sphere.offsetY(layer, index);
+            int dz = sphere.offsetZ(layer, index);
+            if (!sphere.inside(dx, dy - 1, dz)) faces.add(new Face(dx, dy, dz, 0));
+            if (!sphere.inside(dx, dy + 1, dz)) faces.add(new Face(dx, dy, dz, 1));
+            if (!sphere.inside(dx, dy, dz - 1)) faces.add(new Face(dx, dy, dz, 2));
+            if (!sphere.inside(dx, dy, dz + 1)) faces.add(new Face(dx, dy, dz, 3));
+            if (!sphere.inside(dx - 1, dy, dz)) faces.add(new Face(dx, dy, dz, 4));
+            if (!sphere.inside(dx + 1, dy, dz)) faces.add(new Face(dx, dy, dz, 5));
+        }
+        faces.sort(Comparator.comparingInt(Face::dy).reversed());
+        return faces;
+    }
+
+    public static Kind classify(boolean eligible, boolean fullCube, boolean preserveState) {
+        if (!eligible) return Kind.SKIP;
+        return fullCube && !preserveState ? Kind.STANDABLE : Kind.PROJECT;
     }
 }

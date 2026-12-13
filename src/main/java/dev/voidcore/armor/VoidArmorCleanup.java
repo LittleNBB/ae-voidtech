@@ -77,8 +77,7 @@ public final class VoidArmorCleanup {
         VoidArmorNetHandler.sendPortalSync(sp);
         // 侵蚀领域的雾状态同样要清：VoidErosionClientState 是客户端进程级静态字段，
         // 与「当前连接」无关，不清会让玩家一进服就带着上一次会话的雾。
-        // 传 null 等价于「现在没有领域」——与 sendPhaseState(sp, false) 同一个理由。
-        VoidArmorNetHandler.sendErosionFieldState(sp, null);
+        VoidErosionService.sync(sp);
     }
 
     /**
@@ -202,6 +201,7 @@ public final class VoidArmorCleanup {
         VoidErosionService.cancelFor(player.getUUID());
         // reset() 而不是 forget()：玩家仍然在线，运行时条目留着（省一次分配），
         // 但模块生效集/相位意图/穿门冷却全部回到初值，避免旧维度的事实泄漏到新维度。
+        VoidErosionService.sync(player);
         VoidArmorRuntime.of(player).reset();
     }
 }

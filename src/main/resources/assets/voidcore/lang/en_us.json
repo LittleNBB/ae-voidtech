@@ -578,7 +578,7 @@
   "voidcore.tooltip.void_armor.module.phase.name": "Void Phase Module",
   "voidcore.tooltip.void_armor.module.phase.desc": "Walk through solid blocks like a spectator",
   "voidcore.tooltip.void_armor.module.erosion.name": "Void Erosion Module",
-  "voidcore.tooltip.void_armor.module.erosion.desc": "Press R to deploy a void field (base radius 16, +4 per extra module, up to 4), press R again to retract it layer by layer from the outside in. Only enclosed blocks are converted, so the surface stays solid and walkable. Maintaining costs 1 void crystal per tick",
+  "voidcore.tooltip.void_armor.module.erosion.desc": "Press R to deploy or retract a field. Radius 16, +4 per extra module, up to 5 modules. Creatures without a full Void Armor set freeze and take 4 damage per tick. Right-click a block with the Void Wand to restore it before mining. Costs 1 void crystal per tick.",
   "voidcore.tooltip.void_armor.module.count": "x%s",
   "voidcore.tooltip.void_armor.module.siphon.name": "Void Siphon Module",
   "voidcore.tooltip.void_armor.module.siphon.desc": "When your inventory has no void crystals, draws them from the ME network of the wireless access point this helm is linked to. Link it by placing the helm in the access point's link slot",

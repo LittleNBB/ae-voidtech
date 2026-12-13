@@ -578,7 +578,7 @@
   "voidcore.tooltip.void_armor.module.phase.name": "虚空相位模块",
   "voidcore.tooltip.void_armor.module.phase.desc": "像旁观者一样穿过固体方块",
   "voidcore.tooltip.void_armor.module.erosion.name": "虚空侵蚀模块",
-  "voidcore.tooltip.void_armor.module.erosion.desc": "按 R 展开虚空领域（基础 16 格，每多装 1 个 +4 格，上限 4 个），再按 R 由外向内逐层收回；只掏空内部、保留表面，所以可以站在上面；维持每 tick 消耗 1 颗虚空结晶",
+  "voidcore.tooltip.void_armor.module.erosion.desc": "按 R 展开或收回领域，半径 16 格，每多装 1 个增加 4 格，最多 5 个。未穿齐虚空装甲的生物会被冻结并每 tick 受到 4 点伤害。用虚空手杖右键还原方块后可正常挖掘。每 tick 消耗 1 颗虚空结晶。",
   "voidcore.tooltip.void_armor.module.count": "×%s",
   "voidcore.tooltip.void_armor.module.siphon.name": "虚空汲取模块",
   "voidcore.tooltip.void_armor.module.siphon.desc": "背包里没有虚空结晶时，改从头盔绑定的 ME 无线访问点所在网络抽取；把头盔放进访问点界面的链接槽即可绑定",

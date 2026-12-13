@@ -99,6 +99,7 @@ public final class VoidErosionFieldState {
 
     /** 本领域亲手转化的格（包围盒扁平位，见 {@link VoidSphereGeometry#ownershipIndex}）。 */
     private final java.util.BitSet ownership;
+    private final java.util.BitSet released = new java.util.BitSet();
 
     /** 维持期 presence 巡检的扁平游标。 */
     private int reconcileCursor;
@@ -134,6 +135,37 @@ public final class VoidErosionFieldState {
 
     public Stage stage() {
         return this.stage;
+    }
+
+    public int activeLayers() {
+        if (finished()) return 0;
+        return retracting() ? this.retractCursor.layer() + 1
+                : this.expandCursor.doneSteps() + (this.expandCursor.cursor() > 0 ? 1 : 0);
+    }
+
+    public boolean convertedAt(int dx, int dy, int dz) {
+        return VoidErosionExposure.covers(activeLayers(), dx, dy, dz)
+                && !this.released.get(this.geometry.ownershipIndex(dx, dy, dz));
+    }
+
+    public boolean release(int dx, int dy, int dz) {
+        if (!convertedAt(dx, dy, dz)) return false;
+        if (owns(dx, dy, dz)) markRestored(dx, dy, dz);
+        this.released.set(this.geometry.ownershipIndex(dx, dy, dz));
+        return true;
+    }
+
+    public int[] releasedCells() {
+        return this.released.isEmpty() ? new int[0] : this.released.stream().toArray();
+    }
+
+    public static java.util.BitSet decodeReleased(VoidSphereGeometry sphere, int[] cells) {
+        java.util.BitSet result = new java.util.BitSet();
+        for (int cell : cells) {
+            if (cell < 0 || cell >= sphere.boxCells()) throw new IllegalArgumentException("Invalid released cell");
+            result.set(cell);
+        }
+        return result;
     }
 
     public long startedAt() {
@@ -316,9 +348,13 @@ public final class VoidErosionFieldState {
         if (this.stage == Stage.RETRACTING || this.stage == Stage.FINISHED) {
             return false;
         }
+        int reached = activeLayers();
         this.stage = Stage.RETRACTING;
         this.retractStartedAt = gameTime;
         this.retractCursor.reset();
+        while (this.retractCursor.layer() >= reached) {
+            this.retractCursor.advance(this.retractCursor.remainingInLayer());
+        }
         this.reconcileCursor = 0;
         return true;
     }
@@ -351,12 +387,21 @@ public final class VoidErosionFieldState {
         return index >= 0 && this.ownership.get(index);
     }
 
+    public boolean recordRestore(int dx, int dy, int dz, VoidErosionRules.RestoreDecision decision) {
+        if (!owns(dx, dy, dz)) return true;
+        switch (decision) {
+            case DONE -> markRestored(dx, dy, dz);
+            case ABANDON -> abandonOwnership(dx, dy, dz);
+            case RETRY, SKIP -> { return false; }
+        }
+        return true;
+    }
+
     /** 记「这格由本领域转化」。 */
     public void markOwned(int dx, int dy, int dz) {
         int index = this.geometry.ownershipIndex(dx, dy, dz);
-        if (index >= 0) {
-            this.ownership.set(index);
-        }
+        if (index < 0 || this.released.get(index) || this.ownership.get(index)) return;
+        this.ownership.set(index);
         this.converted++;
     }
 
@@ -428,22 +473,8 @@ public final class VoidErosionFieldState {
         this.reconcileCursor = to >= total ? 0 : Math.max(0, to);
     }
 
-    /**
-     * 完整展开的预计 tick 数（<b>诊断值，不是调度依据</b>）。
-     *
-     * <h2>★ 必须走 {@link VoidErosionBudget}，不能用几何类的旧估算</h2>
-     *
-     * <p>几何类的 {@code totalTickCost()} 用的是「{@code ceil(层格数 / 每tick预算)}」，
-     * 那是「每层按预算尽快做完」的旧口径 —— <b>不含「每层 1~3 tick 分档」</b>。
-     * 直接用它算出来的值会明显偏小（实测 17 而不是 21），
-     * 因为它不知道内层被人为放慢到 2~3 tick。</p>
-     *
-     * <p>真正的时长只有一处真相：让预算游标干跑一遍
-     * （{@link VoidErosionBudget#dryRunTicks()}），它逐 tick 模拟 {@code advance}。
-     * 这样诊断值与实际调度永远一致，改了分档规则也不用同步改这里。</p>
-     */
     public int estimatedTicks() {
-        return VoidErosionBudget.expanding(this.geometry).dryRunTicks();
+        return this.geometry.totalTickCost();
     }
 
     /** 停服/异常兜底：把状态直接收尾，不再尝试任何方块操作。 */

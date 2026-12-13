@@ -33,6 +33,8 @@ final class VoidSpaceModel extends BakedModelWrapper<BakedModel> {
             ResourceLocation.fromNamespaceAndPath(VoidCore.MODID, "block/void_space_rims"));
     private static final ModelResourceLocation SPACE_MODEL = new ModelResourceLocation(
             ResourceLocation.fromNamespaceAndPath(VoidCore.MODID, "void_space"), "");
+    private static final ModelResourceLocation STANDABLE_MODEL = new ModelResourceLocation(
+            VoidCore.id("void_space_standable"), "");
     private static final ModelProperty<Surface> SURFACE = new ModelProperty<>();
     private static final ChunkRenderTypeSet WITH_RIM = ChunkRenderTypeSet.of(
             RenderType.solid(), RenderType.translucent());
@@ -52,7 +54,9 @@ final class VoidSpaceModel extends BakedModelWrapper<BakedModel> {
         BakedModel space = models.get(SPACE_MODEL);
         BakedModel rim = models.get(RIM_MODEL);
         if (space != null && rim != null) {
-            models.put(SPACE_MODEL, new VoidSpaceModel(space, rim));
+            VoidSpaceModel wrapped = new VoidSpaceModel(space, rim);
+            models.put(SPACE_MODEL, wrapped);
+            models.replace(STANDABLE_MODEL, wrapped);
         }
     }
 

@@ -12,7 +12,7 @@ import net.minecraft.world.item.ItemStack;
  * 虚空装甲模块的种类枚举（唯一权威来源）。
  *
  * <p><b>模块按槽位归属</b>：每种模块只装得进它 {@link #slot() 所属槽位}的那一件装甲。
- * 每件装甲上每种模块最多装 {@link #maxCount()} 个（2026-12 起侵蚀模块可叠到 4 个，
+ * 每件装甲上每种模块最多装 {@link #maxCount()} 个（侵蚀模块可叠到 5 个，
  * 其余都是 1）。</p>
  * <ul>
  *   <li>{@link #PORTAL} —— {@code voidcore:void_portal_module}（虚空传送模块），胸甲；</li>
@@ -43,11 +43,6 @@ public enum VoidArmorModule implements StringRepresentable {
 
     /**
      * 虚空侵蚀模块（<b>头盔</b>）。
-     *
-     * <p>按新按键后以玩家当前位置为球心，启动球形侵蚀领域：
-     * 按离球心距离从内到外逐层把方块变成 {@code voidcore:void_space}，
-     * <b>地表层</b>转成可站立的变体 {@code voidcore:void_space_standable}（保留碰撞箱，
-     * 玩家站得住），其余转普通虚空。</p>
      *
      * <p><b>可堆叠</b>（用户裁决 Q5，2026-12 扩到 5 档）：1/2/3/4/5 个
      * → 有效半径 16/20/24/28/32 格，第 6 个装不进头盔。半径推导的唯一真相在
@@ -106,7 +101,7 @@ public enum VoidArmorModule implements StringRepresentable {
     /**
      * 这种模块最多能装几个（与 {@code VoidWandPlugin#maxCount} 同构）。
      *
-     * <p>只有 {@link #EROSION} 是 4（每多 1 个有效半径 +4 格），其余都是 1。
+     * <p>只有 {@link #EROSION} 是 5（每多 1 个有效半径 +4 格），其余都是 1。
      * 工作台的 {@code canInstallOne} 与 {@code maxInstallAmount} 都读这里，
      * 不在别处维护第二张上限表。</p>
      */

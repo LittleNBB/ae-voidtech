@@ -445,19 +445,8 @@ public final class VoidSphereGeometry {
         return layerTickCost(layer, DEFAULT_BLOCKS_PER_TICK);
     }
 
-    /**
-     * 完整展开的预计 tick 数 = {@code Σ ceil(layerSize(r) / 2000)}。
-     *
-     * <p>实测 21 / 32 / 47 / 67 tick（逐层求和，不是只看最外层）。
-     * 内层 13 层（0..12，最大 1970 格）各 1 tick，外层自然摊成 2~5 tick ——
-     * 这就是「内层快、外层慢」。</p>
-     */
     public int totalTickCost() {
-        int ticks = 0;
-        for (int layer = 0; layer < this.layerCount; layer++) {
-            ticks += layerTickCost(layer, DEFAULT_BLOCKS_PER_TICK);
-        }
-        return ticks;
+        return VoidErosionBudget.expanding(this).dryRunTicks();
     }
 
     /**

@@ -147,19 +147,13 @@ public class VoidSpaceBlock extends Block {
         if (!(level instanceof ServerLevel serverLevel)) {
             return;
         }
-        // ⓪ 收回期豁免：本格若属于某个「正在收回」的侵蚀领域，就<b>不冻结、不伤害</b>。
-        //
-        // 这不是优化，而是收回能否成功的前提：VoidTerrain.restore 在格内有实体时
-        // （!isUnobstructed）拒绝还原，而本类的冻结又让实体永远走不出去 ——
-        // 两条规格直接冲突，结果是那一格永久留在虚空。放开后占用者能外移，
-        // 领域的重试才还得上。范围严格限定在「正在收回的领域 + 它自己转化的格」，
-        // 所以手杖造的虚空、其他仍在维持的领域、以及扩张/维持期的领域行为完全不变。
-        //
-        // 必须带上 serverLevel：BlockPos 不含维度，只按坐标匹配会让「另一个维度同坐标
-        // 正在收回的领域」把这里的冻结/伤害也解除掉。
-        if (VoidErosionService.suppressesEffectAt(serverLevel, pos)) {
+        if (VoidErosionService.affects(serverLevel, entity.blockPosition())) {
             return;
         }
+        applyErosion(serverLevel, entity, HURT_DAMAGE);
+    }
+
+    public static void applyErosion(ServerLevel serverLevel, Entity entity, float damage) {
 
         // ① 穿齐整套虚空装甲：领域对其<b>完全没有影响</b> —— 既不冻结也不伤害。
         //
@@ -203,7 +197,7 @@ public class VoidSpaceBlock extends Block {
         // 先记标记再结算：hurt 内部可能触发死亡与其它监听器，
         // 若它们间接再次进入本方法，标记必须已经就位。
         data.putLong(LAST_HURT_TICK_KEY, now);
-        living.hurt(source, HURT_DAMAGE);
+        living.hurt(source, damage);
     }
 
     /** 供测试/诊断：单次伤害值（避免各处硬编码）。 */

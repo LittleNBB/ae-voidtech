@@ -7,6 +7,9 @@
     "PlayerPhaseMixin"
   ],
   "client": [
+    "ErosionCloudMixin",
+    "ErosionOutlineMixin",
+    "ErosionSectionMixin",
     "LevelRendererInvoker"
   ],
   "injectors": {
