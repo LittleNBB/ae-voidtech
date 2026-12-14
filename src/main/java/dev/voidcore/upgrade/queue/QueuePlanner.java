@@ -537,6 +537,20 @@ public final class QueuePlanner {
                     new QueueBlockReason.WaitingPrerequisite(unmet));
         }
 
+        // ---- 物质转化端口（独立于升级前置，只在该节点本可购买时成立）----
+        //
+        // 缺端口不是「升级前置未满足」：matter_conversion_port 是方块不是节点（快照里没有定义、
+        // 也买不到），把它当 nodeId 塞进 WaitingPrerequisite 会让 UI 显示一条无法执行的购买提示。
+        // 所以它单独成一条 MissingMatterPort 原因，状态仍归 WAITING_PREREQUISITE
+        // （两者语义都是「等一个外部条件恢复，别下合成单、别执行」）。
+        //
+        // 上下文只在「升级 evaluator 本身允许购买、且端口研究门槛单独阻挡」时返回 true；
+        // EraLocked / NodeDisabled / GroupNotSatisfied 等已由上面的分支处理，不会被误报成缺端口。
+        if (ctx.missingMatterPort(nodeId)) {
+            return new EntryOutcome(nodeId, QueueStatus.WAITING_PREREQUISITE,
+                    new QueueBlockReason.MissingMatterPort(nodeId));
+        }
+
         // ---- 支付能力（先问够不够，再问缺多少）----
         //
         // 两次询问而不是一次：canAffordNow 是便宜的布尔判断，missingFor 要展开成本表、

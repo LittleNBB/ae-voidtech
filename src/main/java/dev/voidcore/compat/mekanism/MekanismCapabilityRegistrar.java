@@ -1,7 +1,6 @@
 package dev.voidcore.compat.mekanism;
 
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
-import dev.voidcore.logic.NodeIds;
 import mekanism.common.capabilities.Capabilities;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
@@ -40,7 +39,7 @@ final class MekanismCapabilityRegistrar {
                     if (!PowerCoreBlockEntity.isInputFace(side)) {
                         return null;
                     }
-                    if (!be.isUnlocked(NodeIds.CHEMICAL_INPUT)) {
+                    if (!be.matterChemicalInputOpen()) {
                         return null;
                     }
                     MekanismChemicalHandler handler = handlerOf(be);

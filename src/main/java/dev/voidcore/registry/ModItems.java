@@ -204,6 +204,11 @@ public final class ModItems {
             REGISTER.register("matter_conversion_infill",
                     () -> new BlockItem(ModBlocks.MATTER_CONVERSION_INFILL.get(), new Item.Properties()));
 
+    /** 物质转化端口方块物品（显示名走 {@code block.voidcore.matter_conversion_port}）。 */
+    public static final DeferredHolder<Item, BlockItem> MATTER_CONVERSION_PORT =
+            REGISTER.register("matter_conversion_port",
+                    () -> new BlockItem(ModBlocks.MATTER_CONVERSION_PORT.get(), new Item.Properties()));
+
     // 虚境编织环自有硬件。与上方同理：显示名只写 `block.voidcore.<id>` 一份。
 
     public static final DeferredHolder<Item, BlockItem> VOID_WEAVING_FRAME =

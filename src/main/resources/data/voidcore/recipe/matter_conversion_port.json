@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "voidcore:matter_conversion_infill"
+    },
+    {
+      "item": "voidcore:matter_conversion_junction"
+    },
+    {
+      "item": "ae2:fluix_crystal"
+    }
+  ],
+  "result": {
+    "id": "voidcore:matter_conversion_port",
+    "count": 1
+  }
+}

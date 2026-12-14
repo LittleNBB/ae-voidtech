@@ -161,6 +161,8 @@ public final class QueueWireMapper {
             case QueueBlockReason.QuarantinedNode n -> "节点被隔离";
             case QueueBlockReason.DisabledNode n -> "节点被禁用";
             case QueueBlockReason.WaitingPrerequisite p -> "等前置 " + p.nodeId();
+            case QueueBlockReason.MissingMatterPort m ->
+                    "缺物质转化端口（在物质转化环的衬板位安装端口后再研究 " + m.nodeId() + "）";
             case QueueBlockReason.UnreachableNotCondition n -> "被排除条件挡死";
             case QueueBlockReason.OwnerChanged o -> "核心所有者已变更";
             case QueueBlockReason.GlobalPause p -> "整队暂停：" + describePause(p.cause());

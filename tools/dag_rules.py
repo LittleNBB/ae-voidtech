@@ -350,6 +350,21 @@ def rule_era_entry_validity(res, nodes: dict):
                 f"时代{era} 存在节点但没有声明入口（era_entry 指向自己的节点）")
 
 
+# 三个物质转化端口研究节点特意保留的旧解锁前置（镜像 Java
+# MatterPortGate.acceptsLegacyPrerequisite）。豁免只作用于「对应节点的显式 all 前置」，
+# 不放宽 any/group，也不涉及其它节点。
+_LEGACY_PREREQ_EXEMPT = {
+    "matter_port_item": "ae_extract",
+    "matter_port_fluid": "fluid_input",
+    "matter_port_chemical": "chemical_input",
+}
+
+
+def _accepts_legacy_prerequisite(node_id, prereq_id):
+    """该 node_id 是否特意保留 prereq_id 作为跨时代旧前置（仅三个端口研究节点 + 对应物态）。"""
+    return _LEGACY_PREREQ_EXEMPT.get(node_id) == prereq_id
+
+
 def rule_era_boundary(res, nodes: dict):
     """
     时代边界规则 A/B/C。
@@ -390,6 +405,12 @@ def rule_era_boundary(res, nodes: dict):
             for p in n.all_prereq_ids():
                 src = nodes.get(p)
                 if src is None or src.id == entry.id:
+                    continue
+                # 端口研究节点的旧解锁前置：只有当入口与它都是该节点的「显式 all 前置」时才放行
+                # （镜像 Java UpgradeTreeValidator 的 MatterPortGate 豁免；不放宽 any/group）。
+                if (entry.id in n.all
+                        and p in n.all
+                        and _accepts_legacy_prerequisite(n.id, p)):
                     continue
                 if src.era_rank < k:
                     err(res, "ERA_CROSS_WITHOUT_ENTRY",

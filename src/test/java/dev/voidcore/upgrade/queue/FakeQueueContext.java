@@ -81,6 +81,9 @@ class FakeQueueContext implements QueueContext {
     /** 能被 AE 合成出来的物品 id（不在集合里 = 造不出来）。默认空。 */
     final Set<String> craftableItemIds = new LinkedHashSet<>();
 
+    /** 「仅因缺物质转化端口而不可研究」的节点 id（不在集合里 = 不缺端口）。默认空。 */
+    final Set<String> missingMatterPortIds = new LinkedHashSet<>();
+
     /** 活动任务；默认 {@code null}（没有单在跑）。 */
     ActiveCraft activeCraft;
 
@@ -166,6 +169,12 @@ class FakeQueueContext implements QueueContext {
         return this;
     }
 
+    /** 让某个节点进入「仅因缺物质转化端口而不可研究」的状态（{@link #missingMatterPort} 返回 true）。 */
+    FakeQueueContext missingPort(String... nodeIds) {
+        missingMatterPortIds.addAll(List.of(nodeIds));
+        return this;
+    }
+
     // =====================================================================================
     // 日志断言辅助
     // =====================================================================================
@@ -215,6 +224,12 @@ class FakeQueueContext implements QueueContext {
         callLog.add("firstUnmetPrerequisite");
         // 返回 null = 前置全满足。这里直接复用 Map 的 null 语义，不需要额外哨兵。
         return unmetPrereq.get(nodeId);
+    }
+
+    @Override
+    public boolean missingMatterPort(String nodeId) {
+        callLog.add("missingMatterPort");
+        return missingMatterPortIds.contains(nodeId);
     }
 
     @Override

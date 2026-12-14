@@ -824,4 +824,69 @@ class QueuePlannerTest {
                     "轮不到扫描缺口就返回了（第一个 READY 已经在 ③-3 命中）");
         }
     }
+
+    // =====================================================================================
+    // ④ 物质转化端口：独立原因，不得伪装成「等前置 matter_conversion_port」
+    // =====================================================================================
+
+    @Nested
+    @DisplayName("④ 缺物质转化端口：独立原因、不伪装前置")
+    class MatterPortBlock {
+
+        @Test
+        @DisplayName("缺端口 → WAITING_PREREQUISITE + MissingMatterPort(研究节点)，不是 WaitingPrerequisite")
+        void missingPortIsIndependentReason() {
+            ctx.missingPort("matter_port_item");
+            QueuePlanner.Plan p = plan(queue(entry("matter_port_item", 0)), ctx);
+
+            QueuePlanner.EntryOutcome outcome = p.outcomes().get(0);
+            assertEquals(QueueStatus.WAITING_PREREQUISITE, outcome.status(),
+                    "缺端口是「等外部条件」，与升级前置同归等待，但原因必须分开");
+            QueueBlockReason.MissingMatterPort reason = assertInstanceOf(
+                    QueueBlockReason.MissingMatterPort.class, outcome.reason(),
+                    "缺端口必须是独立的 MissingMatterPort");
+            assertEquals("matter_port_item", reason.nodeId(),
+                    "原因带的是研究节点 id，不是方块 matter_conversion_port");
+            assertFalse(outcome.reason() instanceof QueueBlockReason.WaitingPrerequisite,
+                    "绝不能伪装成「等前置」—— matter_conversion_port 不是可购买的升级节点");
+            assertInstanceOf(QueueAction.Wait.class, p.action(),
+                    "缺端口不下合成单、不执行");
+        }
+
+        @Test
+        @DisplayName("升级前置未满足优先于缺端口：先报 WaitingPrerequisite(真实前置)")
+        void unmetUpgradePrerequisiteWinsOverMissingPort() {
+            // 同一研究节点：既有真实未满足的升级前置，又缺端口。
+            // 真实前置（GroupNotSatisfied）优先；缺端口不得抢先报告。
+            ctx.unmet("matter_port_item", "era2_entry").missingPort("matter_port_item");
+            QueuePlanner.Plan p = plan(queue(entry("matter_port_item", 0)), ctx);
+
+            QueueBlockReason.WaitingPrerequisite reason = assertInstanceOf(
+                    QueueBlockReason.WaitingPrerequisite.class, p.outcomes().get(0).reason(),
+                    "真实未满足的升级前置应优先，缺端口不得抢先");
+            assertEquals("era2_entry", reason.nodeId());
+        }
+
+        @Test
+        @DisplayName("缺端口文案不出现「等前置 matter_conversion_port」")
+        void descriptionNeverAimsAtBuyingPortAsPrerequisite() {
+            String text = dev.voidcore.upgrade.net.QueueWireMapper.describeReason(
+                    new QueueBlockReason.MissingMatterPort("matter_port_item"));
+            assertFalse(text.contains("matter_conversion_port"),
+                    "文案不能把方块当成可购买的节点：" + text);
+            assertFalse(text.contains("等前置"),
+                    "不能显示成「等前置（买下它就能推进）」：" + text);
+            assertTrue(text.contains("端口"),
+                    "必须明确告诉玩家缺的是物质转化端口：" + text);
+        }
+
+        @Test
+        @DisplayName("默认世界（不缺端口）不会产出 MissingMatterPort")
+        void noMissingPortNoReason() {
+            ctx.afford("matter_port_item");
+            QueuePlanner.Plan p = plan(queue(entry("matter_port_item", 0)), ctx);
+            assertEquals(QueueStatus.READY, p.outcomes().get(0).status());
+            assertFalse(p.outcomes().get(0).reason() instanceof QueueBlockReason.MissingMatterPort);
+        }
+    }
 }

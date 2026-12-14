@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "layer": 29,
+  "kind": "system",
+  "role": "branch",
+  "pacing": "minor_unlock",
+  "category": "convenience",
+  "enabled": true,
+  "note": "物质转化端口·化学品通道：在成型环衬板位安装端口且装 Mekanism 后解锁",
+  "costs": [
+    {
+      "tag": "c:gems/diamond",
+      "count": 32
+    }
+  ],
+  "prerequisites": {
+    "all": [
+      "era2_entry",
+      "chemical_input"
+    ],
+    "any": [],
+    "groups": []
+  },
+  "era": 2
+}

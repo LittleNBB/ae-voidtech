@@ -288,6 +288,17 @@ public final class ModBlocks {
             REGISTER.register("matter_conversion_infill", () -> new Block(
                     ringHardwareProps(MapColor.COLOR_GRAY)));
 
+    /**
+     * 物质转化端口：安装在成型环衬板位上的普通方块，用来把外部物质接入转换环。
+     *
+     * <p>它没有独立方块实体、不接网络节点、不经管道、没有库存与界面。判定「端口是否有效」
+     * 靠 {@code StructureBlueprint} 的可选装饰格位（衬板位）里是否出现了本方块 ——
+     * 端口的加入不改变环的成型条件（衬板位本就是可选装饰，缺了环照样成立）。</p>
+     */
+    public static final DeferredHolder<Block, Block> MATTER_CONVERSION_PORT =
+            REGISTER.register("matter_conversion_port", () -> new Block(
+                    ringHardwareProps(MapColor.COLOR_GRAY)));
+
     // 虚境编织环（第二个环）自有硬件
 
     /**

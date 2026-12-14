@@ -181,6 +181,119 @@ class UpgradeTreeValidatorTest {
         }
     }
 
+    // ---- 2b. 端口研究节点旧解锁前置的跨时代豁免 -----------------------------------------------
+
+    /**
+     * 三个物质转化端口研究节点可以带「对应旧解锁」作为跨代前置，但<b>只在显式 all 里</b>。
+     *
+     * <p>镜像 {@code tools/test_dag_rules.py::TestMatterPortLegacyPrerequisite}：
+     * 判定式是「入口与旧解锁都在 {@code all}」+ {@code MatterPortGate.acceptsLegacyPrerequisite}，
+     * 两者缺一即报 {@code ERA_CROSS_WITHOUT_ENTRY}。{@code any} / {@code groups} 不放宽 ——
+     * 只看 {@code allPrereqIds()} 会让 Java 放行而 Python 报错。</p>
+     */
+    @Nested
+    @DisplayName("2b. 端口研究节点旧解锁前置：只在显式 all 中豁免")
+    class MatterPortLegacy {
+
+        /** 时代Ⅱ入口（L5）：自身依赖旧解锁节点，与真实数据同形。 */
+        private UpgradeNode era2Entry(String legacyId) {
+            return new NodeBuilder("entry", 5)
+                    .kind(UpgradeNode.Kind.SYSTEM)
+                    .role(UpgradeNode.Role.JUNCTION)
+                    .pacing(UpgradeNode.Pacing.MILESTONE)
+                    .all(legacyId).era(2).eraEntry("entry")
+                    .build();
+        }
+
+        /** 端口研究节点（L6）：all 中同时列出入口与对应旧解锁。 */
+        private UpgradeNode port(String id, String legacyId) {
+            return new NodeBuilder(id, 6).all("entry", legacyId).era(2).build();
+        }
+
+        @Test
+        @DisplayName("三种端口节点在 all 中有入口+对应旧前置 → 不报 ERA_CROSS_WITHOUT_ENTRY")
+        void threePortsExempt() {
+            Set<String> c = codes(List.of(
+                    root(),
+                    simple("ae_extract", 1, "root"),
+                    simple("fluid_input", 1, "root"),
+                    simple("chemical_input", 1, "root"),
+                    era2Entry("ae_extract"),
+                    port("matter_port_item", "ae_extract"),
+                    port("matter_port_fluid", "fluid_input"),
+                    port("matter_port_chemical", "chemical_input")));
+            assertFalse(c.contains("ERA_CROSS_WITHOUT_ENTRY"),
+                    "显式 all 里同时含入口与对应旧前置时必须豁免");
+        }
+
+        @Test
+        @DisplayName("旧前置放进 any（非显式 all）→ 仍报 ERA_CROSS_WITHOUT_ENTRY")
+        void anyNotExempt() {
+            Set<String> c = codes(List.of(
+                    root(),
+                    simple("ae_extract", 1, "root"),
+                    era2Entry("ae_extract"),
+                    new NodeBuilder("matter_port_item", 6)
+                            .all("entry").any("ae_extract").era(2).build()));
+            assertTrue(c.contains("ERA_CROSS_WITHOUT_ENTRY"),
+                    "any 里的旧前置不放宽，否则与 Python 不一致");
+        }
+
+        @Test
+        @DisplayName("旧前置放进 group（非显式 all）→ 仍报 ERA_CROSS_WITHOUT_ENTRY")
+        void groupNotExempt() {
+            Set<String> c = codes(List.of(
+                    root(),
+                    simple("ae_extract", 1, "root"),
+                    era2Entry("ae_extract"),
+                    new NodeBuilder("matter_port_item", 6)
+                            .all("entry")
+                            .group(new UpgradeNode.PrereqGroup(List.of("ae_extract"), 1))
+                            .era(2).build()));
+            assertTrue(c.contains("ERA_CROSS_WITHOUT_ENTRY"),
+                    "group 里的旧前置不放宽，否则与 Python 不一致");
+        }
+
+        @Test
+        @DisplayName("错配的旧前置（item 节点配 fluid_input）→ 仍报 ERA_CROSS_WITHOUT_ENTRY")
+        void mismatchedPairNotExempt() {
+            Set<String> c = codes(List.of(
+                    root(),
+                    simple("fluid_input", 1, "root"),
+                    era2Entry("fluid_input"),
+                    new NodeBuilder("matter_port_item", 6)
+                            .all("entry", "fluid_input").era(2).build()));
+            assertTrue(c.contains("ERA_CROSS_WITHOUT_ENTRY"),
+                    "豁免只对「节点 → 对应旧解锁」这一组映射生效");
+        }
+
+        @Test
+        @DisplayName("all 里缺入口（只列旧前置）→ 仍报 ERA_CROSS_WITHOUT_ENTRY")
+        void entryMissingFromAllNotExempt() {
+            Set<String> c = codes(List.of(
+                    root(),
+                    simple("ae_extract", 1, "root"),
+                    era2Entry("ae_extract"),
+                    new NodeBuilder("matter_port_item", 6)
+                            .all("ae_extract").era(2).build()));
+            assertTrue(c.contains("ERA_CROSS_WITHOUT_ENTRY"),
+                    "没在 all 里列入口就等于绕过入口");
+        }
+
+        @Test
+        @DisplayName("非端口节点同形写法 → 仍报 ERA_CROSS_WITHOUT_ENTRY（豁免不外溢）")
+        void plainNodeNotExempt() {
+            Set<String> c = codes(List.of(
+                    root(),
+                    simple("ae_extract", 1, "root"),
+                    era2Entry("ae_extract"),
+                    new NodeBuilder("plain_node", 6)
+                            .all("entry", "ae_extract").era(2).build()));
+            assertTrue(c.contains("ERA_CROSS_WITHOUT_ENTRY"),
+                    "豁免只对三个端口研究节点生效");
+        }
+    }
+
     // ---- 3. era_entry 语义 -------------------------------------------------------------------
 
     @Nested

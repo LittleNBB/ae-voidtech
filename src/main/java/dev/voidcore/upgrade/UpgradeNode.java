@@ -415,7 +415,7 @@ public record UpgradeNode(
      *
      * <h2>它是什么</h2>
      * <p>给<b>设计者与数据包作者</b>看的「这条升级属于哪个设计方向」标签。
-     * 三个取值对应三条设计主线：吞吐、联系度、便利。</p>
+     * 四个取值对应设计方向：吞吐、联系度、输出、便利。</p>
      *
      * <h2>它不是什么（四条独立，逐条裁决）</h2>
      * <ul>
@@ -438,6 +438,8 @@ public record UpgradeNode(
         THROUGHPUT("throughput"),
         /** 联系度方向：提高联系度本身的价值（不是提高联系度数值）。 */
         CONTACT("contact"),
+        /** 输出方向：提高虚空能获取基数或能量转换效率。 */
+        OUTPUT("output"),
         /** 便利方向：自动化、队列、信息展示等不直接提升产能的。 */
         CONVENIENCE("convenience");
 
@@ -467,6 +469,7 @@ public record UpgradeNode(
             return switch (id) {
                 case "throughput" -> THROUGHPUT;
                 case "contact" -> CONTACT;
+                case "output" -> OUTPUT;
                 case "convenience" -> CONVENIENCE;
                 default -> null;
             };

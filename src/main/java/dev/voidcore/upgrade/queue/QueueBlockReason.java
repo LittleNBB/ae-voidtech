@@ -68,6 +68,7 @@ public sealed interface QueueBlockReason permits
         QueueBlockReason.MissingMaterials, QueueBlockReason.MissingRecipe,
         QueueBlockReason.InvalidNode, QueueBlockReason.QuarantinedNode,
         QueueBlockReason.DisabledNode, QueueBlockReason.WaitingPrerequisite,
+        QueueBlockReason.MissingMatterPort,
         QueueBlockReason.UnreachableNotCondition, QueueBlockReason.OwnerChanged,
         QueueBlockReason.GlobalPause {
 
@@ -175,6 +176,29 @@ public sealed interface QueueBlockReason permits
      * @param nodeId 第一个未满足的前置节点 id —— <b>注意</b>：它是「缺谁」，不是「谁被我卡着」
      */
     record WaitingPrerequisite(String nodeId) implements QueueBlockReason {
+    }
+
+    /**
+     * 缺<b>物质转化端口</b>：三个时代Ⅱ端口研究节点（{@code matter_port_item} /
+     * {@code matter_port_fluid} / {@code matter_port_chemical}）本身已满足全部升级前置、
+     * 时代也已到达，唯独物质转化环上还没有安装有效端口，导致端口研究门槛单独阻挡。
+     *
+     * <h2>为什么必须是独立原因，而不是塞进 {@link WaitingPrerequisite}</h2>
+     * <p>{@code matter_conversion_port} 是<b>方块</b>的注册路径，<b>不是</b>升级节点 ——
+     * 它没有定义在升级树快照里，玩家也永远无法「买下它」。若把它当成前置 id 交给
+     * {@link WaitingPrerequisite}，队列就会对玩家说「等前置 matter_conversion_port（买下它就能推进）」，
+     * 而那是一条根本不存在的购买路径。这正是本原因存在的理由：
+     * <b>缺端口不是「升级前置未满足」，而是「缺一个世界里的方块」</b>。</p>
+     *
+     * <h2>只在「本可购买」时才成立</h2>
+     * <p>只有当升级 evaluator 本身判定可购买（不存在 {@code EraLocked} / {@code NodeDisabled} /
+     * {@code GroupNotSatisfied} / {@code not} 条件 / 已购 / 隔离 等真实阻塞），而端口研究门槛
+     * 单独阻挡时，才会产出本原因。那些既有阻塞各自沿用原流程，<b>绝不会</b>被改报成缺端口。</p>
+     *
+     * @param nodeId 因缺端口而无法研究的那个<b>研究节点</b> id（如 {@code matter_port_item}）；
+     *               <b>不是</b> {@code matter_conversion_port}
+     */
+    record MissingMatterPort(String nodeId) implements QueueBlockReason {
     }
 
     /**

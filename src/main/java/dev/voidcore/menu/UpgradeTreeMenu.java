@@ -7,6 +7,7 @@ import java.util.function.IntUnaryOperator;
 import org.jetbrains.annotations.Nullable;
 
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
+import dev.voidcore.blockentity.MatterInputConfiguration;
 import dev.voidcore.structure.StructureConstruction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -151,6 +152,9 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
      * 服务端每次广播前由 {@link #sampleConstruction()} 写入，客户端由网络包写入。
      */
     private final SimpleContainerData construction;
+
+    /** Latest server-authoritative matter input settings mirrored to the client screen. */
+    private MatterInputConfiguration matterInputConfiguration = MatterInputConfiguration.defaults();
 
     /** 开窗时绑定的核心；客户端恒 {@code null}（客户端拿不到可信 BE）。 */
     @Nullable
@@ -337,6 +341,9 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
     public void sendAllDataToRemote() {
         beginUpdate();
         super.sendAllDataToRemote();
+        if (this.owner != null) {
+            dev.voidcore.upgrade.net.MatterInputConfigurationHandler.sendInitial(this, this.owner);
+        }
         // 用初始同步作为「基线态」：开窗时若不是 READY（最典型是还没放核心），
         // 之后变成 READY 必须算一次翻转，否则队列要等到下一帧变化或重开界面才出现。
         this.lastCoreUsable = this.status.snapshot().isReady();
@@ -499,6 +506,9 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
             return;   // 已经换成别的界面：再发一次只会搅乱客户端状态
         }
         dev.voidcore.upgrade.net.UpgradeTreeSyncSender.sendTo(this.owner);
+        if (ready) {
+            dev.voidcore.upgrade.net.MatterInputConfigurationHandler.sendInitial(this, this.owner);
+        }
     }
 
     /** 本次更新解析出的核心（{@code null} = 没有），供位打包回调与读数共用。 */
@@ -553,6 +563,19 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
     /** 共享读数块（「核心状态」页用它渲染）。 */
     public CoreStatus getCoreStatus() {
         return this.status.snapshot();
+    }
+
+    public MatterInputConfiguration matterInputConfiguration() {
+        return this.matterInputConfiguration;
+    }
+
+    public boolean acceptMatterInputConfiguration(int payloadContainerId,
+                                                  MatterInputConfiguration configuration) {
+        if (configuration == null || payloadContainerId != this.containerId) {
+            return false;
+        }
+        this.matterInputConfiguration = configuration;
+        return true;
     }
 
     /**

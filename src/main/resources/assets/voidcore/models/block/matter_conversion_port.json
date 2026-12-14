@@ -1,0 +1,9 @@
+{
+  "parent": "minecraft:block/cube_bottom_top",
+  "textures": {
+    "particle": "voidcore:block/matter_conversion_infill",
+    "top": "voidcore:block/matter_conversion_junction",
+    "bottom": "voidcore:block/matter_conversion_junction",
+    "side": "voidcore:block/matter_conversion_infill"
+  }
+}

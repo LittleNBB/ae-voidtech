@@ -130,6 +130,61 @@ class TestEraBoundary(Base):
 
 
 # ---------------------------------------------------------------------------
+# B2. 端口研究节点旧解锁前置的跨时代豁免（镜像 Java MatterPortGate）
+# ---------------------------------------------------------------------------
+class TestMatterPortLegacyPrerequisite(Base):
+    """
+    三个端口研究节点可以让「对应的旧解锁节点」作为显式 ``all`` 前置跨代直连，
+    而不报 ERA_CROSS_WITHOUT_ENTRY。豁免只适用于：对应节点、对应旧解锁节点、
+    并且放在该节点的显式 ``all`` 里（any/group 不放宽）。
+    """
+
+    def _graph(self, node_id, legacy_id, *, legacy_in="all"):
+        legacy = N(legacy_id, 1, all=["root"], era=1)         # 时代Ⅰ旧解锁节点
+        entry = N("entry", 5, role="junction", pacing="milestone",
+                  all=[legacy_id], era=2, era_entry="entry")
+        if legacy_in == "all":
+            research = N(node_id, 6, all=["entry", legacy_id], era=2)
+        else:
+            research = N(node_id, 6, all=["entry"], any=[legacy_id], era=2)
+        return [ROOT(), legacy, entry, research]
+
+    def test_item_legacy_prereq_exempt(self):
+        nodes = self._graph("matter_port_item", "ae_extract")
+        self.assertNotHas(nodes, "ERA_CROSS_WITHOUT_ENTRY")
+
+    def test_fluid_legacy_prereq_exempt(self):
+        nodes = self._graph("matter_port_fluid", "fluid_input")
+        self.assertNotHas(nodes, "ERA_CROSS_WITHOUT_ENTRY")
+
+    def test_chemical_legacy_prereq_exempt(self):
+        nodes = self._graph("matter_port_chemical", "chemical_input")
+        self.assertNotHas(nodes, "ERA_CROSS_WITHOUT_ENTRY")
+
+    def test_exemption_not_applied_to_other_nodes(self):
+        """非研究节点跨代直连旧前置仍报错（豁免不外溢到其它节点）。"""
+        nodes = self._graph("plain_node", "ae_extract")
+        self.assertHas(nodes, "ERA_CROSS_WITHOUT_ENTRY")
+
+    def test_exemption_not_applied_to_any(self):
+        """研究节点把旧前置放进 any（非显式 all）→ 不放宽，仍报错。"""
+        nodes = self._graph("matter_port_item", "ae_extract", legacy_in="any")
+        self.assertHas(nodes, "ERA_CROSS_WITHOUT_ENTRY")
+
+    def test_exemption_requires_entry_in_all(self):
+        """研究节点没在显式 all 里列入口 → 不算「经入口」，仍报错。"""
+        nodes = [
+            ROOT(),
+            N("ae_extract", 1, all=["root"], era=1),
+            N("entry", 5, role="junction", pacing="milestone",
+              all=["ae_extract"], era=2, era_entry="entry"),
+            # all 只放旧前置，没放 entry：绕过入口
+            N("matter_port_item", 6, all=["ae_extract"], era=2),
+        ]
+        self.assertHas(nodes, "ERA_CROSS_WITHOUT_ENTRY")
+
+
+# ---------------------------------------------------------------------------
 # C. pacingRole
 # ---------------------------------------------------------------------------
 class TestPacing(Base):

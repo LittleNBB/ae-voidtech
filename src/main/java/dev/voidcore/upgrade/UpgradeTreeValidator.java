@@ -734,6 +734,13 @@ public final class UpgradeTreeValidator {
      * <p><b>为什么 A 连「同层」也禁止：</b>入口与前一时代节点同层时，
      * 玩家可以在「还没进新时代」的状态下买到与入口并列的东西，
      * 入口就不再是结构边界，而只是一个普通节点。</p>
+     *
+     * <p><b>规则 C 的唯一豁免：</b>三个物质转化端口研究节点
+     * （{@code matter_port_item} / {@code matter_port_fluid} / {@code matter_port_chemical}）
+     * 按需求把对应的时代Ⅰ旧解锁节点与 {@code era2_entry} 同列在显式 {@code all} 里。
+     * 只有「入口与该旧解锁都在本节点的 {@code all} 中」且
+     * {@link dev.voidcore.logic.MatterPortGate#acceptsLegacyPrerequisite} 为真时才放行；
+     * 旧解锁被放进 {@code any} 或 {@code groups} 不放宽（{@code tools/dag_rules.py} 同款判定）。</p>
      */
     private static void ruleEraBoundary(List<Issue> errors, Map<String, UpgradeNode> byId) {
         Map<Integer, UpgradeNode> entries = entryNodesByEra(byId);
@@ -780,6 +787,17 @@ public final class UpgradeTreeValidator {
                 for (String prereqId : node.allPrereqIds()) {
                     UpgradeNode source = byId.get(prereqId);
                     if (source == null || source.id().equals(entry.id())) {
+                        continue;
+                    }
+                    // 端口研究节点的旧解锁前置：必须「入口」与「该前置」都出现在本节点的显式
+                    // all 里才放行。判定式与 tools/dag_rules.py 完全一致
+                    // （entry.id in n.all and p in n.all and _accepts_legacy_prerequisite(...)）。
+                    // 为什么必须逐个检查 all 而不是只看 allPrereqIds()：allPrereqIds() 把 any
+                    // 与 groups 也展开进来，只看它会让「旧解锁放进 any/group」也被豁免 ——
+                    // 那样 Java 放行、Python 报 ERA_CROSS_WITHOUT_ENTRY，两侧交叉验证就失去意义。
+                    if (node.all().contains(entry.id())
+                            && node.all().contains(prereqId)
+                            && dev.voidcore.logic.MatterPortGate.acceptsLegacyPrerequisite(node.id(), prereqId)) {
                         continue;
                     }
                     if (source.eraRank() < k) {

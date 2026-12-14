@@ -16,6 +16,7 @@ import dev.voidcore.compat.ae2.MeFeRouting;
 import dev.voidcore.compat.ae2.MeItemRouting;
 import dev.voidcore.logic.CoreProgression;
 import dev.voidcore.logic.CrystalReturn;
+import dev.voidcore.logic.ChannelQuotaAllocator;
 import dev.voidcore.logic.FeRouting;
 import dev.voidcore.logic.CoreMath;
 import dev.voidcore.logic.Payments;
@@ -34,6 +35,7 @@ import dev.voidcore.modifier.CalculationContext;
 import dev.voidcore.modifier.FactorContribution;
 import dev.voidcore.modifier.ModifierCollector;
 import dev.voidcore.registry.ModBlockEntities;
+import dev.voidcore.registry.ModBlocks;
 import dev.voidcore.registry.ModItems;
 import dev.voidcore.structure.CentralSphere;
 import dev.voidcore.structure.FormationState;
@@ -120,6 +122,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * <p>{@code -1} = 从未吞噬过（新核心 / 旧存档）→ 下一个 tick 立即允许吞。</p>
      */
     private static final String NBT_LAST_CONSUME_TICK = "lastConsumeTick";
+    private static final String NBT_MATTER_QUOTA_ROTATION = "matterQuotaRotation";
     /**
      * 旧格式等级键（M2-006 迁移前）：值是按下标排列的 {@code int[]}。
      *
@@ -152,6 +155,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * {@code unlocked} / {@code residue} / {@code pending} / {@code invested}。</p>
      */
     private static final String NBT_PROGRESSION = "progression";
+    private static final String NBT_MATTER_INPUT_CONFIG = "matterInputConfig";
     // 旧存档里的 "pending" 键已废弃：核心不再存物质，读档时直接忽略（缺失/存在都不影响）。
     // M2-005 起 "sides"（六面 I/O 配置）同样废弃：面语义改成固定的「顶面进、四周出」，
     // 玩家不再配置，所以读档时忽略该键（不报错、不迁移、不删除）。
@@ -243,6 +247,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 这与 {@code contactDecayStartTick} 必须存档是同一类理由。</p>
      */
     private long lastConsumeTick = -1L;
+    private int matterQuotaRotation;
 
     /**
      * 本次下降起始时的联系度。与 {@link #contactDecayStartTick} 配对使用。
@@ -287,6 +292,8 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 所以「查不到 = 0 级」是唯一口径。</p>
      */
     private UpgradeLevels levels = UpgradeLevels.empty();
+
+    private MatterInputConfiguration matterInputConfiguration = MatterInputConfiguration.defaults();
 
     /**
      * 自动升级队列的调度容器（阶段 1 交付的纯 JDK 内核）。
@@ -576,6 +583,17 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     private StructureCheck ringCheck = StructureCheck.of(FormationState.CHECKING);
 
     /**
+     * 已发现的物质转化端口坐标（运行时派生值，不存档）。
+     *
+     * <p>仅在球体与物质转换环都成型时由 {@link #scanRing()} 从蓝图的可选衬板格位里
+     * 重新发现首个有效端口并缓存；{@link #hasMatterPort()} 在每次运行时访问前重验
+     * 结构、区块与端口方块仍在，任一失效即清空，允许下一次扫环重新发现。
+     * 多端口只当一个布尔入口。</p>
+     */
+    @Nullable
+    private BlockPos matterPortPosition;
+
+    /**
      * 虚境编织环的最近一次检查结果。语义同 {@link #ringCheck}。
      *
      * <p>它与物质转换环是<b>两份独立的结论</b>，不是同一条链上的两级：两个环各自整环成立
@@ -748,13 +766,19 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
              */
             @Override
             public int getSlotLimit(int slot) {
+                if (!PowerCoreBlockEntity.this.matterItemInputOpen()) {
+                    return 0;
+                }
                 return Math.max(1, (int) Math.floor(currentBatch()));
             }
 
             /** 工具类物品不当燃料（兼容卡）。 */
             @Override
             public boolean isItemValid(int slot, ItemStack stack) {
-                return !stack.is(ModItems.VOID_COMPAT_CARD.get());
+                int eraRank = PowerCoreBlockEntity.this.matterEraRank();
+                return !stack.is(ModItems.VOID_COMPAT_CARD.get())
+                        && !stack.is(ModItems.MATTER_CONVERSION_PORT.get())
+                        && PowerCoreBlockEntity.this.matterItemStackAllowed(stack, eraRank);
             }
 
             @Override
@@ -986,12 +1010,194 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     private void scanRing() {
         this.ringCheck = MatterConversionRing.inspect(
                 serverLevel(), this.worldPosition, this.sphereRotation);
+        if (this.sphereCheck.formed() && this.ringCheck.formed()) {
+            this.matterPortPosition = StructureBlueprint.MATTER_CONVERSION_RING.firstOptionalCellWithBlock(
+                    serverLevel(), this.worldPosition, this.sphereRotation,
+                    ModBlocks.MATTER_CONVERSION_INFILL.get(), ModBlocks.MATTER_CONVERSION_PORT.get());
+        } else {
+            this.matterPortPosition = null;
+        }
     }
 
     /** 按球体配向检查编织环，控制器和其他设备一起由蓝图校验。 */
     private void scanWeavingRing() {
         this.weavingRingCheck = StructureBlueprint.VOID_WEAVING_RING.inspect(
                 serverLevel(), this.worldPosition, this.sphereRotation);
+    }
+
+    /**
+     * 当前是否装了有效的物质转化端口（阶段 2 的公开入口）。
+     *
+     * <p>运行时访问前重验：球体与环仍成型、端口坐标所在区块已加载（不强制加载）、
+     * 该坐标上仍是端口方块。任一失效即清空缓存并返回 {@code false}，
+     * 让下一次 {@link #scanRing()} 重新发现。多端口只当一个布尔入口。</p>
+     */
+    public boolean hasMatterPort() {
+        if (this.matterPortPosition == null) {
+            return false;
+        }
+        if (!this.sphereCheck.formed() || !this.ringCheck.formed()) {
+            this.matterPortPosition = null;
+            return false;
+        }
+        if (this.level == null || !this.level.hasChunkAt(this.matterPortPosition)) {
+            this.matterPortPosition = null;
+            return false;
+        }
+        if (!this.level.getBlockState(this.matterPortPosition).is(ModBlocks.MATTER_CONVERSION_PORT.get())) {
+            this.matterPortPosition = null;
+            return false;
+        }
+        return true;
+    }
+
+    /** 物品通道是否接受供料：有效端口 + 已解锁 {@code ae_extract} + 已研究 {@code matter_port_item}。 */
+    public boolean acceptsMatterItem() {
+        return dev.voidcore.logic.MatterPortGate.channelAccepts(
+                dev.voidcore.logic.MatterPortGate.Channel.ITEM, hasMatterPort(),
+                isUnlocked(NodeIds.AE_EXTRACT),
+                isUnlocked(dev.voidcore.logic.MatterPortGate.NODE_ITEM), true);
+    }
+
+    /** 流体通道是否接受供料：有效端口 + 已解锁 {@code fluid_input} + 已研究 {@code matter_port_fluid}。 */
+    public boolean acceptsMatterFluid() {
+        return dev.voidcore.logic.MatterPortGate.channelAccepts(
+                dev.voidcore.logic.MatterPortGate.Channel.FLUID, hasMatterPort(),
+                isUnlocked(NodeIds.FLUID_INPUT),
+                isUnlocked(dev.voidcore.logic.MatterPortGate.NODE_FLUID), true);
+    }
+
+    /** 化学品通道是否接受供料：有效端口 + 已解锁 {@code chemical_input} + 已研究 {@code matter_port_chemical} + Mekanism 可用。 */
+    public boolean acceptsMatterChemical() {
+        return dev.voidcore.logic.MatterPortGate.channelAccepts(
+                dev.voidcore.logic.MatterPortGate.Channel.CHEMICAL, hasMatterPort(),
+                isUnlocked(NodeIds.CHEMICAL_INPUT),
+                isUnlocked(dev.voidcore.logic.MatterPortGate.NODE_CHEMICAL),
+                dev.voidcore.compat.mekanism.MekanismCompat.isAvailable());
+    }
+
+    /** 核废料（放射性化学品）是否接受供料：化学品通道成立之外，还需已解锁 {@code nuclear_input}（不另开通道）。 */
+    public boolean acceptsMatterNuclearWaste() {
+        return dev.voidcore.logic.MatterPortGate.nuclearWasteAccepts(acceptsMatterChemical(),
+                isUnlocked(NodeIds.NUCLEAR_INPUT));
+    }
+
+    /** 物品输入槽此刻是否放行：时代Ⅰ照旧不设门槛；时代Ⅱ起必须满足 {@link #acceptsMatterItem()}。 */
+    public boolean matterItemInputOpen() {
+        return matterItemInputOpen(matterEraRank());
+    }
+
+    /** 带时代参数的物品门：同一轮吞料结算共用一份时代判定（见 {@link #matterEraRank()}）。 */
+    private boolean matterItemInputOpen(int eraRank) {
+        return dev.voidcore.logic.MatterPortGate.itemSlotOpen(eraRank,
+                dev.voidcore.logic.MatterPortGate.eraEnforcesPort(eraRank) && acceptsMatterItem());
+    }
+
+    /** 流体输入此刻是否放行：时代Ⅰ只看 {@code fluid_input} 旧解锁；时代Ⅱ起必须满足 {@link #acceptsMatterFluid()}。 */
+    public boolean matterFluidInputOpen() {
+        return matterFluidInputOpen(matterEraRank());
+    }
+
+    private boolean matterFluidInputOpen(int eraRank) {
+        return dev.voidcore.logic.MatterPortGate.fluidChannelOpen(eraRank, isUnlocked(NodeIds.FLUID_INPUT),
+                dev.voidcore.logic.MatterPortGate.eraEnforcesPort(eraRank) && acceptsMatterFluid());
+    }
+
+    /** 化学品输入此刻是否放行：时代Ⅰ只看 {@code chemical_input} 旧解锁；时代Ⅱ起必须满足 {@link #acceptsMatterChemical()}。 */
+    public boolean matterChemicalInputOpen() {
+        return matterChemicalInputOpen(matterEraRank());
+    }
+
+    private boolean matterChemicalInputOpen(int eraRank) {
+        return dev.voidcore.logic.MatterPortGate.chemicalChannelOpen(eraRank, isUnlocked(NodeIds.CHEMICAL_INPUT),
+                dev.voidcore.logic.MatterPortGate.eraEnforcesPort(eraRank) && acceptsMatterChemical());
+    }
+
+    /** 放射性化学品此刻是否放行：化学品通道放行之外，还需 {@code nuclear_input}。 */
+    public boolean matterNuclearWasteInputOpen() {
+        return matterNuclearWasteInputOpen(matterEraRank());
+    }
+
+    private boolean matterNuclearWasteInputOpen(int eraRank) {
+        return dev.voidcore.logic.MatterPortGate.nuclearWasteOpen(eraRank, isUnlocked(NodeIds.CHEMICAL_INPUT),
+                isUnlocked(NodeIds.NUCLEAR_INPUT),
+                dev.voidcore.logic.MatterPortGate.eraEnforcesPort(eraRank) && acceptsMatterChemical());
+    }
+
+    /** AE 旧抽取通道此刻是否放行：时代Ⅰ只看 {@code ae_extract} 旧解锁；时代Ⅱ起必须满足 {@link #acceptsMatterItem()}。 */
+    public boolean matterAeExtractOpen() {
+        return matterAeExtractOpen(matterEraRank());
+    }
+
+    private boolean matterAeExtractOpen(int eraRank) {
+        return dev.voidcore.logic.MatterPortGate.aeExtractOpen(eraRank, isUnlocked(NodeIds.AE_EXTRACT),
+                dev.voidcore.logic.MatterPortGate.eraEnforcesPort(eraRank) && acceptsMatterItem());
+    }
+
+    private boolean matterWhitelistAllows(ChannelQuotaAllocator.Channel channel,
+                                          ResourceLocation id, int eraRank) {
+        return !dev.voidcore.logic.MatterPortGate.eraEnforcesPort(eraRank)
+                || this.matterInputConfiguration.allows(channel, id);
+    }
+
+    private boolean matterItemStackAllowed(ItemStack stack, int eraRank) {
+        if (stack == null || stack.isEmpty() || !matterItemInputOpen(eraRank)) {
+            return false;
+        }
+        return stack.is(ModItems.VOID_CORE.get())
+                || matterWhitelistAllows(ChannelQuotaAllocator.Channel.ITEM,
+                net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()), eraRank);
+    }
+
+    public boolean matterFluidStackAllowed(ResourceLocation id) {
+        int eraRank = matterEraRank();
+        return matterFluidInputOpen(eraRank)
+                && matterWhitelistAllows(ChannelQuotaAllocator.Channel.FLUID, id, eraRank);
+    }
+
+    public boolean matterChemicalStackAllowed(ResourceLocation id, boolean radioactive) {
+        int eraRank = matterEraRank();
+        return matterChemicalInputOpen(eraRank)
+                && matterWhitelistAllows(ChannelQuotaAllocator.Channel.CHEMICAL, id, eraRank)
+                && (!radioactive || matterNuclearWasteInputOpen(eraRank));
+    }
+
+    /**
+     * 物质转化端口门槛使用的时代等级。
+     *
+     * <p>{@link #currentEraRank()} 在升级树快照缺失时只能回落时代Ⅰ（FIRST_ERA）——
+     * 那是新玩家的初值，不是旧存档的权威时代。时代Ⅱ存档在这个窗口会被判回时代Ⅰ，
+     * 让 {@code eraEnforcesPort} 的宽松分支重新放行（fail-open）。所以快照不可用
+     * （{@link ServerUpgradeAccess#isAvailable()} 为 false，含 snapshot 为 null/空树/致命校验错）
+     * 时统一返回 {@link dev.voidcore.logic.MatterPortGate#UNKNOWN_ERA_RANK}：所有时代的
+     * 端口门槛对未知时代一律关闭，等快照恢复再放行。它只暂停吞料，不碰任何槽位内容。</p>
+     */
+    private int matterEraRank() {
+        if (!ServerUpgradeAccess.isAvailable()) {
+            return dev.voidcore.logic.MatterPortGate.UNKNOWN_ERA_RANK;
+        }
+        return currentEraRank();
+    }
+
+    /**
+     * 三个端口研究节点共用的门槛：普通节点恒为 {@code true}；
+     * 端口节点要求有效端口，化学品节点另要求 Mekanism。
+     */
+    public boolean matterPortResearchAllowed(String nodeId) {
+        // 普通节点先用纯逻辑短路：绝不为端口检查触发 hasMatterPort() 的世界查询。
+        if (!dev.voidcore.logic.MatterPortGate.isResearchNode(nodeId)) {
+            return true;
+        }
+        // 快照不可用时时代/研究状态不可判：端口研究门槛关闭，直到快照恢复。
+        if (!ServerUpgradeAccess.isAvailable()) {
+            return false;
+        }
+        // 时代Ⅰ不要求物质转化端口：端口检查对它既不适用，也不该触发 hasMatterPort() 的世界查询。
+        if (!dev.voidcore.logic.MatterPortGate.eraEnforcesPort(currentEraRank())) {
+            return true;
+        }
+        return dev.voidcore.logic.MatterPortGate.researchAllowed(nodeId, hasMatterPort(),
+                dev.voidcore.compat.mekanism.MekanismCompat.isAvailable());
     }
 
     /**
@@ -1458,8 +1664,8 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
 
         dev.voidcore.upgrade.UpgradeTreeSnapshot snapshot =
                 dev.voidcore.upgrade.UpgradeTreeHolder.current();
-        if (snapshot == null || snapshot.isEmpty()) {
-            return;   // 树还没加载完：什么都不做，等下一轮
+        if (snapshot == null || snapshot.isEmpty() || !ServerUpgradeAccess.isAvailable()) {
+            return;   // 树还没加载完 / 整体不可用：什么都不做，等下一轮
         }
 
         // 候选集 = 「判定为可购买」且「尚未拥有」的节点。
@@ -1489,7 +1695,11 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             }
             var result = dev.voidcore.upgrade.UpgradeUnlockEvaluator.evaluate(
                     snapshot, state, nodeId);
-            if (result.canPurchase()) {
+            // 端口门槛只对三个端口研究节点生效：先 isResearchNode 短路，
+            // 普通节点绝不因端口检查触发 matterPortResearchAllowed → hasMatterPort() 的世界查询。
+            if (result.canPurchase()
+                    && (!dev.voidcore.logic.MatterPortGate.isResearchNode(nodeId)
+                            || matterPortResearchAllowed(nodeId))) {
                 ranked.add(new dev.voidcore.upgrade.queue.AutoResearch.Candidate(
                         nodeId, node.eraRank(), node.layer()));
             }
@@ -2102,6 +2312,8 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 用 >= 而不是 ==，避免卡顿/跳 tick 时永久错过（配合 floor 补偿）。
         boolean due = this.lastConsumeTick < 0L
                 || (double) (now - this.lastConsumeTick) >= interval;
+        int gateEraRank = matterEraRank();
+        boolean quotaMode = dev.voidcore.logic.MatterPortGate.eraEnforcesPort(gateEraRank);
 
         int fromInput = 0;
         int fromFluid = 0;
@@ -2114,26 +2326,51 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             //    各自向下取整到整数物品（物品不能吃半个），多出来的小数额度留给
             //    后面的通道 —— 总额度仍然不超。
             double batch = ctx.throughputBatch();
-            // ② 先从输入槽吞噬（外部管道推送 + 玩家右键进来的）。
-            fromInput = consumeFromInputSlot((int) Math.floor(batch));
-            // ③ M2-001-C2：流体与化学品各自排队领取**剩余**额度，按固定优先级串行扣减：
-            //    物品 → 流体 → 化学品 → AE。阶梯式扣减保证 Σ 用量 <= batch。
-            double afterItems = Math.max(0.0D, batch - fromInput);
-            fromFluid = consumeFromFluid((int) Math.floor(afterItems));
-            double afterFluid = Math.max(0.0D, afterItems - fromFluid);
-            fromChemical = consumeFromChemical((int) Math.floor(afterFluid));
-            double afterChemical = Math.max(0.0D, afterFluid - fromChemical);
-            fromAe = extractFromAe((int) Math.floor(afterChemical));
+            if (quotaMode) {
+                int itemLimit = this.matterInputConfiguration
+                        .forChannel(ChannelQuotaAllocator.Channel.ITEM).manualLimit();
+                AeInputSnapshot aeSnapshot = itemLimit == 0 ? null : snapshotAeInput(gateEraRank);
+                long itemDemand = saturatingAdd(itemSlotDemand(gateEraRank),
+                        aeAvailableUnits(aeSnapshot, gateEraRank));
+                ChannelQuotaAllocator.Demand itemRequest = new ChannelQuotaAllocator.Demand(
+                        matterItemInputOpen(gateEraRank), itemDemand, itemLimit);
+                ChannelQuotaAllocator.Demand fluidRequest = new ChannelQuotaAllocator.Demand(
+                        matterFluidInputOpen(gateEraRank), fluidSlotDemand(gateEraRank),
+                        this.matterInputConfiguration.forChannel(ChannelQuotaAllocator.Channel.FLUID).manualLimit());
+                ChannelQuotaAllocator.Demand chemicalRequest = new ChannelQuotaAllocator.Demand(
+                        matterChemicalInputOpen(gateEraRank), chemicalSlotDemand(gateEraRank),
+                        this.matterInputConfiguration.forChannel(ChannelQuotaAllocator.Channel.CHEMICAL).manualLimit());
+                ChannelQuotaAllocator.Quotas quotas = ChannelQuotaAllocator.allocate(
+                        batch, this.matterQuotaRotation, itemRequest, fluidRequest, chemicalRequest);
+                if (quotas.total() > 0L) {
+                    this.matterQuotaRotation = (this.matterQuotaRotation + 1)
+                            % ChannelQuotaAllocator.Channel.values().length;
+                    setChanged();
+                }
+
+                fromInput = consumeFromInputSlot(quotas.item(), gateEraRank);
+                fromAe = extractFromAe(Math.max(0, quotas.item() - fromInput), gateEraRank, aeSnapshot);
+                fromFluid = consumeFromFluid(quotas.fluid(), gateEraRank);
+                fromChemical = consumeFromChemical(quotas.chemical(), gateEraRank);
+            } else {
+                fromInput = consumeFromInputSlot((int) Math.floor(batch), gateEraRank);
+                double afterItems = Math.max(0.0D, batch - fromInput);
+                fromFluid = consumeFromFluid((int) Math.floor(afterItems), gateEraRank);
+                double afterFluid = Math.max(0.0D, afterItems - fromFluid);
+                fromChemical = consumeFromChemical((int) Math.floor(afterFluid), gateEraRank);
+                double afterChemical = Math.max(0.0D, afterFluid - fromChemical);
+                fromAe = extractFromAe((int) Math.floor(afterChemical), gateEraRank);
+            }
 
             // 只有真吞到了东西才更新 lastConsumeTick。
             // 若槽是空的，保持不动 → 下个 tick 再试，玩家一放料立刻就能吃。
-            int gotAny = fromInput + fromFluid + fromChemical + fromAe;
+            long gotAny = (long) fromInput + fromFluid + fromChemical + fromAe;
             if (gotAny > 0) {
                 this.lastConsumeTick = now;
             }
         }
         // ④ 合并结算：每条通道拿到的额度都是「前面扣完的剩余量」。
-        double consumed = fromInput + fromFluid + fromChemical + fromAe;
+        double consumed = (double) fromInput + fromFluid + fromChemical + fromAe;
 
         // Context 已带运行期状态（contact / ema / decay 进度），直接用。
         //
@@ -2141,9 +2378,14 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 只成型不算：成形只说明「结构搭对了」，满额才说明「玩家真的喂满了这台机器」。
         // 供料仍须足够 —— effectiveQ 与带宽、contact.qReference 那条曲线一个字都没动，
         // 超限数值与发电曲线依旧分开核算（过载只抬「允许到达的上限」，不是白送产能）。
-        CoreMath.Result out = CoreMath.tick(ctx, consumed, this.level.getGameTime(),
-                this.weavingRingCheck.formed()
-                        && CrystalReturn.isWeavingComplete(this.weavingInvested, weavingTarget()));
+        boolean allowOvercap = this.weavingRingCheck.formed()
+                && CrystalReturn.isWeavingComplete(this.weavingInvested, weavingTarget());
+        double effectiveBandwidth = quotaMode
+                ? ctx.throughputPerTick() * 1.10D : ctx.throughputPerTick();
+        CoreMath.Result out = quotaMode
+                ? CoreMath.tickWithBandwidthCap(ctx, consumed, this.level.getGameTime(),
+                allowOvercap, effectiveBandwidth)
+                : CoreMath.tick(ctx, consumed, this.level.getGameTime(), allowOvercap);
 
         double prevContact = this.contact;
 
@@ -2156,7 +2398,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 显示单次量会让玩家误以为「我一次能吃 20 个」而看不到实际速率。
         // ⚠ 注意这与「槽容量」是两个不同的量纲：容量按 batch（个/次），显示按 per-tick。
         // Phase 0 / R3 修复的正是把这两者混为一谈（容量曾按 per-tick 算 ⇒ 差 20 倍）。
-        this.lastBandwidth = ctx.throughputPerTick();
+        this.lastBandwidth = effectiveBandwidth;
         // 下降进度必须跟着状态走，否则每次 tick 都会「重启 1000 秒」，永远降不完。
         this.contactDecayStartTick = out.decayStartTick();
         this.contactDecayFrom = out.decayFromContact();
@@ -2337,9 +2579,16 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * @param budget 本 tick 分给输入槽的吞吐额度（**喂食当量**个数，外层已按吞吐上限向下取整）
      * @return 实际吃进的喂食当量（{@code 0 <= 返回值 <= max(0, budget)}）
      */
-    private int consumeFromInputSlot(int budget) {
+    private int consumeFromInputSlot(int budget, int eraRank) {
+        if (!matterItemInputOpen(eraRank)) {
+            return 0;
+        }
         ItemStack inSlot = this.inputHandler.getStackInSlot(0);
         if (inSlot.isEmpty()) {
+            return 0;
+        }
+        if (inSlot.is(ModItems.MATTER_CONVERSION_PORT.get())) {
+            // 已存输入槽的端口也不能当燃料结算（旧存档 / 外部直接写入）：原样留槽，不吞不扣。
             return 0;
         }
         // ---- 【防「把自己返还的结晶烧掉」】结晶不是燃料，先把它转进待入库账本 ----
@@ -2364,6 +2613,10 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
                 this.pendingCrystals = saturatingAdd(this.pendingCrystals, actual);
                 setChanged();
             }
+            return 0;
+        }
+        if (!matterWhitelistAllows(ChannelQuotaAllocator.Channel.ITEM,
+                net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(inSlot.getItem()), eraRank)) {
             return 0;
         }
         if (budget <= 0) {
@@ -2458,16 +2711,21 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * @param budget 本 tick 分给流体槽的吞吐额度（当量个数，已扣掉物品用量）
      * @return 实际吞噬的当量个数（{@code 0 <= 返回值 <= max(0, budget)}）
      */
-    private int consumeFromFluid(int budget) {
+    private int consumeFromFluid(int budget, int eraRank) {
         if (budget <= 0) {
             return 0;
         }
-        if (!NodeIds.isUnlocked(this.levels, NodeIds.FLUID_INPUT)) {
-            return 0;   // 未解锁：连槽都不碰
+        if (!matterFluidInputOpen(eraRank)) {
+            return 0;
         }
         FluidInputHandler handler = this.fluidHandler;
         if (handler == null || handler.amountMb() < MB_PER_ITEM) {
             return 0;   // 空槽或不足 1 个当量（余量留待下一 tick）
+        }
+        ResourceLocation fluidId = net.minecraft.core.registries.BuiltInRegistries.FLUID
+                .getKey(handler.getFluidInTank(0).getFluid());
+        if (!matterWhitelistAllows(ChannelQuotaAllocator.Channel.FLUID, fluidId, eraRank)) {
+            return 0;
         }
         int maxUnits = Math.min(budget, handler.amountMb() / MB_PER_ITEM);
         if (maxUnits <= 0) {
@@ -2492,25 +2750,20 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * @param budget 本 tick 分给化学品槽的吞吐额度（当量个数，已扣掉物品 + 流体用量）
      * @return 实际吞噬的当量个数（{@code 0 <= 返回值 <= max(0, budget)}）
      */
-    private int consumeFromChemical(int budget) {
+    private int consumeFromChemical(int budget, int eraRank) {
         if (budget <= 0) {
             return 0;
         }
-        if (!NodeIds.isUnlocked(this.levels, NodeIds.CHEMICAL_INPUT)) {
+        if (!matterChemicalInputOpen(eraRank)) {
             return 0;
         }
-        ChemicalInputPort port = this.chemicalPort;
-        if (port == null) {
-            // 兜底：端口只会在「邻居查询过能力」之后才挂上（provider 里 setChemicalPort）。
-            // 若管道缓存了 capability、之后再没重查，这里的 cache 仍然是同一实例，
-            // 强转成本接口即可继续结算 —— 关键是不引用任何 Mekanism 类型。
-            if (this.chemicalHandlerCache instanceof ChemicalInputPort cached) {
-                this.chemicalPort = cached;
-                port = cached;
-            }
-        }
+        ChemicalInputPort port = chemicalInputPort();
         if (port == null) {
             return 0;   // 没装 Mekanism（或端口未建）：什么也不做
+        }
+        if (!matterWhitelistAllows(ChannelQuotaAllocator.Channel.CHEMICAL, port.chemicalId(), eraRank)
+                || (port.radioactive() && !matterNuclearWasteInputOpen(eraRank))) {
+            return 0;
         }
         long perItem = ChemicalInputPort.UNITS_PER_ITEM;
         long stored = port.amountUnits();
@@ -2558,36 +2811,124 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * @param remainingBudget 本 tick 还剩多少吞吐额度（已扣除输入槽吞噬量）
      * @return 实际从网络抽到的物品数（{@code 0 <= 返回值 <= max(0, remainingBudget)}）
      */
-    private int extractFromAe(int remainingBudget) {
-        // 1. 预算 <= 0 → 不抽。未解锁时也直接返回：连网格都不查，绝不动网络。
-        if (remainingBudget <= 0) {
-            return 0;
+    private record AeInputSnapshot(MEStorage storage, IActionSource source, KeyCounter available,
+                                   List<AEKey> keys, AEItemKey crystalKey, AEItemKey matterPortKey) {
+    }
+
+    private long itemSlotDemand(int eraRank) {
+        if (!matterItemInputOpen(eraRank)) {
+            return 0L;
         }
-        if (!NodeIds.isUnlocked(this.levels, NodeIds.AE_EXTRACT)) {
-            return 0;
+        ItemStack stack = this.inputHandler.getStackInSlot(0);
+        if (stack.isEmpty() || stack.is(ModItems.VOID_CORE.get())
+                || stack.is(ModItems.MATTER_CONVERSION_PORT.get())
+                || stack.is(ModItems.VOID_COMPAT_CARD.get())
+                || !matterWhitelistAllows(ChannelQuotaAllocator.Channel.ITEM,
+                net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()), eraRank)) {
+            return 0L;
         }
-        // 2. 网格：AD-0 同款门禁，只看「有没有接上网格」，不看 isActive()——
-        //    网络里没电时 isActive() 恒 false，而本核心可能正是网络唯一的电源（会永久死锁）。
+        double unitsPerItem = FUEL_UNITS_PER_ITEM * richMultiplier(stack);
+        double units = stack.getCount() * unitsPerItem;
+        if (!(units > 0.0D)) {
+            return 0L;
+        }
+        if (!Double.isFinite(units) || units >= Long.MAX_VALUE) {
+            return Long.MAX_VALUE;
+        }
+        return (long) Math.floor(units);
+    }
+
+    private long fluidSlotDemand(int eraRank) {
+        FluidInputHandler handler = this.fluidHandler;
+        if (!matterFluidInputOpen(eraRank) || handler == null || handler.amountMb() <= 0) {
+            return 0L;
+        }
+        ResourceLocation id = net.minecraft.core.registries.BuiltInRegistries.FLUID
+                .getKey(handler.getFluidInTank(0).getFluid());
+        return matterWhitelistAllows(ChannelQuotaAllocator.Channel.FLUID, id, eraRank)
+                ? handler.amountMb() / MB_PER_ITEM : 0L;
+    }
+
+    private ChemicalInputPort chemicalInputPort() {
+        ChemicalInputPort port = this.chemicalPort;
+        if (port == null && this.chemicalHandlerCache instanceof ChemicalInputPort cached) {
+            this.chemicalPort = cached;
+            port = cached;
+        }
+        return port;
+    }
+
+    private long chemicalSlotDemand(int eraRank) {
+        if (!matterChemicalInputOpen(eraRank)) {
+            return 0L;
+        }
+        ChemicalInputPort port = chemicalInputPort();
+        if (port == null || !matterWhitelistAllows(ChannelQuotaAllocator.Channel.CHEMICAL,
+                port.chemicalId(), eraRank)
+                || (port.radioactive() && !matterNuclearWasteInputOpen(eraRank))) {
+            return 0L;
+        }
+        return Math.max(0L, port.amountUnits() / ChemicalInputPort.UNITS_PER_ITEM);
+    }
+
+    private AeInputSnapshot snapshotAeInput(int eraRank) {
+        if (!matterAeExtractOpen(eraRank)) {
+            return null;
+        }
         IGrid grid = getMainNode().getGrid();
         if (grid == null) {
-            return 0;
+            return null;
         }
-        // 3. 网络库存。getCachedInventory() 只读且每 tick 至多刷新一次，**不能**用于扣减；
-        //    真正扣料必须用 getInventory() 拿到的可写视图（PLAN §6.3 第 2 个大坑）。
         MEStorage storage = grid.getStorageService().getInventory();
         if (storage == null) {
-            return 0;
+            return null;
         }
-
-        IActionSource source = IActionSource.ofMachine(this);
-
-        // 4. 先取一份快照再遍历：MODULATE 会改网络内层 map，边迭代边改不安全。
         KeyCounter available = storage.getAvailableStacks();
         List<AEKey> keys = new ArrayList<>(available.keySet());
+        return new AeInputSnapshot(storage, IActionSource.ofMachine(this), available, keys,
+                AEItemKey.of(new ItemStack(ModItems.VOID_CORE.get())),
+                AEItemKey.of(new ItemStack(ModItems.MATTER_CONVERSION_PORT.get())));
+    }
+
+    private long aeAvailableUnits(AeInputSnapshot snapshot, int eraRank) {
+        if (snapshot == null) {
+            return 0L;
+        }
+        long total = 0L;
+        for (AEKey key : snapshot.keys()) {
+            if (!(key instanceof AEItemKey itemKey)
+                    || key.equals(snapshot.crystalKey()) || key.equals(snapshot.matterPortKey())
+                    || itemKey.getItem() == ModItems.VOID_COMPAT_CARD.get()
+                    || !matterWhitelistAllows(ChannelQuotaAllocator.Channel.ITEM,
+                    net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(itemKey.getItem()), eraRank)) {
+                continue;
+            }
+            long available = snapshot.available().get(key);
+            if (available > 0L) {
+                total = saturatingAdd(total, available);
+            }
+        }
+        return total;
+    }
+
+    private int extractFromAe(int remainingBudget, int eraRank) {
+        if (remainingBudget <= 0 || !matterAeExtractOpen(eraRank)) {
+            return 0;
+        }
+        return extractFromAe(remainingBudget, eraRank, snapshotAeInput(eraRank));
+    }
+
+    private int extractFromAe(int remainingBudget, int eraRank, AeInputSnapshot snapshot) {
+        if (remainingBudget <= 0 || snapshot == null || !matterAeExtractOpen(eraRank)) {
+            return 0;
+        }
+        MEStorage storage = snapshot.storage();
+        IActionSource source = snapshot.source();
+        KeyCounter available = snapshot.available();
+        List<AEKey> keys = snapshot.keys();
         // 【防「自己刚返还的结晶被自己吞掉」】见下面循环里的判据。
         // 用 key 的 equals 判定（AEItemKey#equals 就是 AE2 自己的同一性口径），
         // 而不是自己去比 Item 引用 —— 后者要依赖 AEItemKey 的取 Item API。
-        AEItemKey crystalKey = AEItemKey.of(new ItemStack(ModItems.VOID_CORE.get()));
         int extracted = 0;
         for (AEKey key : keys) {
             int budgetLeft = remainingBudget - extracted;
@@ -2595,7 +2936,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
                 break; // 额度用完
             }
             // 只抽物品类型：流体 / 能量等非物品 key 不是本核心的燃料。
-            if (!(key instanceof AEItemKey)) {
+            if (!(key instanceof AEItemKey itemKey)) {
                 continue;
             }
             // ---- 【防「自己刚返还的结晶被自己吞掉」】----
@@ -2605,7 +2946,18 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             //
             // 用 key 的 equals 而不是「取 Item 再比引用」：AEItemKey 的同一性口径由 AE2 定义，
             // 自己比 Item 在带组件的栈上会漏（结晶没有组件，但口径只该有一份）。
-            if (key.equals(crystalKey)) {
+            if (key.equals(snapshot.crystalKey())) {
+                continue;
+            }
+            if (key.equals(snapshot.matterPortKey())) {
+                continue;
+            }
+            if (itemKey.getItem() == ModItems.VOID_COMPAT_CARD.get()) {
+                // 与手动输入槽相同：兼容卡是工具，不是可吞噬物质。
+                continue;
+            }
+            if (!matterWhitelistAllows(ChannelQuotaAllocator.Channel.ITEM,
+                    net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(itemKey.getItem()), eraRank)) {
                 continue;
             }
             long availableNow = available.get(key);
@@ -2714,9 +3066,16 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         if (this.level == null || this.level.isClientSide()) {
             return false;
         }
+        if (!matterItemInputOpen()) {
+            return false;
+        }
         if (stack.is(ModItems.VOID_COMPAT_CARD.get())) {
             // 工具类物品不当燃料：兼容卡要插进卡槽，右键把它烧掉显然不是玩家想要的。
             // （原先这里还挡 void_core_panel，该物品已按用户裁决废弃，判定随之删除。）
+            return false;
+        }
+        if (stack.is(ModItems.MATTER_CONVERSION_PORT.get())) {
+            // 物质转化端口是结构方块，不是燃料：右键投喂也不许把它喂进虚空。
             return false;
         }
         if (stack.is(ModItems.VOID_CORE.get())) {
@@ -3018,6 +3377,9 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 归零（= 立即可吞），玩家反复重进就能把吞噬频率钉在最高 —— 与上面
         // 下降进度同一个理由。
         tag.putLong(NBT_LAST_CONSUME_TICK, this.lastConsumeTick);
+        if (this.matterQuotaRotation != 0) {
+            tag.putInt(NBT_MATTER_QUOTA_ROTATION, this.matterQuotaRotation);
+        }
         // M2-006：存档迁移。只写新格式 "upg2"（契约 §2.5），且**并进** BE 的 tag 而不是覆盖 ——
         // UpgradeLevels.save() 返回的是「只含 upg2 一个键的独立 tag」，直接 tag.put(...) 会
         // 覆盖不了别的键，但这里仍按「逐键并入」的写法，保证 save() 未来多加键时自动跟进。
@@ -3030,6 +3392,9 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 没有旧键（新档）就不写，旧格式从此不再产生（§2.5）。
         if (this.legacyLevels != null) {
             tag.putIntArray(NBT_LEVELS_LEGACY, this.legacyLevels);
+        }
+        if (this.matterInputConfiguration.hasNonDefaultSettings()) {
+            tag.put(NBT_MATTER_INPUT_CONFIG, this.matterInputConfiguration.toTag());
         }
         tag.put(NBT_CARD, this.cardHandler.serializeNBT(registries));
         tag.put(NBT_INPUT, this.inputHandler.serializeNBT(registries));
@@ -3102,6 +3467,8 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 与「新核心」同一路径，不会让老存档卡住。
         this.lastConsumeTick = tag.contains(NBT_LAST_CONSUME_TICK)
                 ? tag.getLong(NBT_LAST_CONSUME_TICK) : -1L;
+        this.matterQuotaRotation = Math.floorMod(tag.getInt(NBT_MATTER_QUOTA_ROTATION),
+                ChannelQuotaAllocator.Channel.values().length);
         this.contactDecayFrom = CoreMath.sanitizeContact(tag.getDouble(NBT_CONTACT_DECAY_FROM));
         // 旧存档里的 "pending" 键已废弃：不读、不报错（getDouble 缺失即 0，这里根本不碰）。
         // M2-001-B：feStored 由 int 升级为 double。旧存档的 "fe" 是 TAG_INT，
@@ -3125,6 +3492,9 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 「M1 存档长度 5 → 6」的兼容注释）已整体删除：那种前缀复制正是「节点顺序即身份」的产物，
         // 一旦节点重排就会错位，现在由迁移表（冻结的历史顺序）一次性兜住。
         this.levels = UpgradeLevels.load(tag);
+        this.matterInputConfiguration = tag.contains(NBT_MATTER_INPUT_CONFIG, Tag.TAG_COMPOUND)
+                ? MatterInputConfiguration.fromTag(tag.getCompound(NBT_MATTER_INPUT_CONFIG))
+                : MatterInputConfiguration.defaults();
         // 契约 §2.4「迁移后保留旧键不删」：旧键在**被读的这张 tag** 里，而写档用的是新 tag，
         // 所以先按原样暂存，交给 saveAdditional 搬回去（理由见 legacyLevels 的注释）。
         if (tag.contains(NBT_LEVELS_LEGACY, Tag.TAG_INT_ARRAY)) {
@@ -3263,9 +3633,10 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 从<b>物品上</b>恢复账本与升级等级（放置核心时调用，见同一个包里的
      * {@code PowerCoreBlock#setPlacedBy}）。
      *
-     * <h2>只搬两样：progression + 等级</h2>
+     * <h2>只恢复明确允许随核心物品保留的数据</h2>
      * <p>{@code progression} 是这台机器的「已发生历史」（解锁、余数、待领、编织进度），
-     * 等级是玩家花钱买的进度 —— 两者都是<b>没有别的载体</b>的东西：
+     * 等级是玩家花钱买的进度；{@code matterInputConfig} 是输入策略配置；配额轮转游标
+     * 用来保持多通道余数平局的长期公平性。
      * 卡槽 / 输入槽 / 奇点 / 产物缓冲区都由 {@code addAdditionalDrops} 掉成物品，
      * AE 节点与队列归属由 AE2 自己的生命周期负责。这里搬它们等于凭空复制资产。</p>
      *
@@ -3277,10 +3648,14 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * @param progression 物品 {@code CUSTOM_DATA} 里的 {@code progression} 复合键（可为 {@code null}）
      * @param levelsNew   物品里的 {@code upg2} 复合键（可为 {@code null}）
      * @param legacyLevels 物品里的旧格式 {@code upg} int[]（可为 {@code null}，字节级保管）
+     * @param matterInputConfig 物品里的物态输入配置（可为 {@code null}）
+     * @param matterQuotaRotation 物品里的额度轮转游标（可为 {@code null}）
      */
     public void restoreFromItem(@Nullable CompoundTag progression,
                                 @Nullable CompoundTag levelsNew,
-                                @Nullable int[] legacyLevels) {
+                                @Nullable int[] legacyLevels,
+                                @Nullable CompoundTag matterInputConfig,
+                                @Nullable Integer matterQuotaRotation) {
         boolean changed = false;
 
         if (progression != null) {
@@ -3303,6 +3678,17 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
                 wrapper.putIntArray(NBT_LEVELS_LEGACY, this.legacyLevels);
             }
             this.levels = UpgradeLevels.load(wrapper);
+            changed = true;
+        }
+
+        if (matterInputConfig != null) {
+            this.matterInputConfiguration = MatterInputConfiguration.fromTag(matterInputConfig);
+            changed = true;
+        }
+
+        if (matterQuotaRotation != null) {
+            this.matterQuotaRotation = Math.floorMod(matterQuotaRotation,
+                    ChannelQuotaAllocator.Channel.values().length);
             changed = true;
         }
 
@@ -3359,6 +3745,15 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         return this.contact;
     }
 
+    public MatterInputConfiguration matterInputConfiguration() {
+        return this.matterInputConfiguration;
+    }
+
+    public void setMatterInputConfiguration(MatterInputConfiguration configuration) {
+        this.matterInputConfiguration = java.util.Objects.requireNonNull(configuration, "configuration");
+        setChanged();
+    }
+
     public double getEmaRate() {
         return this.emaRate;
     }
@@ -3409,6 +3804,9 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 见 {@link #currentBatch()} 的说明。</p>
      */
     public int fluidCapacityMb() {
+        if (!matterFluidInputOpen()) {
+            return 0;
+        }
         double batch = currentBatch();
         if (!(batch > 0.0D)) {
             return 0;
@@ -3484,6 +3882,9 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 而不是显示一个永远装不进去的数字。</p>
      */
     public long chemicalCapacityUnits() {
+        if (!matterChemicalInputOpen()) {
+            return 0L;
+        }
         double batch = currentBatch();
         if (!(batch > 0.0D)) {
             return 0L;
@@ -3735,6 +4136,12 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             return false;
         }
 
+        if (!matterPortResearchAllowed(key)) {
+            player.displayClientMessage(
+                    Component.translatable("voidcore.msg.upgrade.matter_port_required"), false);
+            return false;
+        }
+
         // 闸门通过后仍要重新取节点与成本：判定用的是 state 里的等级，扣料用的是同一次快照，
         // 两者必须来自同一份数据，否则「判定时 1 级、扣料时按 2 级计价」这种事就会发生。
         Upgrade node = ServerUpgradeAccess.byId(key);
@@ -3840,6 +4247,10 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * <p>快照缺失时返回 {@link UpgradePlayerState#FIRST_ERA}：那时
      * {@code globalPause()} 已经返回 {@code SNAPSHOT_NOT_READY} 整队挂起，
      * 本值不会被真正使用，给一个保守的初始时代即可。</p>
+     *
+     * <p><b>不要直接拿它做安全门槛</b>：快照缺失时它返回的时代Ⅰ只是新玩家初值，
+     * 不是旧存档的真实时代。需要按时代放行/拦截物资的入口一律走
+     * {@link #matterEraRank()}（快照不可用时返回 {@code UNKNOWN_ERA_RANK} 并关闭）。</p>
      */
     public int currentEraRank() {
         UpgradeTreeSnapshot snapshot = ServerUpgradeAccess.snapshot();

@@ -164,8 +164,27 @@ public final class CoreMath {
      */
     public static Result tick(CalculationContext ctx, double consumedThisTick,
                               long currentTick, boolean allowOvercap) {
+        return tickInternal(ctx, consumedThisTick, currentTick, allowOvercap, ctx.bandwidth());
+    }
+
+    /**
+     * 每 server tick 推进一次，并允许调用方显式提供有效吞吐上限。
+     *
+     * <p>额度模式使用此入口把多个物态的合计供料上限传入公式；旧入口仍完全使用
+     * {@link CalculationContext#bandwidth()}，其数值行为不变。</p>
+     */
+    public static Result tickWithBandwidthCap(CalculationContext ctx, double consumedThisTick,
+                                              long currentTick, boolean allowOvercap,
+                                              double effectiveBandwidthPerTick) {
+        double bandwidthPerTick = Double.isFinite(effectiveBandwidthPerTick)
+                ? Math.max(0.0D, effectiveBandwidthPerTick) : 0.0D;
+        return tickInternal(ctx, consumedThisTick, currentTick, allowOvercap, bandwidthPerTick);
+    }
+
+    private static Result tickInternal(CalculationContext ctx, double consumedThisTick,
+                                       long currentTick, boolean allowOvercap,
+                                       double bandwidthPerTick) {
         // ---- 1. 吞吐上限与本 tick 有效输入 -------------------------------------------------
-        double bandwidthPerTick = ctx.bandwidth();
         // 用 double 而不是 int：后期吞吐可到百万级，int 会溢出（用户已说明实际游玩量级）。
         double consumed = Math.max(0.0D, consumedThisTick);
 

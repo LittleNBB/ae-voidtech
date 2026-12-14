@@ -13,6 +13,7 @@ import org.jetbrains.annotations.Nullable;
 
 import dev.voidcore.VoidCore;
 import dev.voidcore.VoidCoreConfig;
+import dev.voidcore.blockentity.MatterInputConfiguration;
 import dev.voidcore.logic.CrystalReturn;
 import dev.voidcore.menu.CoreStatus;
 import dev.voidcore.menu.UpgradeTreeMenu;
@@ -33,6 +34,7 @@ import dev.voidcore.upgrade.net.QueueAutoResumeRequestPayload;
 import dev.voidcore.upgrade.net.QueueMoveRequestPayload;
 import dev.voidcore.upgrade.net.QueueRemoveRequestPayload;
 import dev.voidcore.upgrade.net.UpgradeBuyRequestPayload;
+import dev.voidcore.upgrade.net.MatterInputConfigurationRequestPayload;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -254,6 +256,21 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
             @Override
             public void stop() {
                 UpgradeTreeScreen.this.sendBuildButton(UpgradeTreeMenu.STOP_CONSTRUCTION_BUTTON);
+            }
+
+            @Override
+            public void configure(MatterInputConfiguration configuration) {
+                UpgradeTreeScreen.this.menu.acceptMatterInputConfiguration(
+                        UpgradeTreeScreen.this.menu.containerId, configuration);
+                PacketDistributor.sendToServer(new MatterInputConfigurationRequestPayload(
+                        UpgradeTreeScreen.this.menu.containerId, configuration));
+            }
+
+            @Override
+            public void configurationModeChanged() {
+                if (UpgradeTreeScreen.this.constructionPanel.owns(UpgradeTreeScreen.this.getFocused())) {
+                    UpgradeTreeScreen.this.setFocused(null);
+                }
             }
         });
         this.syncLayout();
@@ -1067,7 +1084,8 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
                 this.menu.clearConstructionPreview();
             }
             this.constructionPanel.update(live, this.menu.getCoreStatus(),
-                    this.menu.getConstructionProgress(), this.menu.getConstructionPreview());
+                    this.menu.getConstructionProgress(), this.menu.getConstructionPreview(),
+                    this.menu.matterInputConfiguration());
         }
         int frameH = this.activeFrameHeight();
         if (this.activeTab == Tab.CONSTRUCTION && this.constructionPanel != null) {

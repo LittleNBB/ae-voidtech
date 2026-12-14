@@ -14,6 +14,7 @@
     "voidcore:matter_conversion_junction",
     "voidcore:matter_conversion_anchor",
     "voidcore:matter_conversion_infill",
+    "voidcore:matter_conversion_port",
     "voidcore:void_weaving_frame",
     "voidcore:void_weaving_filament",
     "voidcore:void_weaving_coupler",

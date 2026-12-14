@@ -559,6 +559,9 @@ public final class VoidCoreCommands {
                     "节点 " + n.nodeId() + " 被禁用（数据包里 enabled=false）";
             case dev.voidcore.upgrade.queue.QueueBlockReason.WaitingPrerequisite p ->
                     "等前置 " + p.nodeId() + "（买下它就能推进）";
+            case dev.voidcore.upgrade.queue.QueueBlockReason.MissingMatterPort m ->
+                    "节点 " + m.nodeId() + " 缺物质转化端口"
+                            + "（在物质转化环的衬板位安装端口后再研究）";
             case dev.voidcore.upgrade.queue.QueueBlockReason.UnreachableNotCondition n ->
                     "被排除条件挡住（永久，不能靠等待解决）";
             case dev.voidcore.upgrade.queue.QueueBlockReason.OwnerChanged o ->

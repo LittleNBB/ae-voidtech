@@ -44,6 +44,7 @@ public final class ModCreativeTabs {
                         output.accept(ModItems.MATTER_CONVERSION_JUNCTION.get());
                         output.accept(ModItems.MATTER_CONVERSION_ANCHOR.get());
                         output.accept(ModItems.MATTER_CONVERSION_INFILL.get());
+                        output.accept(ModItems.MATTER_CONVERSION_PORT.get());
                         // 虚境编织环自有硬件（共享的导轨/锚块沿用上面两项，不重复列入）。
                         output.accept(ModItems.VOID_WEAVING_FRAME.get());
                         output.accept(ModItems.VOID_WEAVING_FILAMENT.get());

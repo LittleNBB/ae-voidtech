@@ -240,6 +240,39 @@ public enum StructureBlueprint {
         return Collections.unmodifiableList(result);
     }
 
+    /**
+     * 在可选装饰格位里查找第一个「模板期望为 {@code expectedBlock}、且世界坐标上实际为
+     * {@code actualBlock}」的格位，返回其世界坐标；没有则 {@code null}。
+     *
+     * <p>只遍历 {@code requiredCount .. size} 的可选段、只读已构建的 Pattern 缓存
+     * （不构建整张 placements、不遍历必需格位、不强制加载区块）。用于判定物质转化环的
+     * 衬板位上是否装了物质转化端口。</p>
+     */
+    @Nullable
+    public BlockPos firstOptionalCellWithBlock(ServerLevel level, BlockPos corePos, Rotation rotation,
+                                               Block expectedBlock, Block actualBlock) {
+        Pattern pattern = this.pattern(level);
+        if (pattern == null || !pattern.valid || expectedBlock == null || actualBlock == null) {
+            return null;
+        }
+        for (int index = pattern.requiredCount(); index < pattern.size(); index++) {
+            if (pattern.state(index).getBlock() != expectedBlock) {
+                continue;
+            }
+            int worldX = corePos.getX() + pattern.rotatedX(index, rotation);
+            int worldY = corePos.getY() + pattern.y(index);
+            int worldZ = corePos.getZ() + pattern.rotatedZ(index, rotation);
+            BlockPos candidate = new BlockPos(worldX, worldY, worldZ);
+            if (!level.hasChunkAt(candidate)) {
+                continue;
+            }
+            if (level.getBlockState(candidate).is(actualBlock)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
     // =====================================================================
     // 模式构建与缓存
     // =====================================================================

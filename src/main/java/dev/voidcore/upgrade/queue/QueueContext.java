@@ -167,6 +167,31 @@ public interface QueueContext {
     String firstUnmetPrerequisite(String nodeId);
 
     /**
+     * 这个节点是否<b>仅因缺物质转化端口</b>而无法研究。
+     *
+     * <p><b>为什么它不能复用 {@link #firstUnmetPrerequisite(String)}</b>：端口是<b>方块</b>，
+     * 不是升级节点。把它伪装成「第一个未满足的前置」会让 {@link QueuePlanner} 产出
+     * {@link QueueBlockReason.WaitingPrerequisite}，UI 于是显示「等前置 matter_conversion_port
+     * （买下它就能推进）」—— 而那个「前置」在升级树里根本不存在、也永远买不到。
+     * 缺端口必须由独立的 {@link QueueBlockReason.MissingMatterPort} 表达。</p>
+     *
+     * <p><b>语义边界（实现方必须遵守）</b>：只有当<b>升级 evaluator 本身允许购买</b>该节点
+     * （即不存在 {@code EraLocked} / {@code NodeDisabled} / {@code GroupNotSatisfied} /
+     * {@code not} 条件 / 已购 / 隔离 等真实阻塞），而端口研究门槛<b>单独</b>阻挡时才返回 {@code true}。
+     * 若 evaluator 已因其它原因拒绝，必须返回 {@code false}，让那些原因各自走原有流程 ——
+     * 绝不可把 {@code EraLocked} 等真实阻塞改报成「缺端口」。</p>
+     *
+     * <p><b>默认实现恒 {@code false}</b>：普通节点、以及零 MC 测试里的假上下文都不需要关心端口；
+     * 只有生产实现（{@code CoreQueueContext}）覆写成查真实核心的端口门槛。</p>
+     *
+     * @param nodeId 节点 id，非 {@code null}
+     * @return 仅当「本可购买、只因缺端口」时为 {@code true}
+     */
+    default boolean missingMatterPort(String nodeId) {
+        return false;
+    }
+
+    /**
      * <b>此刻</b>能否付得起这个节点的全部成本（背包 + ME 库存的模拟抽取结果）。
      *
      * <p>这是「能不能立刻执行」的判据：返回 {@code true} 就是 {@link QueueStatus#READY}。

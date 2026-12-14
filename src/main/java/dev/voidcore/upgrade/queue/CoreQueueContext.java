@@ -282,6 +282,10 @@ public final class CoreQueueContext implements QueueContext {
      * {@code missingNodes}，取第一个即可。隔离 / 禁用 / 已购 / 时代 全部返回
      * {@code null}（它们不是「前置」问题，由 {@link #nodeStateOf} 与
      * {@link #isPurchased} 各自报告）。</p>
+     *
+     * <p><b>缺物质转化端口不在这里</b>：端口是方块不是升级节点（{@code matter_conversion_port}
+     * 没有快照定义、也买不到），把它当 {@code nodeId} 返回会让队列显示「等前置
+     * matter_conversion_port」这种无法执行的文案。缺端口走独立的 {@link #missingMatterPort}。</p>
      */
     @Nullable
     @Override
@@ -295,6 +299,30 @@ public final class CoreQueueContext implements QueueContext {
             return group.missingNodes().isEmpty() ? null : group.missingNodes().get(0);
         }
         return null;
+    }
+
+    /**
+     * 三个端口研究节点是否「仅因缺物质转化端口」而无法研究。
+     *
+     * <p>判定委托给纯函数 {@link MatterPortQueueGate#missingMatterPort} —— 它在
+     * {@code evaluator.canPurchase()} 为 {@code false} 时直接返回 {@code false}，
+     * 因此 {@code EraLocked} / {@code NodeDisabled} / {@code GroupNotSatisfied} / {@code not}
+     * 等真实阻塞绝不会被误报成「缺端口」。</p>
+     *
+     * <p>先 {@link MatterPortGate#isResearchNode} 短路，避免普通节点触发
+     * {@code matterPortResearchAllowed} → {@code hasMatterPort()} 的世界查询
+     * （与 {@code PowerCoreBlockEntity#matterPortResearchAllowed} 的短路同一口径）。</p>
+     */
+    @Override
+    public boolean missingMatterPort(String nodeId) {
+        if (this.snapshot == null || nodeId == null) {
+            return false;
+        }
+        if (!dev.voidcore.logic.MatterPortGate.isResearchNode(nodeId)) {
+            return false;
+        }
+        return MatterPortQueueGate.missingMatterPort(
+                this.snapshot, stateForEvaluator(), nodeId, this.core.matterPortResearchAllowed(nodeId));
     }
 
     // =====================================================================================

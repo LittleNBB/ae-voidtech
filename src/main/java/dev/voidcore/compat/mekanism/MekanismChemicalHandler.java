@@ -2,10 +2,11 @@ package dev.voidcore.compat.mekanism;
 
 import dev.voidcore.blockentity.ChemicalInputPort;
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
-import dev.voidcore.logic.NodeIds;
 import mekanism.api.Action;
+import mekanism.api.MekanismAPI;
 import mekanism.api.chemical.ChemicalStack;
 import mekanism.api.chemical.IChemicalHandler;
+import net.minecraft.resources.ResourceLocation;
 
 /**
  * 发电核心的**化学品输入槽**（M2-001-C2 / SIDE_CONFIG_DESIGN §2.4 第 3 层 / AD-7）。
@@ -71,6 +72,21 @@ public final class MekanismChemicalHandler implements IChemicalHandler, Chemical
         return this.core.chemicalCapacityUnits();
     }
 
+    @Override
+    public ResourceLocation chemicalId() {
+        return chemicalId(this.tank);
+    }
+
+    @Override
+    public boolean radioactive() {
+        return !this.tank.isEmpty() && this.tank.isRadioactive();
+    }
+
+    private static ResourceLocation chemicalId(ChemicalStack stack) {
+        return stack == null || stack.isEmpty()
+                ? null : MekanismAPI.CHEMICAL_REGISTRY.getKey(stack.getType());
+    }
+
     /**
      * 内部消化：扣掉 {@code units} 并返回真正扣掉的量。
      *
@@ -78,6 +94,9 @@ public final class MekanismChemicalHandler implements IChemicalHandler, Chemical
      */
     @Override
     public long consumeInternal(long units) {
+        if (!this.core.matterChemicalStackAllowed(chemicalId(this.tank), radioactive())) {
+            return 0L;
+        }
         long stored = amountUnits();
         if (units <= 0L || stored <= 0L) {
             return 0L;
@@ -117,9 +136,16 @@ public final class MekanismChemicalHandler implements IChemicalHandler, Chemical
         if (tank != TANK) {
             return;
         }
+        if (!this.core.matterChemicalInputOpen()) {
+            return;
+        }
         if (stack == null || stack.isEmpty()) {
             this.tank = ChemicalStack.EMPTY;
             this.core.setChanged();
+            return;
+        }
+        // 直接写槽也要经过物态白名单和放射性门槛，不能绕过 isValid/insert/consume。
+        if (!this.core.matterChemicalStackAllowed(chemicalId(stack), stack.isRadioactive())) {
             return;
         }
         long cap = capacityUnits();
@@ -160,8 +186,7 @@ public final class MekanismChemicalHandler implements IChemicalHandler, Chemical
         if (tank != TANK || stack == null || stack.isEmpty()) {
             return false;
         }
-        // 核废料闸门：辐射品需要额外解锁（用户裁决「核废料前期无法处理」）。
-        if (stack.isRadioactive() && !this.core.isUnlocked(NodeIds.NUCLEAR_INPUT)) {
+        if (!this.core.matterChemicalStackAllowed(chemicalId(stack), stack.isRadioactive())) {
             return false;
         }
         if (this.tank.isEmpty()) {

@@ -1,5 +1,7 @@
 package dev.voidcore.blockentity;
 
+import net.minecraft.resources.ResourceLocation;
+
 /**
  * 化学品输入槽的**中立端口**（M2-001-C2，SIDE_CONFIG_DESIGN §2.4 第 3 层解锁）。
  *
@@ -26,6 +28,12 @@ public interface ChemicalInputPort {
 
     /** 槽容量（化学品单位）= 吞吐上限（个/tick）× {@value #UNITS_PER_ITEM}。 */
     long capacityUnits();
+
+    /** 当前化学品的 registry ID；空槽或无法解析时返回 null。 */
+    ResourceLocation chemicalId();
+
+    /** 当前化学品是否放射性；空槽返回 false。 */
+    boolean radioactive();
 
     /**
      * **内部专用**消化入口：扣掉 {@code units} 并返回真正扣掉的量。

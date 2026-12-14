@@ -80,10 +80,15 @@ public final class FluidInputHandler implements IFluidHandler {
         return tank == TANK ? capacityMb() : 0;
     }
 
-    /** 任意非空流体都收（§2.4 裁决「什么都抽」，不做白名单）。槽里已有别的流体则拒收。 */
+    /** 接受通过当前物态门槛与白名单的流体；槽里已有别的流体则拒收。 */
     @Override
     public boolean isFluidValid(int tank, FluidStack stack) {
         if (tank != TANK || stack == null || stack.isEmpty()) {
+            return false;
+        }
+        net.minecraft.resources.ResourceLocation fluidId = net.minecraft.core.registries.BuiltInRegistries.FLUID
+                .getKey(stack.getFluid());
+        if (!this.core.matterFluidStackAllowed(fluidId)) {
             return false;
         }
         return this.tank.isEmpty() || this.tank.getFluid() == stack.getFluid();
@@ -143,6 +148,10 @@ public final class FluidInputHandler implements IFluidHandler {
      * @return 实际扣掉的毫桶数（{@code 0 <= 返回值 <= mb}）
      */
     int consumeInternal(int mb) {
+        if (this.tank.isEmpty() || !this.core.matterFluidStackAllowed(
+                net.minecraft.core.registries.BuiltInRegistries.FLUID.getKey(this.tank.getFluid()))) {
+            return 0;
+        }
         int stored = amountMb();
         if (mb <= 0 || stored <= 0) {
             return 0;

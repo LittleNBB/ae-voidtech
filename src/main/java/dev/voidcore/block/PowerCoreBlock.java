@@ -162,7 +162,7 @@ public class PowerCoreBlock extends AEBaseEntityBlock<PowerCoreBlockEntity> {
     }
 
     /**
-     * 放置时把「跟着物品走的那部分进度」还给新核心。
+     * 放置时恢复核心物品明确保留的进度、升级等级、物态输入配置与配额轮转游标。
      *
      * <h2>为什么走 {@code CUSTOM_DATA} 而不是 {@code BLOCK_ENTITY_DATA}</h2>
      * <p>两者在 1.21 都能把数据带进方块实体，但语义完全不同：</p>
@@ -172,8 +172,9 @@ public class PowerCoreBlock extends AEBaseEntityBlock<PowerCoreBlockEntity> {
      *       产物缓冲区、队列全都会跟着进来。那些东西的性质是「玩家资产，暂存在这里」，
      *       它们该由 {@code addAdditionalDrops} 掉成物品、由玩家手动搬；自动整块灌
      *       等于开了一条「复制核心内容」的路。</li>
-     *   <li>{@code CUSTOM_DATA} 是我们自己挑着搬的通道：这里只认三样
-     *       （{@code progression} / {@code upg2} / {@code upg}），
+     *   <li>{@code CUSTOM_DATA} 是我们自己挑着搬的通道：这里只认五样
+     *       （{@code progression} / {@code upg2} / {@code upg} / {@code matterInputConfig}
+     *       / {@code matterQuotaRotation}），
      *       其余一概不碰。</li>
      * </ul>
      * <p>所以本条边界是硬要求，不是风格问题。</p>
@@ -196,19 +197,24 @@ public class PowerCoreBlock extends AEBaseEntityBlock<PowerCoreBlockEntity> {
         }
         CompoundTag tag = data.copyTag();
 
-        // 三样都按「可缺」读：老物品可能只有 upg，新物品可能只有 upg2 + progression。
+        // 四样都按「可缺」读：旧物品可能只有 upg，新物品可包含物态输入配置。
         CompoundTag progression = tag.contains("progression", Tag.TAG_COMPOUND)
                 ? tag.getCompound("progression") : null;
         CompoundTag levelsNew = tag.contains("upg2", Tag.TAG_COMPOUND)
                 ? tag.getCompound("upg2") : null;
         int[] legacyLevels = tag.contains("upg", Tag.TAG_INT_ARRAY)
                 ? tag.getIntArray("upg") : null;
+        CompoundTag matterInputConfig = tag.contains("matterInputConfig", Tag.TAG_COMPOUND)
+                ? tag.getCompound("matterInputConfig") : null;
+        Integer matterQuotaRotation = tag.contains("matterQuotaRotation", Tag.TAG_INT)
+                ? tag.getInt("matterQuotaRotation") : null;
 
-        if (progression == null && levelsNew == null && legacyLevels == null) {
+        if (progression == null && levelsNew == null && legacyLevels == null
+                && matterInputConfig == null && matterQuotaRotation == null) {
             return;   // 有 CUSTOM_DATA 但与核心无关（别的模组/命令写的），不碰
         }
         if (level.getBlockEntity(pos) instanceof PowerCoreBlockEntity core) {
-            core.restoreFromItem(progression, levelsNew, legacyLevels);
+            core.restoreFromItem(progression, levelsNew, legacyLevels, matterInputConfig, matterQuotaRotation);
         }
     }
 

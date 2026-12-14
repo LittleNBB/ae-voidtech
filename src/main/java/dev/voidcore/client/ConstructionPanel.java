@@ -7,6 +7,8 @@ import java.util.function.Consumer;
 import org.jetbrains.annotations.Nullable;
 
 import dev.voidcore.menu.CoreStatus;
+import dev.voidcore.blockentity.MatterInputConfiguration;
+import dev.voidcore.logic.ChannelQuotaAllocator;
 import dev.voidcore.structure.FormationState;
 import dev.voidcore.structure.StructureCheck;
 import dev.voidcore.structure.StructureConstruction;
@@ -14,8 +16,10 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
@@ -31,6 +35,10 @@ final class ConstructionPanel {
         void preview(StructureConstruction.Target target, boolean refresh);
 
         void stop();
+
+        void configure(MatterInputConfiguration configuration);
+
+        void configurationModeChanged();
     }
 
     // ---- 几何（相对面板左上角；父级核定的版式，改这里等于改约定）--------------------------
@@ -38,7 +46,7 @@ final class ConstructionPanel {
     /** 内容带左右内缩。 */
     private static final int PAD_X = 8;
     /** 第一张卡片上沿。 */
-    private static final int START_DY = 40;
+    private static final int START_DY = 58;
     /** 单张卡片高度。 */
     private static final int CARD_H = 28;
     /** 两张卡片之间的间隔（其间画 1px 分隔线）。 */
@@ -99,6 +107,9 @@ final class ConstructionPanel {
      * @param withStatusRow 是否要画底部状态 / 进度行
      */
     int frameHeight() {
+        if (this.configurationOpen) {
+            return 210;
+        }
         if (this.previewTarget != null) {
             int rows = this.preview == null ? 0 : this.preview.materials().size();
             return rows == 0 ? PREVIEW_ROWS_DY
@@ -148,6 +159,16 @@ final class ConstructionPanel {
      * @return 是否吃掉了这次滚动
      */
     boolean scrollCards(double x, double y, double amount) {
+        if (this.configurationOpen) {
+            List<ResourceLocation> ids = selectedSettings().whitelist();
+            int max = Math.max(0, ids.size() - this.visibleWhitelistRows);
+            if (amount == 0 || max == 0 || x < this.bandLeft || x >= this.bandRight
+                    || y < this.top + 120 || y >= this.frameBottom) {
+                return false;
+            }
+            this.firstWhitelistRow = Math.clamp(this.firstWhitelistRow - (int) Math.signum(amount), 0, max);
+            return true;
+        }
         if (this.previewTarget != null || amount == 0 || maxCardScroll() == 0) {
             return false;
         }
@@ -190,7 +211,16 @@ final class ConstructionPanel {
     private Button weavingMaterials;
     private Button refreshButton;
     private Button backButton;
-    private List<Button> widgets = List.of();
+    private Button configurationButton;
+    private Button configurationBackButton;
+    private Button channelButton;
+    private Button whitelistButton;
+    private Button addIdButton;
+    private Button applyLimitButton;
+    private EditBox idInput;
+    private EditBox limitInput;
+    private List<Button> removeIdButtons = List.of();
+    private List<AbstractWidget> widgets = List.of();
     @Nullable
     private Button stopButton;
 
@@ -206,6 +236,12 @@ final class ConstructionPanel {
     private StructureConstruction.MaterialPreview preview;
     private int firstMaterialRow;
     private int visibleMaterialRows;
+    private boolean configurationOpen;
+    private MatterInputConfiguration configuration = MatterInputConfiguration.defaults();
+    private ChannelQuotaAllocator.Channel selectedChannel = ChannelQuotaAllocator.Channel.ITEM;
+    private int firstWhitelistRow;
+    private int visibleWhitelistRows;
+    private Actions actions;
 
     // ---- 本帧几何（{@link #layout} 写入，其余方法只读）------------------------------------
 
@@ -233,6 +269,7 @@ final class ConstructionPanel {
      * 规则重写一遍，而且必然漏一两条。</p>
      */
     void mount(Consumer<AbstractWidget> adder, Actions actions) {
+        this.actions = actions;
         this.sphereButton = new PixelButton(0, 0, BUTTON_W, BUTTON_H, this.font,
                 Component.translatable("gui.voidcore.construction.build"),
                 b -> actions.build(StructureConstruction.Target.SPHERE));
@@ -265,13 +302,164 @@ final class ConstructionPanel {
         this.stopButton = new PixelButton(0, 0, BUTTON_W, BUTTON_H, this.font,
                 Component.translatable("gui.voidcore.construction.stop"),
                 b -> actions.stop());
-        this.widgets = List.of(this.sphereMaterials, this.sphereButton, this.ringMaterials, this.ringButton,
-                this.weavingMaterials, this.weavingButton,
-                this.refreshButton, this.backButton, this.stopButton);
-        for (Button button : this.widgets) {
+        this.configurationButton = new PixelButton(0, 0, BUTTON_W, BUTTON_H, this.font,
+                Component.translatable("gui.voidcore.construction.settings"), b -> openConfiguration());
+        this.configurationBackButton = new PixelButton(0, 0, BUTTON_W, BUTTON_H, this.font,
+                Component.translatable("gui.voidcore.construction.settings.back"), b -> closeConfiguration());
+        this.channelButton = new PixelButton(0, 0, 58, BUTTON_H, this.font, Component.literal("ITEM"),
+                b -> cycleChannel());
+        this.whitelistButton = new PixelButton(0, 0, BUTTON_W, BUTTON_H, this.font, Component.literal("On"),
+                b -> toggleWhitelist());
+        this.addIdButton = new PixelButton(0, 0, BUTTON_W, BUTTON_H, this.font,
+                Component.translatable("gui.voidcore.construction.settings.add"), b -> addWhitelistId());
+        this.applyLimitButton = new PixelButton(0, 0, BUTTON_W, BUTTON_H, this.font,
+                Component.translatable("gui.voidcore.construction.settings.apply"), b -> applyManualLimit());
+        this.idInput = new EditBox(this.font, 0, 0, 120, 14,
+                Component.translatable("gui.voidcore.construction.settings.id"));
+        this.idInput.setMaxLength(MatterInputConfiguration.MAX_WHITELIST_ID_LENGTH);
+        this.idInput.setHint(Component.translatable("gui.voidcore.construction.settings.id_hint"));
+        this.idInput.setResponder(value -> updateAddEnabled());
+        this.limitInput = new EditBox(this.font, 0, 0, 48, 14,
+                Component.translatable("gui.voidcore.construction.settings.limit"));
+        this.limitInput.setMaxLength(11);
+        this.limitInput.setHint(Component.translatable("gui.voidcore.construction.settings.limit_hint"));
+        this.removeIdButtons = java.util.stream.IntStream.range(0, 8)
+                .mapToObj(index -> new PixelButton(0, 0, 42, BUTTON_H, this.font,
+                        Component.translatable("gui.voidcore.construction.settings.remove"),
+                        button -> removeWhitelistId(index)))
+                .toList();
+        List<AbstractWidget> allWidgets = new ArrayList<>(List.of(this.sphereMaterials, this.sphereButton,
+                this.ringMaterials, this.ringButton, this.weavingMaterials, this.weavingButton,
+                this.refreshButton, this.backButton, this.stopButton, this.configurationButton,
+                this.configurationBackButton, this.channelButton, this.whitelistButton, this.addIdButton,
+                this.applyLimitButton, this.idInput, this.limitInput));
+        allWidgets.addAll(this.removeIdButtons);
+        this.widgets = List.copyOf(allWidgets);
+        for (AbstractWidget button : this.widgets) {
             hide(button);
             adder.accept(button);
         }
+    }
+
+    void openConfiguration() {
+        this.configurationOpen = true;
+        if (this.actions != null) {
+            this.actions.configurationModeChanged();
+        }
+        closePreview();
+        if (this.limitInput != null) {
+            this.limitInput.setValue(Integer.toString(selectedSettings().manualLimit()));
+        }
+    }
+
+    private void closeConfiguration() {
+        this.configurationOpen = false;
+        if (this.actions != null) {
+            this.actions.configurationModeChanged();
+        }
+        hideConfigurationWidgets();
+    }
+
+    private void hideConfigurationWidgets() {
+        hide(this.configurationBackButton);
+        hide(this.channelButton);
+        hide(this.whitelistButton);
+        hide(this.addIdButton);
+        hide(this.applyLimitButton);
+        hide(this.idInput);
+        hide(this.limitInput);
+        this.removeIdButtons.forEach(ConstructionPanel::hide);
+    }
+
+    private void cycleChannel() {
+        ChannelQuotaAllocator.Channel[] channels = ChannelQuotaAllocator.Channel.values();
+        this.selectedChannel = channels[(this.selectedChannel.ordinal() + 1) % channels.length];
+        this.limitInput.setValue(Integer.toString(selectedSettings().manualLimit()));
+        updateAddEnabled();
+    }
+
+    private void toggleWhitelist() {
+        MatterInputConfiguration.ChannelSettings current = selectedSettings();
+        updateSelected(new MatterInputConfiguration.ChannelSettings(!current.whitelistEnabled(),
+                current.whitelist(), current.manualLimit()));
+    }
+
+    private void addWhitelistId() {
+        ResourceLocation id = ResourceLocation.tryParse(this.idInput.getValue().trim());
+        MatterInputConfiguration.ChannelSettings current = selectedSettings();
+        if (id == null || id.toString().length() > MatterInputConfiguration.MAX_WHITELIST_ID_LENGTH
+                || current.whitelist().contains(id)
+                || current.whitelist().size() >= MatterInputConfiguration.MAX_WHITELIST_ENTRIES) {
+            return;
+        }
+        List<ResourceLocation> updated = new ArrayList<>(current.whitelist());
+        updated.add(id);
+        updateSelected(new MatterInputConfiguration.ChannelSettings(current.whitelistEnabled(),
+                updated, current.manualLimit()));
+        this.idInput.setValue("");
+    }
+
+    private void removeWhitelistId(int visibleIndex) {
+        int index = this.firstWhitelistRow + visibleIndex;
+        MatterInputConfiguration.ChannelSettings current = selectedSettings();
+        if (index < 0 || index >= current.whitelist().size()) {
+            return;
+        }
+        List<ResourceLocation> updated = new ArrayList<>(current.whitelist());
+        updated.remove(index);
+        updateSelected(new MatterInputConfiguration.ChannelSettings(current.whitelistEnabled(),
+                updated, current.manualLimit()));
+    }
+
+    private void applyManualLimit() {
+        try {
+            int limit = Integer.parseInt(this.limitInput.getValue().trim());
+            if (limit < -1) {
+                return;
+            }
+            MatterInputConfiguration.ChannelSettings current = selectedSettings();
+            updateSelected(new MatterInputConfiguration.ChannelSettings(current.whitelistEnabled(),
+                    current.whitelist(), limit));
+        } catch (NumberFormatException ignored) {
+            // The stored setting remains authoritative until the input is a valid integer.
+        }
+    }
+
+    private MatterInputConfiguration.ChannelSettings selectedSettings() {
+        return this.configuration.forChannel(this.selectedChannel);
+    }
+
+    private void updateSelected(MatterInputConfiguration.ChannelSettings settings) {
+        this.configuration = switch (this.selectedChannel) {
+            case ITEM -> new MatterInputConfiguration(settings, this.configuration.fluid(), this.configuration.chemical());
+            case FLUID -> new MatterInputConfiguration(this.configuration.item(), settings, this.configuration.chemical());
+            case CHEMICAL -> new MatterInputConfiguration(this.configuration.item(), this.configuration.fluid(), settings);
+        };
+        updateAddEnabled();
+        if (this.actions != null) {
+            this.actions.configure(this.configuration);
+        }
+    }
+
+    private void updateAddEnabled() {
+        if (this.addIdButton != null) {
+            ResourceLocation id = ResourceLocation.tryParse(this.idInput.getValue().trim());
+            MatterInputConfiguration.ChannelSettings settings = selectedSettings();
+            this.addIdButton.active = this.addIdButton.visible && id != null
+                    && id.toString().length() <= MatterInputConfiguration.MAX_WHITELIST_ID_LENGTH
+                    && !settings.whitelist().contains(id)
+                    && settings.whitelist().size() < MatterInputConfiguration.MAX_WHITELIST_ENTRIES;
+        }
+    }
+
+    void setConfiguration(MatterInputConfiguration configuration) {
+        this.configuration = configuration;
+        this.firstWhitelistRow = Math.min(this.firstWhitelistRow,
+                Math.max(0, selectedSettings().whitelist().size() - this.visibleWhitelistRows));
+        if (this.configurationOpen && this.limitInput != null && !this.limitInput.isFocused()) {
+            this.limitInput.setValue(Integer.toString(selectedSettings().manualLimit()));
+        }
+        updateAddEnabled();
     }
 
     private void openPreview(StructureConstruction.Target target, Actions actions) {
@@ -303,7 +491,8 @@ final class ConstructionPanel {
      * 按钮于是永远点不动。</p>
      */
     void update(boolean linkUsable, CoreStatus status, @Nullable StructureConstruction.Progress progress,
-                @Nullable StructureConstruction.MaterialPreview report) {
+                @Nullable StructureConstruction.MaterialPreview report,
+                MatterInputConfiguration configuration) {
         FormationState sphere = stateOf(status.sphere());
         FormationState ring = stateOf(status.ring());
         FormationState weaving = stateOf(status.weavingRing());
@@ -314,6 +503,7 @@ final class ConstructionPanel {
                 ? StructureConstruction.Phase.IDLE : progress.phase();
         boolean running = phase == StructureConstruction.Phase.RUNNING;
         this.widgetsAllowed = linkUsable;
+        setConfiguration(configuration);
         if (!linkUsable || running) {
             closePreview();
         }
@@ -408,6 +598,17 @@ final class ConstructionPanel {
         this.bandRight = left + Math.max(PAD_X, width - PAD_X);
         this.frameBottom = top + frameHeight;
 
+        boolean usable = this.widgetsAllowed && this.bandRight - this.bandLeft >= MIN_BAND_W;
+        if (this.configurationOpen) {
+            layoutConfiguration(frameHeight, usable);
+            return;
+        }
+        hideConfigurationWidgets();
+        boolean canConfigure = usable && this.previewTarget == null;
+        this.configurationButton.active = canConfigure;
+        place(this.configurationButton, canConfigure,
+                this.bandRight - BUTTON_W, top + 39, BUTTON_W);
+
         // 页脚位置：常规窗口就是 STATUS_DY；外框被窗口夹短时上提到「还能塞下一行 + 2px」，
         // 这样矮窗口下「暂停」按钮与进度行照旧可用（旧行为），代价是卡片视口变矮 —— 由卡片列表滚动兜住。
         int footerLimit = frameHeight - STATUS_H - FOOTER_BOTTOM_GAP;
@@ -426,7 +627,7 @@ final class ConstructionPanel {
         this.cardScroll = Math.clamp(this.cardScroll, 0, maxCardScroll());
 
         int btnW = buttonWidth();
-        boolean usable = this.widgetsAllowed && this.bandRight - this.bandLeft >= MIN_BAND_W && btnW > 0;
+        usable = usable && btnW > 0;
         int btnX = this.bandRight - btnW;
         int altX = btnX - BUTTON_GAP - btnW;
         boolean previewOpen = this.previewTarget != null;
@@ -443,6 +644,59 @@ final class ConstructionPanel {
                 btnX, this.footerTop + 1, btnW);
         this.visibleMaterialRows = Math.max(0, (frameHeight - PREVIEW_ROWS_DY - BOTTOM_MARGIN) / MATERIAL_ROW_H);
         this.firstMaterialRow = Math.min(this.firstMaterialRow, lastMaterialPageStart());
+    }
+
+    private void layoutConfiguration(int frameHeight, boolean usable) {
+        this.widgets.forEach(widget -> {
+            if (widget != this.configurationBackButton && widget != this.channelButton
+                    && widget != this.whitelistButton && widget != this.idInput && widget != this.addIdButton
+                    && widget != this.limitInput && widget != this.applyLimitButton
+                    && !this.removeIdButtons.contains(widget)) {
+                hide(widget);
+            }
+        });
+        int buttonW = Math.max(34, Math.min(BUTTON_W, (this.bandRight - this.bandLeft - 5) / 3));
+        int y = this.top + 39;
+        place(this.configurationBackButton, usable, this.bandRight - buttonW, y, buttonW);
+        this.configurationBackButton.active = usable;
+        this.channelButton.setMessage(Component.translatable(channelKey(this.selectedChannel)));
+        place(this.channelButton, usable, this.bandLeft, y, buttonW);
+        this.channelButton.active = usable;
+        this.whitelistButton.setMessage(Component.translatable(selectedSettings().whitelistEnabled()
+                ? "gui.voidcore.construction.settings.enabled"
+                : "gui.voidcore.construction.settings.disabled"));
+        place(this.whitelistButton, usable, this.bandRight - buttonW, y + 18, buttonW);
+        this.whitelistButton.active = usable;
+        place(this.idInput, usable, this.bandLeft, y + 38, Math.max(32, this.bandRight - this.bandLeft - buttonW - 4));
+        this.idInput.active = usable;
+        place(this.addIdButton, usable, this.bandRight - buttonW, y + 38, buttonW);
+        place(this.limitInput, usable, this.bandRight - buttonW * 2 - 4, y + 57, buttonW);
+        this.limitInput.active = usable;
+        place(this.applyLimitButton, usable, this.bandRight - buttonW, y + 57, buttonW);
+        this.applyLimitButton.active = usable;
+
+        List<ResourceLocation> ids = selectedSettings().whitelist();
+        int rowsTop = y + 90;
+        this.visibleWhitelistRows = Math.max(0, Math.min(this.removeIdButtons.size(),
+                (frameHeight - (rowsTop - this.top) - BOTTOM_MARGIN) / 14));
+        this.firstWhitelistRow = Math.clamp(this.firstWhitelistRow, 0,
+                Math.max(0, ids.size() - this.visibleWhitelistRows));
+        for (int row = 0; row < this.removeIdButtons.size(); row++) {
+            int index = this.firstWhitelistRow + row;
+            boolean visible = usable && row < this.visibleWhitelistRows && index < ids.size();
+            place(this.removeIdButtons.get(row), visible,
+                    this.bandRight - buttonW, rowsTop + row * 14, buttonW);
+            this.removeIdButtons.get(row).active = visible;
+        }
+        updateAddEnabled();
+    }
+
+    private static String channelKey(ChannelQuotaAllocator.Channel channel) {
+        return switch (channel) {
+            case ITEM -> "gui.voidcore.construction.settings.item";
+            case FLUID -> "gui.voidcore.construction.settings.fluid";
+            case CHEMICAL -> "gui.voidcore.construction.settings.chemical";
+        };
     }
 
     /** 第 {@code index} 张卡的「建造」按钮（顺序与卡片顺序一致）。 */
@@ -492,7 +746,7 @@ final class ConstructionPanel {
         return Math.max(0, Math.min(BUTTON_W, (bandW - MIN_TEXT_W - BUTTON_GAP * 2) / 3));
     }
 
-    private void place(@Nullable Button button, boolean visible, int x, int y, int w) {
+    private void place(@Nullable AbstractWidget button, boolean visible, int x, int y, int w) {
         if (button == null) {
             return;
         }
@@ -517,6 +771,10 @@ final class ConstructionPanel {
                 @Nullable StructureConstruction.Progress progress) {
         this.hovers.clear();
         if (this.bandRight - this.bandLeft < MIN_BAND_W || this.frameBottom <= this.top + START_DY) {
+            return;
+        }
+        if (this.configurationOpen) {
+            renderConfiguration(g);
             return;
         }
         g.enableScissor(this.bandLeft, this.top + START_DY, this.bandRight, this.frameBottom);
@@ -546,6 +804,41 @@ final class ConstructionPanel {
             // 必须配对关闭：异常路径下没关会让后面整屏都被裁剪。
             g.disableScissor();
         }
+    }
+
+    private void renderConfiguration(GuiGraphics graphics) {
+        int y = this.top + 39;
+        drawConfigurationLabel(graphics,
+                Component.translatable("gui.voidcore.construction.settings.whitelist"),
+                this.bandLeft, y + 21, this.whitelistButton.getX() - 4);
+        drawConfigurationLabel(graphics,
+                Component.translatable("gui.voidcore.construction.settings.limit"),
+                this.bandLeft, y + 60, this.limitInput.getX() - 4);
+        graphics.drawString(this.font,
+                Component.translatable("gui.voidcore.construction.settings.entries"),
+                this.bandLeft, y + 77, VoidPalette.OUTLINE, false);
+
+        List<ResourceLocation> ids = selectedSettings().whitelist();
+        int rowsTop = y + 90;
+        for (int row = 0; row < this.visibleWhitelistRows; row++) {
+            int index = this.firstWhitelistRow + row;
+            if (index >= ids.size()) {
+                break;
+            }
+            int rowY = rowsTop + row * 14;
+            String value = CoreStatusPanel.clip(this.font, ids.get(index).toString(),
+                    Math.max(0, this.bandRight - this.bandLeft - 52));
+            graphics.drawString(this.font, value, this.bandLeft, rowY + 3, VoidPalette.OUTLINE, false);
+            this.removeIdButtons.get(row).setY(rowY);
+        }
+        if (ids.size() > this.visibleWhitelistRows && this.visibleWhitelistRows > 0) {
+            graphics.drawString(this.font, "↕", this.bandRight - 8, rowsTop + 3, VoidPalette.OUTLINE, false);
+        }
+    }
+
+    private void drawConfigurationLabel(GuiGraphics graphics, Component label, int x, int y, int right) {
+        String text = CoreStatusPanel.clip(this.font, label.getString(), Math.max(0, right - x));
+        graphics.drawString(this.font, text, x, y, VoidPalette.OUTLINE, false);
     }
 
     /**

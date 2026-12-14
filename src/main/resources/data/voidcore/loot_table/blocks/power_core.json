@@ -15,7 +15,9 @@
               "ops": [
                 { "source": "progression", "target": "progression", "op": "merge" },
                 { "source": "upg2", "target": "upg2", "op": "replace" },
-                { "source": "upg", "target": "upg", "op": "replace" }
+                { "source": "upg", "target": "upg", "op": "replace" },
+                { "source": "matterInputConfig", "target": "matterInputConfig", "op": "merge" },
+                { "source": "matterQuotaRotation", "target": "matterQuotaRotation", "op": "replace" }
               ]
             }
           ]
