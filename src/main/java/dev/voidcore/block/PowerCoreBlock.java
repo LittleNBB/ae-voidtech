@@ -172,7 +172,8 @@ public class PowerCoreBlock extends AEBaseEntityBlock<PowerCoreBlockEntity> {
      *       产物缓冲区、队列全都会跟着进来。那些东西的性质是「玩家资产，暂存在这里」，
      *       它们该由 {@code addAdditionalDrops} 掉成物品、由玩家手动搬；自动整块灌
      *       等于开了一条「复制核心内容」的路。</li>
-     *   <li>{@code CUSTOM_DATA} 是我们自己挑着搬的通道：这里只认五样
+     *   <li>{@code CUSTOM_DATA} 是我们自己挑着搬的通道：这里只认核心身份键
+     *       （{@code materialResonanceCoreId} / {@code materialResonanceCoreIdStatus}）与明确保留的字段
      *       （{@code progression} / {@code upg2} / {@code upg} / {@code matterInputConfig}
      *       / {@code matterQuotaRotation}），
      *       其余一概不碰。</li>
@@ -208,13 +209,16 @@ public class PowerCoreBlock extends AEBaseEntityBlock<PowerCoreBlockEntity> {
                 ? tag.getCompound("matterInputConfig") : null;
         Integer matterQuotaRotation = tag.contains("matterQuotaRotation", Tag.TAG_INT)
                 ? tag.getInt("matterQuotaRotation") : null;
+        boolean hasCoreIdentity = tag.contains(PowerCoreBlockEntity.NBT_CORE_ID)
+                || tag.contains(PowerCoreBlockEntity.NBT_CORE_ID_STATUS);
 
         if (progression == null && levelsNew == null && legacyLevels == null
-                && matterInputConfig == null && matterQuotaRotation == null) {
+                && matterInputConfig == null && matterQuotaRotation == null && !hasCoreIdentity) {
             return;   // 有 CUSTOM_DATA 但与核心无关（别的模组/命令写的），不碰
         }
         if (level.getBlockEntity(pos) instanceof PowerCoreBlockEntity core) {
-            core.restoreFromItem(progression, levelsNew, legacyLevels, matterInputConfig, matterQuotaRotation);
+            core.restoreFromItem(tag, progression, levelsNew, legacyLevels, matterInputConfig,
+                    matterQuotaRotation);
         }
     }
 

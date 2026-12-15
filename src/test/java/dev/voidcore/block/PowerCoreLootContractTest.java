@@ -96,6 +96,22 @@ class PowerCoreLootContractTest {
                         + "随方块复制会让「拆了重放」变成一次免费的队列复制");
     }
 
+    @Test
+    @DisplayName("核心身份随核心物品保存并在放置时恢复")
+    void lootCarriesMaterialResonanceIdentity() throws IOException {
+        String json = Files.readString(LOOT);
+        String block = Files.readString(Path.of("src", "main", "java", "dev", "voidcore", "block",
+                "PowerCoreBlock.java"));
+        String core = Files.readString(CORE_BE);
+
+        assertTrue(json.contains("\"source\": \"materialResonanceCoreId\""));
+        assertTrue(json.contains("\"target\": \"materialResonanceCoreId\""));
+        assertTrue(json.contains("\"source\": \"materialResonanceCoreIdStatus\""));
+        assertTrue(block.contains("core.restoreFromItem(tag,"));
+        assertTrue(core.contains("restoreMaterialResonanceIdentity(itemData)"));
+        assertTrue(core.contains("NBT_CORE_ID_STATUS"));
+    }
+
     // ---------------------------------------------------------------- 4. 原有契约没被破坏
 
     @Test

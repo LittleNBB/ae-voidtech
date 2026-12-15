@@ -1,6 +1,7 @@
 package dev.voidcore.registry;
 
 import dev.voidcore.VoidCore;
+import dev.voidcore.blockentity.MatterConversionControllerBlockEntity;
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
 import dev.voidcore.blockentity.VoidComponentWorkbenchBlockEntity;
 import dev.voidcore.blockentity.VoidTntBlockEntity;
@@ -21,6 +22,11 @@ public final class ModBlockEntities {
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<PowerCoreBlockEntity>> POWER_CORE =
             REGISTER.register("power_core", () -> BlockEntityType.Builder
                     .of(PowerCoreBlockEntity::new, ModBlocks.POWER_CORE.get())
+                    .build(null));
+
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<MatterConversionControllerBlockEntity>>
+            MATTER_CONVERSION_CONTROLLER = REGISTER.register("matter_conversion_controller", () -> BlockEntityType.Builder
+                    .of(MatterConversionControllerBlockEntity::new, ModBlocks.MATTER_CONVERSION_CONTROLLER.get())
                     .build(null));
 
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<VoidTntBlockEntity>> VOID_TNT =

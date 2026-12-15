@@ -13,6 +13,8 @@
               "function": "minecraft:copy_custom_data",
               "source": "block_entity",
               "ops": [
+                { "source": "materialResonanceCoreId", "target": "materialResonanceCoreId", "op": "replace" },
+                { "source": "materialResonanceCoreIdStatus", "target": "materialResonanceCoreIdStatus", "op": "replace" },
                 { "source": "progression", "target": "progression", "op": "merge" },
                 { "source": "upg2", "target": "upg2", "op": "replace" },
                 { "source": "upg", "target": "upg", "op": "replace" },

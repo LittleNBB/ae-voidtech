@@ -1,6 +1,7 @@
 package dev.voidcore.block;
 
 import com.mojang.serialization.MapCodec;
+import dev.voidcore.blockentity.MatterConversionControllerBlockEntity;
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
 import dev.voidcore.structure.FormationState;
 import dev.voidcore.structure.MatterConversionRing;
@@ -13,9 +14,11 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.BlockHitResult;
 import org.jetbrains.annotations.Nullable;
 
@@ -43,7 +46,7 @@ import org.jetbrains.annotations.Nullable;
  * 能量输入输出、不缓存成型结果。成型判定的唯一权威是中央核心
  * （{@link PowerCoreBlockEntity#getRingFormation()}），本方块只是它的一个只读查询入口。</p>
  */
-public class MatterConversionControllerBlock extends MatterConversionDirectionalBlock {
+public class MatterConversionControllerBlock extends MatterConversionDirectionalBlock implements EntityBlock {
 
     public static final MapCodec<MatterConversionControllerBlock> CODEC =
             simpleCodec(MatterConversionControllerBlock::new);
@@ -55,6 +58,11 @@ public class MatterConversionControllerBlock extends MatterConversionDirectional
     @Override
     public MapCodec<? extends MatterConversionDirectionalBlock> codec() {
         return CODEC;
+    }
+
+    @Override
+    public BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
+        return new MatterConversionControllerBlockEntity(pos, state);
     }
 
     /**

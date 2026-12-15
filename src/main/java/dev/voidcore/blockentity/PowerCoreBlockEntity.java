@@ -47,6 +47,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
@@ -91,6 +92,16 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
 
     // ---- NBT 键（PLAN §7.2，键名固定，M2 迁移依赖它）--------------------------------------
     private static final String NBT_CONTACT = "contact";
+    public static final String NBT_CORE_ID = "materialResonanceCoreId";
+    public static final String NBT_CORE_ID_STATUS = "materialResonanceCoreIdStatus";
+    private static final String CORE_ID_STATUS_INVALID = "invalid";
+
+    public enum MaterialResonanceIdentityStatus {
+        NEW,
+        VALID,
+        MIGRATED,
+        INVALID
+    }
 
     /**
      * 自动研究能力位所对应的升级节点 id。
@@ -248,6 +259,11 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      */
     private long lastConsumeTick = -1L;
     private int matterQuotaRotation;
+    @Nullable
+    private UUID materialResonanceCoreId = UUID.randomUUID();
+    private MaterialResonanceIdentityStatus materialResonanceIdentityStatus =
+            MaterialResonanceIdentityStatus.NEW;
+    private boolean materialResonanceIdentityNeedsSave;
 
     /**
      * 本次下降起始时的联系度。与 {@link #contactDecayStartTick} 配对使用。
@@ -2190,6 +2206,10 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     }
 
     private void tickServer() {
+        if (this.materialResonanceIdentityNeedsSave) {
+            this.materialResonanceIdentityNeedsSave = false;
+            setChanged();
+        }
         // ---- 阶段 2B：产物缓冲区转存 ----
         //
         // 放在 tick 最前面，不是随手选的位置：
@@ -3366,6 +3386,14 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     @Override
     public void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.saveAdditional(tag, registries);
+        if (this.materialResonanceIdentityStatus == MaterialResonanceIdentityStatus.INVALID
+                || this.materialResonanceCoreId == null) {
+            tag.remove(NBT_CORE_ID);
+            tag.putString(NBT_CORE_ID_STATUS, CORE_ID_STATUS_INVALID);
+        } else {
+            tag.putUUID(NBT_CORE_ID, this.materialResonanceCoreId);
+            tag.remove(NBT_CORE_ID_STATUS);
+        }
         tag.putDouble(NBT_CONTACT, this.contact);
         tag.putDouble(NBT_EMA, this.emaRate);
         tag.putDouble(NBT_WASTE, this.wasteAccum);
@@ -3453,6 +3481,32 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     @Override
     public void loadTag(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadTag(tag, registries);
+        if (tag.contains(NBT_CORE_ID_STATUS)) {
+            this.materialResonanceCoreId = null;
+            this.materialResonanceIdentityStatus = MaterialResonanceIdentityStatus.INVALID;
+            this.materialResonanceIdentityNeedsSave = true;
+        } else if (!tag.contains(NBT_CORE_ID)) {
+            if (this.materialResonanceIdentityStatus != MaterialResonanceIdentityStatus.MIGRATED
+                    || this.materialResonanceCoreId == null) {
+                this.materialResonanceCoreId = UUID.randomUUID();
+            }
+            this.materialResonanceIdentityStatus = MaterialResonanceIdentityStatus.MIGRATED;
+            this.materialResonanceIdentityNeedsSave = true;
+        } else if (tag.hasUUID(NBT_CORE_ID)) {
+            UUID loadedCoreId = tag.getUUID(NBT_CORE_ID);
+            if (isLegalMaterialResonanceCoreId(loadedCoreId)) {
+                this.materialResonanceCoreId = loadedCoreId;
+                this.materialResonanceIdentityStatus = MaterialResonanceIdentityStatus.VALID;
+            } else {
+                this.materialResonanceCoreId = null;
+                this.materialResonanceIdentityStatus = MaterialResonanceIdentityStatus.INVALID;
+                this.materialResonanceIdentityNeedsSave = true;
+            }
+        } else {
+            this.materialResonanceCoreId = null;
+            this.materialResonanceIdentityStatus = MaterialResonanceIdentityStatus.INVALID;
+            this.materialResonanceIdentityNeedsSave = true;
+        }
         // 损坏/被改过的存档也不能把 NaN 或负值带进公式（CoreMath 的边界假设）。
         this.contact = CoreMath.sanitizeContact(tag.getDouble(NBT_CONTACT));
         // 单靠 Math.max 挡不住损坏存档。ema 一旦是 NaN 会沿 EMA 递推永久污染，
@@ -3651,12 +3705,13 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * @param matterInputConfig 物品里的物态输入配置（可为 {@code null}）
      * @param matterQuotaRotation 物品里的额度轮转游标（可为 {@code null}）
      */
-    public void restoreFromItem(@Nullable CompoundTag progression,
+    public void restoreFromItem(@Nullable CompoundTag itemData,
+                                @Nullable CompoundTag progression,
                                 @Nullable CompoundTag levelsNew,
                                 @Nullable int[] legacyLevels,
                                 @Nullable CompoundTag matterInputConfig,
                                 @Nullable Integer matterQuotaRotation) {
-        boolean changed = false;
+        boolean changed = restoreMaterialResonanceIdentity(itemData);
 
         if (progression != null) {
             // 覆盖当前值：这是同一台核心搬过来的权威账本，不是「与现有值取并集」。
@@ -3695,6 +3750,40 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         if (changed) {
             setChanged();
         }
+    }
+
+    private boolean restoreMaterialResonanceIdentity(@Nullable CompoundTag itemData) {
+        if (itemData == null) {
+            return false;
+        }
+        boolean hasCoreId = itemData.contains(NBT_CORE_ID);
+        boolean hasStatus = itemData.contains(NBT_CORE_ID_STATUS);
+        if (!hasCoreId && !hasStatus) {
+            if (this.materialResonanceIdentityStatus != MaterialResonanceIdentityStatus.MIGRATED
+                    || this.materialResonanceCoreId == null) {
+                this.materialResonanceCoreId = UUID.randomUUID();
+            }
+            this.materialResonanceIdentityStatus = MaterialResonanceIdentityStatus.MIGRATED;
+            return true;
+        }
+        if (hasStatus || !itemData.hasUUID(NBT_CORE_ID)) {
+            this.materialResonanceCoreId = null;
+            this.materialResonanceIdentityStatus = MaterialResonanceIdentityStatus.INVALID;
+            return true;
+        }
+        UUID loadedCoreId = itemData.getUUID(NBT_CORE_ID);
+        if (!isLegalMaterialResonanceCoreId(loadedCoreId)) {
+            this.materialResonanceCoreId = null;
+            this.materialResonanceIdentityStatus = MaterialResonanceIdentityStatus.INVALID;
+            return true;
+        }
+        this.materialResonanceCoreId = loadedCoreId;
+        this.materialResonanceIdentityStatus = MaterialResonanceIdentityStatus.VALID;
+        return true;
+    }
+
+    private static boolean isLegalMaterialResonanceCoreId(UUID coreId) {
+        return coreId.getMostSignificantBits() != 0L || coreId.getLeastSignificantBits() != 0L;
     }
 
     /**
@@ -3743,6 +3832,20 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
 
     public double getContact() {
         return this.contact;
+    }
+
+    @Nullable
+    public UUID materialResonanceCoreId() {
+        return this.materialResonanceCoreId;
+    }
+
+    public MaterialResonanceIdentityStatus materialResonanceIdentityStatus() {
+        return this.materialResonanceIdentityStatus;
+    }
+
+    public boolean hasUsableMaterialResonanceIdentity() {
+        return this.materialResonanceCoreId != null
+                && this.materialResonanceIdentityStatus != MaterialResonanceIdentityStatus.INVALID;
     }
 
     public MatterInputConfiguration matterInputConfiguration() {
