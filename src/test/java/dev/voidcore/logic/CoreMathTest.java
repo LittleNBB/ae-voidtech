@@ -116,8 +116,9 @@ class CoreMathTest {
     /**
      * 由参数集 + 运行期状态构造 {@link CalculationContext}。
      *
-     * <p>走 {@link CalculationContext#fromLegacy}：输出侧取<b>因子默认值</b>
-     * （{@code P_base=1.0}、{@code V_max=256.0}、{@code B_C=B_o=0}、{@code η=1.0}、{@code k=2.0}），
+     * <p>走 {@link CalculationContext#fromLegacy}：{@code P_base}/{@code V_max} 直接取
+     * {@code p.baseAePerTick}/{@code p.maxAePerTick}（默认 1.0/256.0）；
+     * 其余输出项为 {@code B_C=B_o=0}、{@code η=1.0}（因子默认）、{@code k=2.0}（因子默认），
      * 因此它等价于"无任何输出升级"的基线。联系度映射 / 追随 / 吞吐都按 {@code p} 原样搬入，
      * 吞吐 = {@code bandwidthBase + bandwidthPerLevel × bwLevel}。</p>
      *
@@ -140,14 +141,15 @@ class CoreMathTest {
     }
 
     /**
-     * 精确控制输出六因子的 Context（不走 {@code fromLegacy}，因为它会忽略自定义的输出值）。
+     * 显式构造全部六个输出因子的 Context（不走 {@code fromLegacy}，以便逐项控制输出六因子）。
      *
-     * <p>{@link CalculationContext} 的 20 个组件顺序见其构造器；这里用较短的形参名
+     * <p>{@link CalculationContext} 的组件顺序见其构造器；这里用较短的形参名
      * （{@code P_base / V_max / B_C / B_o / η / k}）对应公式里的符号，避免位置错读。</p>
      *
-     * <p>联系度映射与追随取默认值（qReference=64、logBend=10、cap=1.0、riseMin=0.005、
+     * <p>联系度映射与追随取局部夹具参数（qReference=64、logBend=10、cap=1.0、riseMin=0.005、
      * riseTicks=200、decayTicks=20000），吞吐取 1.0，emaWindow 取 100 ——
-     * 这些用例只关心输出公式，与联系度曲线无关。</p>
+     * 其中 logBend=10 是本夹具的显式取值（非生产默认 1.0）；这些用例只关心输出公式，
+     * 与联系度曲线无关。</p>
      *
      * @param pBase    {@code P_base}，独立保底发电量（不乘任何倍率，ADR-F4）
      * @param vMax     {@code V_max}，虚空能获取基数
@@ -286,7 +288,7 @@ class CoreMathTest {
     class ContactGrowth {
 
         /**
-         * 新模型的默认参数：qReference=64、logBend=10、riseMin=0.005、riseTicks=200、
+         * 现行模型的默认参数：qReference=64、logBend=1、riseMin=0.005、riseTicks=200、
          * decayTicks=20000。与 {@code VoidCoreConfig} 的默认值一致。
          */
         private VoidCoreConfig.Params logParams(double bandwidthBase, double bandwidthPerLevel,
@@ -325,22 +327,26 @@ class CoreMathTest {
         }
 
         @Test
-        @DisplayName("喂到 qReference 时 target 饱和到 C_max")
-        void reachesMaxAtReference() {
+        @DisplayName("喂到 qReference 时 target 映射到四分之一锚点 C_max/4")
+        void referenceMapsToQuarterContact() {
+            // 现行公式分母为 4·ln(1+k·Q_ref)：k=1、qReference=64、喂 64/tick 时
+            // ratio = ln(65)/(4·ln(65)) = 0.25，并非饱和到 C_max。
             VoidCoreConfig.Params p = logParams(64.0D, 0.0D, 1);
             // emaWindow=1 → ema 立即等于本 tick 输入；喂 64/tick 正好是 qReference
             CoreMath.Result r = CoreMath.tick(ctx(p, 0.0D, 0), 64, 1L);
-            assertEquals(1.0D, r.targetContact(), D,
-                    "喂到 qReference 时对数曲线应饱和到 C_max");
+            assertEquals(0.25D, r.targetContact(), D,
+                    "Q=Q_ref 时对数曲线只到 C_max/4 = 0.25");
         }
 
         @Test
-        @DisplayName("超过 qReference 也不会超出 C_max")
-        void clampsAboveReference() {
-            // 带宽必须足够大，否则 effectiveQ 被压到 bandwidth，测不到「超过 qReference」。
+        @DisplayName("超过饱和阈值后 target 被夹到 C_max")
+        void clampsAboveSaturationThreshold() {
+            // 带宽必须足够大，否则 effectiveQ 被压到带宽，测不到「超过饱和阈值」。
+            // 默认 k=1、Q_ref=64 的饱和阈值为 65^4−1 = 17_850_624：
+            // 独立式 ratio = ln(20_000_001)/(4·ln65) ≈ 1.0068 > 1，确已越过阈值。
             VoidCoreConfig.Params p = logParams(1.0E9D, 0.0D, 1);
-            CoreMath.Result r = CoreMath.tick(ctx(p, 0.0D, 0), 1_000_000, 1L);
-            assertEquals(1.0D, r.targetContact(), D, "天文级输入也只能到 C_max");
+            CoreMath.Result r = CoreMath.tick(ctx(p, 0.0D, 0), 20_000_000, 1L);
+            assertEquals(1.0D, r.targetContact(), D, "超过饱和阈值的输入被夹到 C_max");
             assertTrue(r.contact() <= 1.0D, "contact 不得越过上界");
         }
 
@@ -387,12 +393,22 @@ class CoreMathTest {
         @Test
         @DisplayName("下降中恢复供料 → 立即转为上升（不残留衰减进度）")
         void recoversFromDecay() {
-            VoidCoreConfig.Params p = logParams(64.0D, 0.0D, 1);
-            // 若持续断料会降到 0.25 左右，但这里给了满速输入
+            VoidCoreConfig.Params p = logParams(5000.0D, 0.0D, 1);
+            // 保留起点 0.5 及下降状态；带宽 / 初始 EMA / 本次输入统一为 5000、窗口 1：
+            // 独立式 target = ln(5001)/(4·ln65) ≈ 0.5100984061088232 > 0.5。
+            // gap = target − 0.5 ≈ 0.0100984；gap/riseTicks(200) ≈ 0.0000505 < riseMin(0.005)，
+            // 故本 tick 步长取下限 0.005，下一步 contact = min(target, 0.5 + 0.005) = 0.505。
             CoreMath.Result r = CoreMath.tick(
-                    ctx(p, 0.5D, 64.0D, 0L, 0.5D, 0), 64, 10_000L);
+                    ctx(p, 0.5D, 5000.0D, 0L, 0.5D, 0), 5000, 10_000L);
+            double expectedTarget = Math.log(1.0D + 5000.0D) / (4.0D * Math.log(1.0D + 64.0D));
+            assertEquals(expectedTarget, r.targetContact(), D,
+                    "独立式 target = ln(5001)/(4·ln65) ≈ 0.5101，应高于起点 0.5");
+            assertEquals(0.505D, r.contact(), D,
+                    "步长取下限 0.005 ⇒ contact = 0.5 + 0.005 = 0.505");
             assertTrue(r.contact() > 0.5D,
                     "恢复供料后应立即上升，实际=" + r.contact());
+            assertTrue(r.contact() <= r.targetContact(),
+                    "上升不得越过 target，实际=" + r.contact() + " target=" + r.targetContact());
             assertEquals(-1L, r.decayStartTick(), "上升时必须清掉下降进度");
         }
 
@@ -411,8 +427,8 @@ class CoreMathTest {
                 state = new CoreMath.State(r.contact(), r.emaRate(),
                         r.decayStartTick(), r.decayFromContact());
             }
-            assertEquals(1.0D, prevContact, 1.0E-3D,
-                    "喂满 qReference 2000 tick 后应接近 C_max，实际=" + prevContact);
+            assertEquals(0.25D, prevContact, 1.0E-3D,
+                    "喂满 qReference 2000 tick 后应收敛到 0.25，实际=" + prevContact);
         }
 
         @Test
@@ -459,14 +475,15 @@ class CoreMathTest {
         @Test
         @DisplayName("天文级投料也不能让 contact 超过 1")
         void hugeInputClampsToOne() {
-            // 新模型：target 被 C_max 夹住，contact 追随时也被夹住。
+            // 现行模型：target 被 C_max 夹住，contact 追随时也被夹住。
+            // 默认 k=1、Q_ref=64 的饱和阈值为 65^4−1 = 17_850_624；20_000_000 跨过该阈值。
             // bandwidthBase 给大值，否则 effectiveQ 会被带宽压到 1，测不出饱和。
             VoidCoreConfig.Params p = tuned(m -> {
                 m.bandwidthBase = 1.0E9D;
                 m.bandwidthPerLevel = 0.0D;
                 m.emaWindowTicks = 1;
             });
-            CoreMath.Result r = CoreMath.tick(ctx(p, 0.0D, 0), 1_000_000, 1L);
+            CoreMath.Result r = CoreMath.tick(ctx(p, 0.0D, 0), 20_000_000, 1L);
             assertEquals(1.0D, r.targetContact(), D, "天文级输入的目标也只能到 C_max");
             assertTrue(r.contact() <= 1.0D, "contact 不得越过上界，实际=" + r.contact());
         }
@@ -474,13 +491,19 @@ class CoreMathTest {
         @Test
         @DisplayName("已满联系度继续猛投仍为 1（M4 判 contact == 1.0 依赖此不变式）")
         void saturatedContactStaysOne() {
-            // ⚠ 投料量必须真的「够满」：新模型下 target 由 effectiveQ 决定，
-            // 若 Q < qReference(64)，target 会低于 1.0，contact 反而开始下降，
+            // ⚠ 投料量必须真的「够满」：target 由 effectiveQ 决定，
+            // 默认 k=1、Q_ref=64 的饱和阈值为 65^4−1 = 17_850_624；
+            // 若 Q 低于该阈值，target 会低于 1.0，contact 反而开始下降，
             // 那测的就不是「饱和保持不变」了。
-            // defaults()：bandwidth = 1 + 1×bwLevel；bwLevel=63 ⇒ bandwidth=64=qReference；
-            // 再让 ema 起点足够高（1000），保证 effectiveQ = min(ema, 64) = 64。
-            CoreMath.Result r = CoreMath.tick(ctx(defaults(), 1.0D, 1000.0D, -1L, 0.0D, 63), 64);
-            assertEquals(1.0D, r.targetContact(), D, "Q=64=qReference ⇒ target=C_max");
+            // 显式带宽 bandwidthBase=1e9 且 emaWindow=1：起点 EMA 可为 0，
+            // 窗口 1 使本次 EMA 直接等于输入 20_000_000，跨过饱和阈值。
+            VoidCoreConfig.Params p = tuned(m -> {
+                m.bandwidthBase = 1.0E9D;
+                m.bandwidthPerLevel = 0.0D;
+                m.emaWindowTicks = 1;
+            });
+            CoreMath.Result r = CoreMath.tick(ctx(p, 1.0D, 0.0D, -1L, 0.0D, 0), 20_000_000);
+            assertEquals(1.0D, r.targetContact(), D, "Q 跨过饱和阈值 ⇒ target=C_max");
             assertEquals(1.0D, r.contact(), D, "target 与当前相等 ⇒ 保持 1.0");
         }
 
@@ -520,6 +543,9 @@ class CoreMathTest {
     @Nested
     @DisplayName("5. 输出曲线 P_base + V_max·F(C,k)·M_C·η·M_o（F = expm1(kC)/expm1(k)）")
     class OutputCurve {
+
+        // 下方三项数值继续作为 CalculationContext.fromLegacy 输出映射
+        // （P_base 取 p.baseAePerTick、V_max 取 p.maxAePerTick）的回归证据。
 
         @Test
         @DisplayName("contact=0 时 aePerTick = P_base（无联系也有保底输出）")
@@ -565,6 +591,8 @@ class CoreMathTest {
         @Test
         @DisplayName("曲线陡峭性：k=2 时 contact=0.2 的收益远低于 k=1（低联系度收益极低）")
         void lowContactYieldIsLow() {
+            // 两支夹具必须同标尺：curved 经 fromLegacy 取 Params.maxAePerTick（夹具默认 256），
+            // linear 显式构造同样的 V_max=256 与 k=1。
             CalculationContext curved = ctx(noDecay(), 0.2D, 0);       // k=2（因子默认）
             CalculationContext linear = outCtx(1.0D, 256.0D, 0.0D, 0.0D, 1.0D, 1.0D, 0.2D);
             CoreMath.Result low = CoreMath.tick(curved, 0);
@@ -762,7 +790,8 @@ class CoreMathTest {
         @Test
         @DisplayName("陷阱复现：Math.max(0.0, NaN) 是 NaN，且若进 tick 会永久锁死 contact")
         void nanEmaRatePoisonsTickPermanently() {
-            // 用 qReference=1 让「喂 1/tick」就能打满目标，这样对照组的差异最明显。
+            // 用 qReference=1 让「喂 1/tick」对应 Q=Q_ref（现行公式下 target=0.25），
+            // 这样对照组的差异最明显。
             VoidCoreConfig.Params p = tuned(m -> m.contactQReference = 1.0D);
 
             // ① 复现旧清洗的失效：Math.max(0.0, NaN) == NaN，而不是 0。
@@ -781,7 +810,10 @@ class CoreMathTest {
                     "未清洗的 NaN ema 在 tick 中永久滞留");
             assertEquals(0.0D, poisoned.contact(), D, "被污染的 ema 让 contact 永久停在 0");
 
-            // ③ 对照：健康状态同样投料 500 tick 能涨到接近 1。
+            // ③ 对照：健康状态同样投料 500 tick 会追随上升，但现行公式在 Q_ref=1、k=1 下的
+            // 目标趋向 0.25（ln2/(4·ln2)），并非 1.0。
+            // 默认窗口 100 ⇒ 每 tick 权重 0.01；投 1/tick 时 EMA_500 = 1−0.99^500。
+            // 独立表达式（不经被测实现）：target = ln(1+EMA_500)/(4·ln2)。
             CoreMath.State healthy = new CoreMath.State(0.0D, 0.0D);
             t = 0L;
             for (int i = 0; i < 500; i++) {
@@ -789,9 +821,11 @@ class CoreMathTest {
                 healthy = new CoreMath.State(r.contact(), r.emaRate(),
                         r.decayStartTick(), r.decayFromContact());
             }
-            assertTrue(healthy.contact() > 0.9D,
-                    "健康状态 500 tick 后 contact 应接近 1，实际=" + healthy.contact()
-                            + "（与上面 NaN 情况的 0 形成对照）");
+            double expectedHealthy = Math.log(1.0D + (1.0D - Math.pow(0.99D, 500)))
+                    / (4.0D * Math.log(2.0D));
+            assertEquals(expectedHealthy, healthy.contact(), 1.0E-9D,
+                    "健康状态 500 tick 后应追随到 ln(1+(1−0.99^500))/(4·ln2)≈0.248813，实际="
+                            + healthy.contact() + "（与上面 NaN 情况的 0 形成对照）");
         }
 
         /**
@@ -844,13 +878,14 @@ class CoreMathTest {
         @DisplayName("allowOvercap=false 仍是 [0,1]：天文级投料也只饱和到 C_max，不越过")
         void disabledPathStaysClamped() {
             VoidCoreConfig.Params p = wideOpen();
-            CoreMath.Result first = CoreMath.tick(ctx(p, 0.0D, 0), 1_000_000, 1L, false);
+            // 20_000_000 跨过默认饱和阈值 65^4−1 = 17_850_624，首次与循环输入一致。
+            CoreMath.Result first = CoreMath.tick(ctx(p, 0.0D, 0), 20_000_000, 1L, false);
             assertEquals(1.0D, first.targetContact(), D, "关闭过载时目标必须被 C_max 夹住");
 
             CoreMath.State state = CoreMath.State.initial();
             long t = 0L;
             for (int i = 0; i < 2_000; i++) {
-                CoreMath.Result r = CoreMath.tick(ctxOf(p, state, 0), 1_000_000, ++t, false);
+                CoreMath.Result r = CoreMath.tick(ctxOf(p, state, 0), 20_000_000, ++t, false);
                 assertTrue(r.contact() <= 1.0D, "关闭过载时 contact 永不得越过 1，tick=" + i);
                 state = new CoreMath.State(r.contact(), r.emaRate(),
                         r.decayStartTick(), r.decayFromContact());
@@ -862,23 +897,29 @@ class CoreMathTest {
         @DisplayName("真实持续投料 >1：目标与联系度都按 C_max·ratio 越过 1，发电仍按 100% 饱和")
         void enabledPathSustainsAboveOne() {
             VoidCoreConfig.Params p = wideOpen();
-            // qReference=64、logBend=10、喂 6400/tick：
-            //   ratio = ln(1+64000)/ln(1+640) ≈ 11.06664/6.46303 ≈ 1.71225
-            double expectedTarget = Math.log(1.0D + 10.0D * 6400.0D) / Math.log(1.0D + 10.0D * 64.0D);
+            // 现行默认 k=1、qReference=64，喂 100_000_000/tick（窗口 1）：
+            //   ratio = ln(1+100_000_000) / (4·ln(1+64))
+            //         ≈ 18.42068/16.69755 ≈ 1.1031966827 > 1
+            double expectedTarget = Math.log(1.0D + 100_000_000.0D)
+                    / (4.0D * Math.log(1.0D + 64.0D));
             assertTrue(expectedTarget > 1.0D, "前置事实：该投料量的对数比值确实越过 1");
 
             CoreMath.State state = CoreMath.State.initial();
             long t = 0L;
             CoreMath.Result r = null;
             for (int i = 0; i < 5_000; i++) {
-                r = CoreMath.tick(ctxOf(p, state, 0), 6400, ++t, true);
+                r = CoreMath.tick(ctxOf(p, state, 0), 100_000_000, ++t, true);
                 state = new CoreMath.State(r.contact(), r.emaRate(),
                         r.decayStartTick(), r.decayFromContact());
             }
             assertEquals(expectedTarget, r.targetContact(), 1.0E-6D,
                     "目标沿用原表达式 C_max·ratio，只在表示边界处才停");
+            assertTrue(r.targetContact() > 1.0D,
+                    "实际目标必须越过 1，实际=" + r.targetContact());
             assertEquals(expectedTarget, state.contact(), 1.0E-6D,
-                    "5000 tick 内应追到 ≈1.71225，远超 1.0");
+                    "5000 tick 内应追到 ≈1.1032，远超 1.0");
+            assertTrue(state.contact() > 1.0D,
+                    "最终联系度必须越过 1，实际=" + state.contact());
             // 输出侧不动：曲线仍按 clamp01 的 100% 饱和，等于 C=1 时的发电量
             assertEquals(CoreMath.tick(ctx(p, 1.0D, 0), 0).aePerTick(), r.aePerTick(), D,
                     "过载只改联系度数值，不提升发电曲线");
@@ -888,7 +929,7 @@ class CoreMathTest {
         @DisplayName("子上限时开关完全等价：低投料下 true 与 false 逐位相同，且不越过 1")
         void subCapIsUnchanged() {
             VoidCoreConfig.Params p = wideOpen();
-            // Q=1 ⇒ ratio = ln(11)/ln(641) = 0.3710 < 1，属于「未到饱和点」
+            // Q=1 ⇒ ratio = ln(2)/(4·ln65) ≈ 0.0415 < 1，属于「未到饱和点」
             CalculationContext c = ctx(p, 0.0D, 0);
             CoreMath.Result off = CoreMath.tick(c, 1, 1L, false);
             CoreMath.Result on = CoreMath.tick(c, 1, 1L, true);

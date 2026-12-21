@@ -89,13 +89,16 @@ class FactorMergerTest {
         @Test
         @DisplayName("MULTIPLY：多来源连乘（每项按 1+v 放大）")
         void multiplyCompounds() {
-            // output.max_void_energy 默认 256，允许 MULTIPLY
-            // （2026-11-29 旧名 output.base 已改名，本测试用常量所以自动跟随）
+            // output.max_void_energy 允许 MULTIPLY；期望从注册默认值派生，
+            // 当前首轮默认 36864（由 FactorRegistrySpecTest 显式锁定）：
+            // 36864 × (1 + 0.5) × (1 + 0.5) = 82944。
+            double base = FactorRegistry.get(FactorRegistry.OUTPUT_MAX_VOID_ENERGY).defaultValue();
             FactorMerger.Result r = FactorMerger.merge(List.of(
                     c(FactorRegistry.OUTPUT_MAX_VOID_ENERGY, MergeRule.MULTIPLY, 0.5, "a"),
                     c(FactorRegistry.OUTPUT_MAX_VOID_ENERGY, MergeRule.MULTIPLY, 0.5, "b")));
-            // 256 × 1.5 × 1.5 = 576
-            assertEquals(576.0D, r.get(FactorRegistry.OUTPUT_MAX_VOID_ENERGY), 1.0E-9D);
+            assertEquals(base * 1.5D * 1.5D, r.get(FactorRegistry.OUTPUT_MAX_VOID_ENERGY), 1.0E-9D,
+                    "MULTIPLY 应按 base × (1+v1) × (1+v2) 连乘");
+            assertTrue(r.errors().isEmpty(), "合法 MULTIPLY 贡献不应产生错误：" + r.errors());
         }
 
         @Test
@@ -120,12 +123,34 @@ class FactorMergerTest {
         }
 
         @Test
-        @DisplayName("MAX：取最大保底")
+        @DisplayName("MAX：规则本身取两者最大；contact.decay_ticks 拒绝 MAX 贡献")
         void maxTakesLargest() {
-            // contact.decay_ticks 默认 20000，允许 MAX
+            // 直接验证 MergeRule.MAX 的算法本身（Math.max(current, value)），两侧都取到。
+            assertEquals(30000.0D, MergeRule.MAX.apply(0.0D, 30000.0D), 1.0E-9D,
+                    "贡献值更大时，MAX 应取贡献值 30000");
+            assertEquals(40000.0D, MergeRule.MAX.apply(40000.0D, 30000.0D), 1.0E-9D,
+                    "当前值更大时，MAX 应保留当前值 40000");
+
+            // 当前因子合同（23904cb）：contact.decay_ticks 默认 0、仅允许 ADD；
+            // 下降时长基线 20000 由配置提供，节点贡献只做累加。
+            // 因此 CONTACT_DECAY_TICKS + MAX 必须被 FactorMerger 拒收并记录错误，
+            // 结果保持默认值 0（不是旧断言的 30000）。
+            FactorDef decay = FactorRegistry.get(FactorRegistry.CONTACT_DECAY_TICKS);
+            assertNotNull(decay);
+            assertFalse(decay.allows(MergeRule.MAX),
+                    "contact.decay_ticks 只允许 ADD，不得接受 MAX");
             FactorMerger.Result r = FactorMerger.merge(List.of(
                     c(FactorRegistry.CONTACT_DECAY_TICKS, MergeRule.MAX, 30000.0, "a")));
-            assertEquals(30000.0D, r.get(FactorRegistry.CONTACT_DECAY_TICKS), 1.0E-9D);
+            assertEquals(decay.defaultValue(), r.get(FactorRegistry.CONTACT_DECAY_TICKS), 1.0E-12D,
+                    "被拒收的 MAX 贡献不得改变因子值，应保持默认值");
+            assertEquals(0.0D, r.get(FactorRegistry.CONTACT_DECAY_TICKS), 1.0E-12D,
+                    "contact.decay_ticks 当前默认值必须为 0");
+            assertFalse(r.errors().isEmpty(),
+                    "非法 MAX 贡献必须记录错误，不能静默忽略");
+            assertTrue(r.errors().get(0).contains("不允许操作"),
+                    "错误信息应说明「不允许操作」，实际: " + r.errors());
+            assertTrue(r.errors().get(0).contains("max"),
+                    "错误信息应指出非法操作 max，实际: " + r.errors());
         }
 
         @Test

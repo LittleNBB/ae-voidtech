@@ -244,9 +244,98 @@ class MatterPortGateTest {
         assertTrue(caps.contains("be.matterItemInputOpen()"));
         assertTrue(caps.contains("be.matterFluidInputOpen()"));
         assertTrue(registrar.contains("be.matterChemicalInputOpen()"));
-        assertTrue(fluid.contains("matterFluidInputOpen()"));
+
+        String coreCode = withoutComments(core);
+        String fluidCode = withoutComments(fluid);
+        String chemicalCode = withoutComments(chemical);
+
+        // 流体：入口 isFluidValid / fill / consumeInternal 都先问统一门槛 matterFluidStackAllowed，
+        // 再由它委托 core 的时代门 matterFluidInputOpen(eraRank) -> MatterPortGate.fluidChannelOpen。
+        String fluidValid = normalized(methodBody(fluidCode,
+                "public boolean isFluidValid(int tank, FluidStack stack)"));
+        assertTrue(fluidValid.contains("if (!this.core.matterFluidStackAllowed(fluidId)) { return false; }"),
+                "流体入口 isFluidValid 必须把统一门槛作为拒绝分支：不通过直接 return false");
+        int fluidGateAt = fluidValid.indexOf("this.core.matterFluidStackAllowed(fluidId)");
+        int fluidAcceptAt = fluidValid.indexOf("return this.tank.isEmpty()");
+        assertTrue(fluidGateAt >= 0 && fluidAcceptAt > fluidGateAt,
+                "流体 isFluidValid 必须先检查 matterFluidStackAllowed 再进入槽内容兼容判定");
+
+        String fluidFill = normalized(methodBody(fluidCode,
+                "public int fill(FluidStack resource, FluidAction action)"));
+        assertTrue(fluidFill.contains("if (resource == null || resource.isEmpty() || !isFluidValid(TANK, resource)) { return 0; }"),
+                "流体 fill 必须在入口拒绝分支里调用 isFluidValid(TANK, resource)");
+        int fillCheckAt = fluidFill.indexOf("!isFluidValid(TANK, resource)");
+        int fillWriteAt = fluidFill.indexOf("this.tank = ");
+        assertTrue(fillCheckAt >= 0 && fillWriteAt > fillCheckAt,
+                "流体 fill 必须先经过 isFluidValid 再写入槽（拒绝分支位于写槽之前）");
+
+        String fluidConsume = normalized(methodBody(fluidCode, "int consumeInternal(int mb)"));
+        assertTrue(fluidConsume.contains("if (this.tank.isEmpty() || !this.core.matterFluidStackAllowed("),
+                "流体 consumeInternal 必须在扣减槽前调用 matterFluidStackAllowed");
+        int consumeGateAt = fluidConsume.indexOf("!this.core.matterFluidStackAllowed(");
+        int consumeRejectAt = fluidConsume.indexOf("return 0;", consumeGateAt);
+        int consumeWriteAt = fluidConsume.indexOf("this.tank = ");
+        assertTrue(consumeGateAt >= 0 && consumeRejectAt > consumeGateAt && consumeWriteAt > consumeRejectAt,
+                "流体 consumeInternal 必须先检查统一门槛并拒绝返回 0，之后才扣减/改写槽");
+
+        String fluidAllowed = normalized(methodBody(coreCode,
+                "public boolean matterFluidStackAllowed(ResourceLocation id)"));
+        assertTrue(fluidAllowed.contains("matterFluidInputOpen(eraRank)"),
+                "matterFluidStackAllowed 必须实际委托时代门 matterFluidInputOpen");
+        assertTrue(normalized(methodBody(coreCode, "private boolean matterFluidInputOpen(int eraRank)"))
+                        .contains("MatterPortGate.fluidChannelOpen(eraRank"),
+                "matterFluidInputOpen 必须把时代判定委托给 MatterPortGate.fluidChannelOpen");
+
         assertTrue(chemical.contains("matterChemicalInputOpen()"));
-        assertTrue(chemical.contains("matterNuclearWasteInputOpen()"));
+
+        // 化学品：能力过滤 isValid、插入 insertChemical、消化 consumeInternal、直接写槽 setter
+        // 都必须经过统一门槛 matterChemicalStackAllowed；放射性栈再附加核废料门。
+        String chemicalValid = normalized(methodBody(chemicalCode,
+                "public boolean isValid(int tank, ChemicalStack stack)"));
+        assertTrue(chemicalValid.contains(
+                        "if (!this.core.matterChemicalStackAllowed(chemicalId(stack), stack.isRadioactive())) { return false; }"),
+                "化学品 isValid 必须在拒绝分支把化学品 id 与 isRadioactive 结果交给统一门槛 matterChemicalStackAllowed");
+        int validGateAt = chemicalValid.indexOf(
+                "this.core.matterChemicalStackAllowed(chemicalId(stack), stack.isRadioactive())");
+        int validAcceptAt = chemicalValid.indexOf("if (this.tank.isEmpty())");
+        assertTrue(validGateAt >= 0 && validAcceptAt > validGateAt,
+                "化学品 isValid 必须先检查统一门槛再进入槽内容兼容判定");
+
+        String chemicalInsert = normalized(methodBody(chemicalCode,
+                "public ChemicalStack insertChemical(int tank, ChemicalStack stack, Action action)"));
+        assertTrue(chemicalInsert.contains(
+                        "if (tank != TANK || stack == null || stack.isEmpty() || !isValid(TANK, stack)) { "
+                                + "return stack == null ? ChemicalStack.EMPTY : stack; }"),
+                "化学品 insertChemical 必须在入口拒绝分支里调用 isValid(TANK, stack)");
+        int insertCheckAt = chemicalInsert.indexOf("!isValid(TANK, stack)");
+        int insertWriteAt = chemicalInsert.indexOf("this.tank = ");
+        assertTrue(insertCheckAt >= 0 && insertWriteAt > insertCheckAt,
+                "化学品 insertChemical 必须先在入口经过 isValid 再写入槽（SIMULATE 不写、execute 才写）");
+
+        String chemicalConsume = normalized(methodBody(chemicalCode, "public long consumeInternal(long units)"));
+        assertTrue(chemicalConsume.contains(
+                        "if (!this.core.matterChemicalStackAllowed(chemicalId(this.tank), radioactive())) { return 0L; }"),
+                "化学品 consumeInternal 必须在扣减槽前经过统一门槛");
+        int chemicalConsumeGateAt = chemicalConsume.indexOf(
+                "this.core.matterChemicalStackAllowed(chemicalId(this.tank), radioactive())");
+        int chemicalConsumeRejectAt = chemicalConsume.indexOf("return 0L;", chemicalConsumeGateAt);
+        int chemicalConsumeWriteAt = chemicalConsume.indexOf("this.tank = ");
+        assertTrue(chemicalConsumeGateAt >= 0 && chemicalConsumeRejectAt > chemicalConsumeGateAt
+                        && chemicalConsumeWriteAt > chemicalConsumeRejectAt,
+                "化学品 consumeInternal 必须先检查统一门槛并拒绝返回 0L，之后才扣减/改写槽");
+
+        String chemicalAllowed = normalized(methodBody(coreCode,
+                "public boolean matterChemicalStackAllowed(ResourceLocation id, boolean radioactive)"));
+        assertTrue(chemicalAllowed.contains("matterChemicalInputOpen(eraRank)"),
+                "matterChemicalStackAllowed 必须实际委托化学品通道时代门");
+        assertTrue(chemicalAllowed.contains("!radioactive || matterNuclearWasteInputOpen(eraRank)"),
+                "统一委托门必须对放射性栈执行 matterNuclearWasteInputOpen");
+        assertTrue(normalized(methodBody(coreCode, "private boolean matterChemicalInputOpen(int eraRank)"))
+                        .contains("MatterPortGate.chemicalChannelOpen(eraRank"),
+                "matterChemicalInputOpen 必须把时代判定委托给 MatterPortGate.chemicalChannelOpen");
+        assertTrue(normalized(methodBody(coreCode, "private boolean matterNuclearWasteInputOpen(int eraRank)"))
+                        .contains("MatterPortGate.nuclearWasteOpen(eraRank"),
+                "matterNuclearWasteInputOpen 必须把时代与核废料判定委托给 MatterPortGate.nuclearWasteOpen");
     }
 
     @Test
@@ -276,10 +365,37 @@ class MatterPortGateTest {
     void setChemicalInTankChecksNuclearGate() throws IOException {
         String chemical = Files.readString(Path.of("src", "main", "java", "dev", "voidcore",
                 "compat", "mekanism", "MekanismChemicalHandler.java"));
-        String body = window(chemical,
-                "public void setChemicalInTank(int tank, ChemicalStack stack)", 900);
+        String body = normalized(methodBody(withoutComments(chemical),
+                "public void setChemicalInTank(int tank, ChemicalStack stack)"));
         assertTrue(body.contains("isRadioactive()"));
-        assertTrue(body.contains("matterNuclearWasteInputOpen()"));
+
+        // 通道门必须先于任何清空/写入分支：快照缺失或未过化学品通道时，连清空都不许改槽。
+        String channelGate = "if (!this.core.matterChemicalInputOpen()) { return; }";
+        int channelGateAt = body.indexOf(channelGate);
+        int clearBranchAt = body.indexOf("if (stack == null || stack.isEmpty())");
+        int clearWriteAt = body.indexOf("this.tank = ChemicalStack.EMPTY;", Math.max(0, clearBranchAt));
+        assertTrue(channelGateAt >= 0 && clearBranchAt > channelGateAt && clearWriteAt > clearBranchAt,
+                "setChemicalInTank 的化学品通道门必须在清空分支与清空写槽之前");
+
+        // 非空栈：把实际化学品 id 与 isRadioactive() 交给统一门槛；放射性栈再由统一门槛附加核废料门。
+        String stackGate = "if (!this.core.matterChemicalStackAllowed(chemicalId(stack), stack.isRadioactive())) { return; }";
+        int stackGateAt = body.indexOf(stackGate);
+        int capAt = body.indexOf("long cap = capacityUnits();");
+        int writeAt = body.indexOf("this.tank = ", Math.max(0, stackGateAt));
+        assertTrue(stackGateAt >= 0,
+                "setter 必须把化学品 id 与 isRadioactive 结果交给统一门槛，不能绕开核废料闸");
+        assertTrue(capAt > stackGateAt && writeAt > stackGateAt,
+                "统一门槛拒绝分支必须位于容量夹取与非空写槽之前");
+
+        String core = withoutComments(readCore());
+        String chemicalAllowed = normalized(methodBody(core,
+                "public boolean matterChemicalStackAllowed(ResourceLocation id, boolean radioactive)"));
+        assertTrue(chemicalAllowed.contains("matterChemicalInputOpen(eraRank)"));
+        assertTrue(chemicalAllowed.contains("!radioactive || matterNuclearWasteInputOpen(eraRank)"),
+                "统一委托门必须对放射性栈执行 matterNuclearWasteInputOpen");
+        assertTrue(normalized(methodBody(core, "private boolean matterNuclearWasteInputOpen(int eraRank)"))
+                        .contains("MatterPortGate.nuclearWasteOpen(eraRank"),
+                "matterNuclearWasteInputOpen 必须把核废料判定委托给 MatterPortGate.nuclearWasteOpen");
     }
 
     @Test
@@ -327,5 +443,86 @@ class MatterPortGateTest {
         int at = source.indexOf(signature);
         assertTrue(at >= 0, "找不到源码签名：" + signature);
         return source.substring(at, Math.min(source.length(), at + length));
+    }
+
+    /** 去掉源码注释（保留字符串与字符字面量），避免注释中的字面量造成假通过。 */
+    private static String withoutComments(String source) {
+        StringBuilder out = new StringBuilder(source.length());
+        int i = 0;
+        while (i < source.length()) {
+            char c = source.charAt(i);
+            char next = i + 1 < source.length() ? source.charAt(i + 1) : '\0';
+            if (c == '/' && next == '/') {
+                i += 2;
+                while (i < source.length() && source.charAt(i) != '\n') {
+                    i++;
+                }
+            } else if (c == '/' && next == '*') {
+                i += 2;
+                while (i < source.length()
+                        && !(source.charAt(i) == '*' && i + 1 < source.length()
+                        && source.charAt(i + 1) == '/')) {
+                    if (source.charAt(i) == '\n') {
+                        out.append('\n');
+                    }
+                    i++;
+                }
+                i = Math.min(source.length(), i + 2);
+            } else if (c == '"' || c == '\'') {
+                char quote = c;
+                out.append(c);
+                i++;
+                while (i < source.length()) {
+                    char d = source.charAt(i);
+                    out.append(d);
+                    i++;
+                    if (d == '\\' && i < source.length()) {
+                        out.append(source.charAt(i));
+                        i++;
+                    } else if (d == quote) {
+                        break;
+                    }
+                }
+            } else {
+                out.append(c);
+                i++;
+            }
+        }
+        return out.toString();
+    }
+
+    /** 按花括号配平截取真实方法体（不含两端花括号），避免固定字符窗口漏检。 */
+    private static String methodBody(String code, String signature) {
+        int at = code.indexOf(signature);
+        assertTrue(at >= 0, "找不到方法定义：" + signature);
+        int open = code.indexOf('{', at + signature.length());
+        assertTrue(open >= 0, "方法缺少方法体：" + signature);
+        int depth = 0;
+        for (int i = open; i < code.length(); i++) {
+            char c = code.charAt(i);
+            if (c == '"' || c == '\'') {
+                char quote = c;
+                for (i++; i < code.length(); i++) {
+                    char d = code.charAt(i);
+                    if (d == '\\') {
+                        i++;
+                    } else if (d == quote) {
+                        break;
+                    }
+                }
+                continue;
+            }
+            if (c == '{') {
+                depth++;
+            } else if (c == '}' && --depth == 0) {
+                return code.substring(open + 1, i);
+            }
+        }
+        throw new AssertionError("方法体大括号未闭合：" + signature);
+    }
+
+    /** 折叠空白，便于对多行调用做拒绝分支与先后顺序断言。 */
+    private static String normalized(String text) {
+        return text.replaceAll("\\s+", " ").trim();
     }
 }
