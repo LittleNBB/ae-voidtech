@@ -4,7 +4,6 @@ import dev.voidcore.VoidCore;
 import dev.voidcore.registry.ModItems;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +28,7 @@ import net.minecraft.world.phys.AABB;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 
 /**
  * <b>虚空结晶的唯一合成方式</b>（PLAN §5.1 / S2）。
@@ -69,7 +69,8 @@ public final class GenesisHandler {
     /** 冷却表最大容量，超过就整体清空（防止玩家长时间在线攒内存）。 */
     private static final int MAX_TRACKED_PLAYERS = 512;
 
-    private static final Map<UUID, Long> LAST_ATTEMPT = new HashMap<>();
+    private static final GenesisAttemptCache LAST_ATTEMPTS =
+            new GenesisAttemptCache(COOLDOWN_TICKS, MAX_TRACKED_PLAYERS);
 
     private GenesisHandler() {
     }
@@ -115,6 +116,12 @@ public final class GenesisHandler {
         }
     }
 
+    /** 服务器停止时清空尝试缓存，避免同一个 JVM 的下一个服务器/世界沿用旧 gameTime。 */
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        LAST_ATTEMPTS.clear();
+    }
+
     @SubscribeEvent(receiveCanceled = true)
     public static void onLeftClickBlock(PlayerInteractEvent.LeftClickBlock event) {
         // 只在服务端判定：客户端一行状态都不改。
@@ -141,14 +148,9 @@ public final class GenesisHandler {
         // ---- 同玩家冷却：连点只判定一次 ----
         long now = level.getGameTime();
         UUID who = player.getUUID();
-        if (LAST_ATTEMPT.size() > MAX_TRACKED_PLAYERS) {
-            LAST_ATTEMPT.clear();
-        }
-        Long last = LAST_ATTEMPT.get(who);
-        if (last != null && now - last < COOLDOWN_TICKS) {
+        if (!LAST_ATTEMPTS.tryBegin(who, now)) {
             return;
         }
-        LAST_ATTEMPT.put(who, now);
 
         // ---- 材料判定：只扫黑曜石正下方那一格（Flux 的 ItemEntity 收集范围）----
         List<ItemEntity> drops = collectDrops(level, pos.below());

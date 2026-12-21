@@ -84,7 +84,7 @@ public final class MekanismChemicalHandler implements IChemicalHandler, Chemical
 
     private static ResourceLocation chemicalId(ChemicalStack stack) {
         return stack == null || stack.isEmpty()
-                ? null : MekanismAPI.CHEMICAL_REGISTRY.getKey(stack.getType());
+                ? null : MekanismAPI.CHEMICAL_REGISTRY.getKey(stack.getChemical());
     }
 
     /**

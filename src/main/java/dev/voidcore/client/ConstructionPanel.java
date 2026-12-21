@@ -324,7 +324,7 @@ final class ConstructionPanel {
         this.limitInput.setMaxLength(11);
         this.limitInput.setHint(Component.translatable("gui.voidcore.construction.settings.limit_hint"));
         this.removeIdButtons = java.util.stream.IntStream.range(0, 8)
-                .mapToObj(index -> new PixelButton(0, 0, 42, BUTTON_H, this.font,
+                .<Button>mapToObj(index -> new PixelButton(0, 0, 42, BUTTON_H, this.font,
                         Component.translatable("gui.voidcore.construction.settings.remove"),
                         button -> removeWhitelistId(index)))
                 .toList();

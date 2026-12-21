@@ -9,17 +9,21 @@ import dev.voidcore.armor.net.VoidPortalClientMirror;
 import dev.voidcore.logic.PortalPerspective;
 import dev.voidcore.mixin.LevelRendererInvoker;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.ViewArea;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
+import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 
@@ -38,6 +42,9 @@ public final class VoidPortalRenderer {
 
     /** 失败日志只打一次的开关：渲染线程上每帧打一条会把日志刷爆，反而盖掉真正有用的那一条。 */
     private static boolean failureLogged;
+
+    /** 两张离屏 target 所属的客户端世界；世界对象变化时先释放，绝不跨世界复用旧资源。 */
+    private static ClientLevel targetLevel;
 
     private VoidPortalRenderer() {
     }
@@ -65,6 +72,7 @@ public final class VoidPortalRenderer {
 
         rendering = true;
         try {
+            syncClientWorld();
             // 模板缓冲每帧都要清：模板值不会自己失效，上一帧的门洞位置会残留，
             // 表现为「门移开后那块区域仍然是门洞、云依然被裁掉」。
             // 清在门面绘制之前、且只清一次（守卫保证这里每帧进一次）。
@@ -103,23 +111,82 @@ public final class VoidPortalRenderer {
     }
 
     /**
+     * 登出/断线：释放两张离屏 target，并复位失败日志抑制状态。
+     *
+     * <p>这些回调都在客户端主线程（即渲染线程）触发，满足 {@code destroyBuffers()} 的线程要求。
+     * 先摘引用再销毁，所以即使后续 {@link LevelEvent.Unload} 或登录兜底再次进入清理，也不会重复释放。</p>
+     */
+    @SubscribeEvent
+    public static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
+        resetClientState();
+    }
+
+    /**
+     * 新连接开始：兜底清掉上一个会话可能残留的资源，并复位失败日志开关。
+     *
+     * <p>通常 {@link #onLogout} 与 {@link LevelEvent.Unload} 已经清过，但异常断开等路径不应把旧会话的
+     * 诊断状态带进新会话；此处重复调用是幂等的。</p>
+     */
+    @SubscribeEvent
+    public static void onLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {
+        resetClientState();
+    }
+
+    /**
+     * 客户端切换世界/卸载世界：仅释放属于被卸载客户端世界的资源。
+     *
+     * <p>{@code LevelEvent.Unload} 在双端都会派发，集成服务器自己的 {@code ServerLevel} 卸载
+     * 不能误伤当前客户端的门面资源，所以必须按世界对象身份匹配 {@link #targetLevel}。</p>
+     */
+    @SubscribeEvent
+    public static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ClientLevel level && level == targetLevel) {
+            resetClientState();
+        }
+    }
+
+    /**
+     * 客户端资源重建（切换资源包、F3+T 或启动期加载）：旧离屏纹理不再属于新的资源代，统一回收。
+     *
+     * <p>由 {@link ClientSetup} 在 mod 总线上注册为 {@code ResourceManagerReloadListener}；
+     * 监听器 apply 阶段由 Minecraft 主线程执行，因此可以安全销毁 GL 资源。</p>
+     */
+    static void onResourceReload(ResourceManager resources) {
+        resetClientState();
+    }
+
+    /**
+     * 每帧进入模板/门判定前同步当前客户端世界：发现世界对象变化就先释放旧世界资源并复位诊断，
+     * 再把归属绑定到新世界。放在阶段入口可保证即使后续提前返回，也不会继续扣着旧世界纹理。
+     */
+    private static void syncClientWorld() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level != targetLevel) {
+            // 首次绑定、换维度或换存档/服务器：旧世界纹理不得复用，新世界的失败诊断也必须重新开放。
+            resetClientState();
+            targetLevel = minecraft.level;
+        }
+    }
+
+    /**
      * 真正的工作函数：判定门是否在视锥内 → 离屏渲染 → 门面贴对端场景 → 绘制白雾边缘。
      *
      * <p>拆出来的目的是让 {@link #onRenderStage} 的 try / finally 足够短 —— 守卫的置位与复位
      * 之间只隔一层调用，任何退出路径都不会漏掉复位。</p>
      */
     private static void renderPortalScene(RenderLevelStageEvent event) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.player == null || minecraft.level == null) {
+            // 还没进世界（主菜单、加载中）。没有本地玩家就没有「我的门」这个概念。
+            return;
+        }
+
         VoidPortalClientMirror.View view = VoidPortalClientMirror.get();
         if (view == null) {
             // 没有门。view == null 本身就是「没有门」的唯一表示，不再另设布尔。
             return;
         }
 
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player == null || minecraft.level == null) {
-            // 还没进世界（主菜单、加载中）。没有本地玩家就没有「我的门」这个概念。
-            return;
-        }
         if (!minecraft.player.getUUID().equals(view.owner())) {
             // 别人的门不画，理由见类注释。
             // 写成「本地方 equals owner」而不是反过来：owner 若为 null（服务端漏填），
@@ -202,12 +269,7 @@ public final class VoidPortalRenderer {
                                                    PortalPerspective.Pose eye, Matrix4f projection,
                                                    int width, int height) {
         try {
-            TextureTarget target = prepareTarget(forA ? targetA : targetB, width, height);
-            if (forA) {
-                targetA = target;
-            } else {
-                targetB = target;
-            }
+            TextureTarget target = prepareTarget(forA, width, height);
             renderCounterpartScene(minecraft, target, from, to, eye, projection);
             return true;
         } catch (Throwable throwable) {
@@ -369,15 +431,63 @@ public final class VoidPortalRenderer {
      * <p>尺寸变化时必须 {@code destroyBuffers()} 再新建：{@code RenderTarget} 的尺寸字段虽然公开，
      * 但直接改它们不会重新分配 GL 纹理，结果是「贴图还是旧大小、画布以为是新大小」，
      * 表现为门面里只有一小块画面或整个发黑。</p>
+     *
+     * <p>先摘掉字段里的旧引用，再销毁并尝试新建：若销毁或构造抛异常，字段也不会留下一个已销毁的
+     * target 被下一帧当成可用资源复用。成功新建后才挂回对应字段。</p>
      */
-    private static TextureTarget prepareTarget(TextureTarget current, int width, int height) {
+    private static TextureTarget prepareTarget(boolean forA, int width, int height) {
+        TextureTarget current = forA ? targetA : targetB;
         if (current != null && current.width == width && current.height == height) {
             return current;
         }
-        if (current != null) {
-            current.destroyBuffers();
+        if (forA) {
+            TextureTarget stale = targetA;
+            targetA = null;
+            destroyTarget(stale);
+        } else {
+            TextureTarget stale = targetB;
+            targetB = null;
+            destroyTarget(stale);
         }
-        return new TextureTarget(width, height, true, Minecraft.ON_OSX);
+        TextureTarget replacement = new TextureTarget(width, height, true, Minecraft.ON_OSX);
+        if (forA) {
+            targetA = replacement;
+        } else {
+            targetB = replacement;
+        }
+        return replacement;
+    }
+
+    /**
+     * 统一释放入口：登出、新登录、客户端世界卸载、资源重载，以及渲染时发现世界对象变化都会走到这里。
+     *
+     * <p>先复位世界归属与诊断开关，再释放资源；所有字段都先置空，重复调用或清理后立即再次渲染
+     * 都只会看到「未初始化」，由 {@link #prepareTarget} 按需重建，不会解引用空 target。</p>
+     */
+    private static void resetClientState() {
+        targetLevel = null;
+        failureLogged = false;
+        releaseTargets();
+    }
+
+    /** 先把两个字段一起摘空，再逐个尝试销毁；即使一端销毁抛异常，另一端也会继续释放。 */
+    private static void releaseTargets() {
+        TextureTarget a = targetA;
+        TextureTarget b = targetB;
+        targetA = null;
+        targetB = null;
+        try {
+            destroyTarget(a);
+        } finally {
+            destroyTarget(b);
+        }
+    }
+
+    /** 唯一调用 {@code destroyBuffers()} 的地方：null 安全，重复清理不会再次销毁同一对象。 */
+    private static void destroyTarget(TextureTarget target) {
+        if (target != null) {
+            target.destroyBuffers();
+        }
     }
 
     /**

@@ -152,6 +152,17 @@ public final class VoidErosionService {
         return false;
     }
 
+    public static boolean suppressesEffect(ServerLevel level, BlockPos pos) {
+        for (VoidErosionPulse pulse : ACTIVE) {
+            boolean sameDimension = pulse.dimension().equals(level.dimension());
+            if (!pulse.covers(pos)) continue;
+            BlockPos relative = pos.subtract(pulse.center());
+            boolean owned = pulse.state().owns(relative.getX(), relative.getY(), relative.getZ());
+            if (VoidErosionRules.suppressEffect(pulse.state().retracting(), sameDimension, owned)) return true;
+        }
+        return false;
+    }
+
     static boolean owns(ServerLevel level, BlockPos pos) {
         for (VoidErosionPulse pulse : ACTIVE) {
             if (!pulse.dimension().equals(level.dimension())) continue;

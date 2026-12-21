@@ -147,7 +147,9 @@ public class VoidSpaceBlock extends Block {
         if (!(level instanceof ServerLevel serverLevel)) {
             return;
         }
-        if (VoidErosionService.affects(serverLevel, entity.blockPosition())) {
+        BlockPos entityPos = entity.blockPosition();
+        if (VoidErosionService.affects(serverLevel, entityPos)
+                || VoidErosionService.suppressesEffect(serverLevel, entityPos)) {
             return;
         }
         applyErosion(serverLevel, entity, HURT_DAMAGE);
