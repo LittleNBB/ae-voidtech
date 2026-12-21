@@ -50,7 +50,7 @@ class StructureCraftWiringContractTest {
                 "public FormationState autoCraftStructureState()");
         assertEquals("StructureCheckcheck=getSphereFormation();returncheck==null||check.state()==null?"
                 + "FormationState.CHECKING:check.state();", be);
-        assertEquals("returnthis.sphereCheck;",
+        assertEquals("returnthis.structureState.sphereCheck();",
                 method("blockentity/PowerCoreBlockEntity.java", "public StructureCheck getSphereFormation()"));
     }
 

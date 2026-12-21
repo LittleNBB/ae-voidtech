@@ -1,5 +1,7 @@
 package dev.voidcore.logic;
 
+import java.util.function.IntPredicate;
+
 /**
  * 相位（穿方块）模块的纯判定与脱困搜索顺序 —— <b>纯 JDK，零 MC / AE 依赖</b>。
  *
@@ -105,6 +107,53 @@ public final class VoidPhaseRules {
             }
         }
         return offsets;
+    }
+
+    /**
+     * 单轮脱困搜索的结果。
+     *
+     * @param foundIndex 命中的候选索引；本轮未找到安全位置时为 {@code -1}
+     * @param nextCursor 命中时为 {@code 0}（搜索结束，下次从头开始）；
+     *                   未命中时为预算用尽后的后继索引，供下一 tick 续查
+     */
+    public record EscapeStep(int foundIndex, int nextCursor) {
+    }
+
+    /**
+     * 从游标开始执行<b>一轮有界脱困搜索</b>。
+     *
+     * <p>每轮最多探测 {@link #MAX_ESCAPE_ATTEMPTS} 个候选（候选表不足时只探测全部）。
+     * 命中立即返回该索引并把续点清零；本轮全部被堵时返回预算结束后的后继索引，
+     * 调用方把它写回玩家状态，下一 tick 即可从断点继续。游标只表示候选表中的位置：
+     * 每轮用哪组坐标由调用方按玩家当时的位置与判定盒重新计算，因此这里只做整数
+     * 索引运算，不保存任何世界坐标。</p>
+     *
+     * <p>起点用 {@link Math#floorMod(int, int)} 归一化：负数或越界游标都能安全回绕。
+     * 候选数为 0 或负数时不探测任何项，直接返回 {@code (-1, 0)}。</p>
+     *
+     * @param startCursor    本轮起点（对候选总数取模）
+     * @param candidateCount 候选总数
+     * @param isFree         候选是否可站立；按索引顺序逐项调用，命中即停
+     */
+    public static EscapeStep stepEscapeSearch(int startCursor, int candidateCount,
+                                              IntPredicate isFree) {
+        if (candidateCount <= 0) {
+            return new EscapeStep(-1, 0);
+        }
+        int budget = Math.min(MAX_ESCAPE_ATTEMPTS, candidateCount);
+        int index = Math.floorMod(startCursor, candidateCount);
+        for (int tried = 0; tried < budget; tried++) {
+            if (isFree.test(index)) {
+                return new EscapeStep(index, 0);
+            }
+            // 逐个递增，到末尾回绕到 0。
+            index++;
+            if (index == candidateCount) {
+                index = 0;
+            }
+        }
+        // 循环结束时 index 正好是最后一次探测的后继索引。
+        return new EscapeStep(-1, index);
     }
 
     /**

@@ -34,7 +34,7 @@ public final class VoidSlashRenderer {
         }
         Vec3 camera = event.getCamera().getPosition();
         var vertices = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
-        for (VoidSlashPath wave : VoidSlashNetwork.CLIENT_WAVES) {
+        for (VoidSlashPath wave : VoidSlashClientState.waves()) {
             emit(vertices, camera, wave, Math.max(0, wave.age - 1 + partial), 1);
         }
         if (preview != null) {

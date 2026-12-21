@@ -5,6 +5,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 
+import dev.voidcore.VoidCoreClientConfig;
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -89,7 +90,9 @@ public final class VoidApertureRenderer implements BlockEntityRenderer<PowerCore
 
         double ticks = (double) (level.getGameTime() - openedAt) + partialTick;
         float phase = (Long.hashCode(core.getBlockPos().asLong() * 0x9e3779b97f4a7c15L) & 1023) / 1024.0F;
-        var frame = VoidApertureGeometry.frame(ticks, phase);
+        // 逐帧读取本地 CLIENT 开关：设置保存后从后续渲染帧立即生效，无需重建渲染器。
+        boolean animation = VoidCoreClientConfig.voidApertureAnimation();
+        var frame = VoidApertureGeometry.frameFor(animation, ticks, phase);
         if (frame.ignition() == 0) {
             return;
         }
@@ -102,7 +105,7 @@ public final class VoidApertureRenderer implements BlockEntityRenderer<PowerCore
                 VoidApertureGeometry.shadow(vertexWriter(buffers.getBuffer(SHADOW), pose), frame, near);
             }
             VoidApertureGeometry.rim(vertexWriter(buffers.getBuffer(RIM), pose), frame,
-                    offset.x(), offset.y(), offset.z(), Math.sqrt(distanceSquared), near);
+                    offset.x(), offset.y(), offset.z(), Math.sqrt(distanceSquared), near, animation);
         } finally {
             poses.popPose();
         }

@@ -41,17 +41,25 @@ import net.minecraft.world.phys.Vec3;
  * 所以退出流程<b>顺序不可换</b>：</p>
  * <ol>
  *   <li>先判是否真的嵌在方块里（{@code level.noCollision(player, boundingBox)} 为 false）；</li>
- *   <li>重叠就按 {@link VoidPhaseRules#escapeOffsets()} 的固定顺序找第一个可站立位置并
- *       {@code teleportTo}；</li>
- *   <li><b>一个都找不到就保持 noPhysics 一 tick</b>，下 tick 重试 —— 宁可多穿一帧，
- *       也绝不把玩家留在方块里窒息。</li>
+ *   <li>重叠就按 {@link VoidPhaseRules#escapeOffsets()} 的固定顺序分批搜索可站立位置并
+ *       {@code teleportTo}；每 tick 最多探测 {@link VoidPhaseRules#MAX_ESCAPE_ATTEMPTS} 项，
+ *       搜索续点记在运行时状态里；</li>
+ *   <li>本轮预算内一个都找不到就保持 noPhysics 一 tick，下 tick 从续点继续 ——
+ *       宁可多穿几帧，也绝不把玩家留在方块里窒息。</li>
  * </ol>
  *
- * <h2>为什么退出搜索不是每 tick 都跑</h2>
+ * <h2>为什么退出搜索要分批并记住游标</h2>
  *
- * <p>只有 {@code phaseEngaged != shouldEngage}（真正的状态切换）才执行一次完整的脱困搜索。
+ * <p>只有 {@code phaseEngaged != shouldEngage} 且需要退出时才执行脱困搜索。
  * 「模块生效集」的变化同样体现在这个比较里 —— 因为 {@code shouldEngage} 每 tick 都由
  * 装备事实重算，脱装/拆模块会立刻让它变 false。这样正常游走时每 tick 只做几次布尔运算。</p>
+ *
+ * <p>候选表较长：单 tick 全量探测会在密闭空间里形成尖峰，只反复查固定前几项又会让
+ * 后面的候选永远轮不到。因此每 tick 通过 {@link VoidPhaseRules#stepEscapeSearch} 只推进
+ * 一批，并把 {@code nextCursor} 写回 {@link VoidArmorRuntime.PlayerState}。状态里只存
+ * 候选索引，每批碰撞盒都用本轮读取的 {@code player.position()} 与
+ * {@code player.getBoundingBox()} 重新生成，玩家被移动后搜索自然从新位置继续；
+ * 命中或任何相位状态切换都会清零游标。</p>
  */
 public final class VoidPhaseService {
 
@@ -92,7 +100,7 @@ public final class VoidPhaseService {
             return;
         }
         // 原来是 engaged 现在不该 engaged：先脱困，成功后才关状态。
-        if (tryEscape(player)) {
+        if (tryEscape(player, state)) {
             release(player, state);
             syncIfChanged(player, before, state.phaseEngaged());
         }
@@ -146,36 +154,44 @@ public final class VoidPhaseService {
      * 退出相位：先尝试脱困，返回值表示<b>能否安全地把碰撞还回去</b>。
      *
      * <p>{@code true} 表示玩家此刻不在方块里（或已挪到安全位置），调用方可以放心关状态；
-     * {@code false} 表示所有候选位置都被堵死，必须再等一 tick。</p>
+     * {@code false} 表示本轮预算内未找到安全位置，必须再等一 tick 从续点继续。</p>
      */
-    private static boolean tryEscape(ServerPlayer player) {
+    private static boolean tryEscape(ServerPlayer player, VoidArmorRuntime.PlayerState state) {
         // 不重叠：最理想的情况，直接还碰撞（首项 {0,0,0} 就是这个判定）。
         if (player.level().noCollision(player, player.getBoundingBox())) {
+            state.setPhaseEscapeCursor(0);
             return true;
         }
 
-        // 嵌在方块里：按固定顺序试候选，最多 MAX_ESCAPE_ATTEMPTS 个，
-        // 避免「一格厚的密闭空间」把所有候选一次试完造成 tick 尖峰。
+        // 嵌在方块里：按固定顺序分批试候选，每批最多 MAX_ESCAPE_ATTEMPTS 个。
+        // 每批的碰撞查询都从本轮当前位置与判定盒重新生成：状态里只存候选索引，
+        // 玩家被其它力量挪动后，续点仍按新位置继续，不会瞬移回旧坐标。
         int[][] offsets = VoidPhaseRules.escapeOffsets();
         Vec3 base = player.position();
-        int attempts = Math.min(offsets.length, VoidPhaseRules.MAX_ESCAPE_ATTEMPTS);
-        for (int i = 0; i < attempts; i++) {
-            int[] offset = offsets[i];
-            if (offset == null || offset.length < 3) {
-                continue;
-            }
-            // 候选盒 = 当前判定盒平移。玩家 boundingBox 的 minY 就是脚部 y，
-            // 所以「平移判定盒」与「把偏移加到脚部坐标再重算盒」是同一个结果，但前者不用重建 AABB。
-            AABB box = player.getBoundingBox().move(offset[0], offset[1], offset[2]);
-            if (!player.level().noCollision(player, box)) {
-                continue;
-            }
-            player.teleportTo(base.x + offset[0], base.y + offset[1], base.z + offset[2]);
-            // 脱困是「往上/往旁边挪」，可能自带高度差，清零避免退出瞬间吃摔落伤害。
-            player.resetFallDistance();
-            return true;
+        AABB boundingBox = player.getBoundingBox();
+        VoidPhaseRules.EscapeStep step = VoidPhaseRules.stepEscapeSearch(
+                state.phaseEscapeCursor(), offsets.length, index -> {
+                    int[] offset = offsets[index];
+                    if (offset == null || offset.length < 3) {
+                        return false;
+                    }
+                    // 候选盒 = 当前判定盒平移。玩家 boundingBox 的 minY 就是脚部 y，
+                    // 所以「平移判定盒」与「把偏移加到脚部坐标再重算盒」是同一个结果，
+                    // 但前者不用重建 AABB。
+                    AABB candidate = boundingBox.move(offset[0], offset[1], offset[2]);
+                    return player.level().noCollision(player, candidate);
+                });
+        // 命中时 nextCursor 已是 0（成功清零）；未命中时是下一 tick 的续点。
+        state.setPhaseEscapeCursor(step.nextCursor());
+        int found = step.foundIndex();
+        if (found < 0) {
+            return false;
         }
-        return false;
+        int[] offset = offsets[found];
+        player.teleportTo(base.x + offset[0], base.y + offset[1], base.z + offset[2]);
+        // 脱困是「往上/往旁边挪」，可能自带高度差，清零避免退出瞬间吃摔落伤害。
+        player.resetFallDistance();
+        return true;
     }
 
     /** 真正关掉相位状态：碰撞与重力都交回原版（旁观者本来就该是无碰撞 + 无重力）。 */

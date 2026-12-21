@@ -135,25 +135,12 @@ public final class VoidArmorNetHandler {
         // 一句 2 秒就消失的提示对「我刚才关掉了什么」帮助不大。
         sp.displayClientMessage(message, false);
 
-        // 回给客户端的必须是<b>下一 tick 的真实生效值</b>，不能直接发 {@code after}。
-        //
-        // 为什么不能只发 after：能力不满足时 {@code toggle} 不翻转，{@code after} 就是
-        // 旧的 {@code phaseWanted}（默认值恰好是 {@code true}）。此时若把 true 发给客户端，
-        // VoidPhaseFlags 会让 PlayerPhaseMixin 在客户端每 tick 把 noPhysics 置 true ——
-        // 而服务端这一侧 shouldEngage 为 false、根本没进相位。结果是客户端穿墙、
-        // 服务端拦人，每 tick 被位置纠正拉一次，表现为贴墙抖动（正是
-        // VoidPhaseFlags 类注释里描述的那个 bug，只是方向反了）。
-        //
-        // 为什么也不能发此刻的 {@code phaseEngaged()}：关掉相位的那一次按键，
-        // 服务端要等下一 tick 的 VoidPhaseService#tickServer 才 release，此刻读到的仍是 true，
-        // 而<b>之后没有任何代码会补发一次包</b>，客户端会一直以为自己能穿墙。
-        //
-        // 下一 tick 的生效值就是 {@code shouldEngage && phaseWanted}：
-        // 能力满足（flipped == true）时它就是翻转后的 after；能力不满足时 shouldEngage
-        // 必然为 false（VoidPhaseRules 的四条件里那一条不成立），于是为 false。
-        // 所以 {@code flipped && after} 正好是这两条的合并 —— 既不需要在这边重判能力，
-        // 也就不会与 VoidPhaseRules#shouldEngage 漂移成第二套真相。
-        sendPhaseState(sp, flipped && after);
+        // 回给客户端的是服务端当前权威生效事实，不是预测的下一 tick 值：
+        // 能力不足时 after 仍是旧意图（默认 true），直接发它会诱发客户端穿墙抖动；
+        // 退出时若安全脱困搜索失败，服务端会保持 engaged，由 VoidPhaseService 在
+        // tryEscape 成功后的 syncIfChanged 边沿补发 false。因此这里只同步当前
+        // phaseEngaged，后续边沿变化统一交给 syncIfChanged 更新。
+        sendPhaseState(sp, state.phaseEngaged());
         VoidCore.LOGGER.debug("[voidcore] 相位意图 {} by {}：{} → {}（toggle 返回 {}）",
                 payload.describe(), sp.getGameProfile().getName(), before, after, reported);
     }

@@ -37,10 +37,8 @@ import dev.voidcore.modifier.ModifierCollector;
 import dev.voidcore.registry.ModBlockEntities;
 import dev.voidcore.registry.ModBlocks;
 import dev.voidcore.registry.ModItems;
-import dev.voidcore.structure.CentralSphere;
+import dev.voidcore.structure.CoreStructureState;
 import dev.voidcore.structure.FormationState;
-import dev.voidcore.structure.MatterConversionRing;
-import dev.voidcore.structure.StructureBlueprint;
 import dev.voidcore.structure.StructureCheck;
 import dev.voidcore.structure.StructureConstruction;
 import java.util.ArrayList;
@@ -571,96 +569,8 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     private double lastSpeedRatio;
     private long tickCounter;
 
-    // ---- 多方块结构状态（2026-12-05，运行时临时状态，**不存档**）-----------------------------
-    //
-    // 这一组字段刻意**不进 NBT**：结构是否成型完全由世界里的方块决定，是可重新推导的事实。
-    // 把它落盘会制造第二个真相 —— 存档说「成型」而方块已被拆掉时，谁对？这里的选择是
-    // 「只知道世界」：读档后一律从 CHECKING 开始，第一次扫描就能收敛。
-    //
-    // 同理也**不**调 setChanged()/网络同步：本类是 AE2 的 BlockEntity，setChanged 会触发落盘，
-    // 而结构状态每 20 tick 变一次、且菜单是自己轮询的（见 PowerCoreMenu 的 ContainerData）。
-    // 为一份读档即失效的派生值反复写盘，只会让区块被无谓标脏。
-
-    /**
-     * 中央球体的最近一次检查结果。
-     *
-     * <p>初值 {@link StructureCheck#of(FormationState#CHECKING)}：还没扫过。用 CHECKING 而不是
-     * LOCKED/MISSING_BLOCK 作初值，是因为「不知道」与「确定没有」在 UI 上是两句话 ——
-     * 前者会在一秒内自解，后者会误导玩家去拆/建方块。</p>
-     */
-    private StructureCheck sphereCheck = StructureCheck.of(FormationState.CHECKING);
-
-    /**
-     * 物质转换环的最近一次检查结果。语义同上。
-     *
-     * <p>球体未成型时这里存的是 {@link FormationState#NEEDS_SPHERE}（球体是环的前提），
-     * 而不是「环没成型」—— 两者对玩家的下一步动作不同。</p>
-     */
-    private StructureCheck ringCheck = StructureCheck.of(FormationState.CHECKING);
-
-    /**
-     * 已发现的物质转化端口坐标（运行时派生值，不存档）。
-     *
-     * <p>仅在球体与物质转换环都成型时由 {@link #scanRing()} 从蓝图的可选衬板格位里
-     * 重新发现首个有效端口并缓存；{@link #hasMatterPort()} 在每次运行时访问前重验
-     * 结构、区块与端口方块仍在，任一失效即清空，允许下一次扫环重新发现。
-     * 多端口只当一个布尔入口。</p>
-     */
-    @Nullable
-    private BlockPos matterPortPosition;
-
-    /**
-     * 虚境编织环的最近一次检查结果。语义同 {@link #ringCheck}。
-     *
-     * <p>它与物质转换环是<b>两份独立的结论</b>，不是同一条链上的两级：两个环各自整环成立
-     * 才各自算数，谁先建好都不影响另一个的判定（共享格位是同一批方块，会被两个蓝图
-     * 各自比对一次，任一方拆掉共享格位就双方一起失效 —— 那正是共享硬件应有的语义）。</p>
-     *
-     * <p>初值 {@link FormationState#CHECKING}：还没扫过。同样<b>不存档</b>（见本组字段的说明）。</p>
-     */
-    private StructureCheck weavingRingCheck = StructureCheck.of(FormationState.CHECKING);
-
-    /**
-     * 最近一次球体检查用的旋转（环的配向由它唯一确定）。
-     *
-     * <p>{@link Rotation#NONE} 是「还不知道」的占位。存在这里而不是每次从世界读，
-     * 是为了让 {@link #getSphereRotation()} 在扫描间隙也返回一致的值，
-     * 且保证「环用哪个旋转检查的」与「球体记录的旋转」永远是同一个数。</p>
-     */
-    private Rotation sphereRotation = Rotation.NONE;
-
-    /** 球心空洞的开场时刻。-1 表示未成型。由结构检测结果派生，仅同步给渲染端。 */
-    private long voidApertureOpenedAt = -1L;
-
-    /**
-     * 下一次结构扫描的 game time。
-     *
-     * <p><b>为什么是每个 BE 自己的计数而不是全局的 {@code gameTime % 20}</b>：
-     * 若所有核心都在 {@code gameTime % 20 == 0} 那一刻扫描，同 tick 内会叠加 N 次全结构遍历
-     * （每个球体约上千方块，环更大）。错峰到「各自每 20 tick 一次」后，单 tick 的峰值
-     * 降到 1/N，而每个结构的刷新频率不变。这也是「不增加全局监听器/区块票据」的配套选择。</p>
-     *
-     * <p>{@code Long.MIN_VALUE} = 从未扫描过 → 首次服务端 tick 立即扫一次。</p>
-     */
-    private long nextStructureScanTick = Long.MIN_VALUE;
-
-    /**
-     * 首轮排期用的相位偏移（{@code 0..19}），由方块坐标决定，只算一次。
-     *
-     * <p><b>为什么需要它</b>：光有 {@link #nextStructureScanTick} 还不够 ——
-     * 「放在同一 tick 加载」的一批核心（例如玩家飞到一片基地区域，一次加载 3 个核心的区块，
-     * 或服务器重启时整片区域同 tick 上线）会在同一 game time 上完成首次扫描，
-     * 于是之后每 20 tick 仍然<b>一起</b>扫描，错峰完全失效。「每个核心里存一个 next」这件事
-     * 只在「首扫时刻本来就不同」时才等于错峰。</p>
-     *
-     * <p>用坐标散列取相位是刻意的：它把「同时上线」拆成最多 20 个不同的相位槽，
-     * 且不需要任何全局注册表（不引入全局状态，也就没有跨存档/跨维度的清理问题）。</p>
-     *
-     * <p>{@code Integer.MIN_VALUE} = 还没算过（首次扫描时才需要，因为那时 {@code worldPosition}
-     * 一定已就绪）。此后固定 20 tick 周期，<b>不再</b>重复加这个偏移 —— 否则周期会变成
-     * {@code 20 + phase}，既不是设计值，也会让不同核心以不同频率刷新。</p>
-     */
-    private int structureScanPhase = Integer.MIN_VALUE;
+    private final CoreStructureState structureState = new CoreStructureState();
+    private long aperturePresentationOpenedAt = -1L;
 
     /** 兼容卡槽（PLAN §6.5）。**不**注册 {@code Capabilities.ItemHandler} → 外部无法自动化塞卡。 */
     private final ItemStackHandler cardHandler;
@@ -782,8 +692,8 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
                 appeng.api.networking.IGrid grid = core.getMainNode().getGrid();
                 return grid == null ? null : grid.getStorageService().getInventory();
             }
-            @Override public StructureCheck sphereFormation() { return PowerCoreBlockEntity.this.getSphereFormation(); }
-            @Override public Rotation sphereRotation() { return PowerCoreBlockEntity.this.getSphereRotation(); }
+            @Override public StructureCheck sphereFormation() { return structureState.sphereCheck(); }
+            @Override public Rotation sphereRotation() { return structureState.sphereRotation(); }
         });
 
         this.inputHandler = new ItemStackHandler(1) {
@@ -916,170 +826,16 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         core.tickServer();
     }
 
-    // ---- 多方块结构：检查与缓存（2026-12-05） -------------------------------------------------
+    // ---- 多方块结构：检查与缓存 ------------------------------------------------------------
 
-    /**
-     * 结构扫描的周期（tick）。与 {@link #TICKS_PER_SECOND} 同值但<b>语义不同</b>，
-     * 所以单独命名：那是「一秒」这个协议常量，这是「结构多快能反映一次世界变化」。
-     */
-    private static final int STRUCTURE_SCAN_INTERVAL_TICKS = 20;
-
-    /**
-     * 允许检查多方块结构的最低时代等级。
-     *
-     * <p>时代Ⅱ 的入口节点就是「解锁模块化多方块」的开始节点（ROADMAP D10），
-     * 所以结构检测卡在 {@code currentEraRank() >= 2}：时代Ⅰ 的玩家连检测都不跑，
-     * 免得为一件他还没解锁的机制付出扫描成本。</p>
-     *
-     * <p><b>判据是「已购买的入口」而不是「玩家手上有多少个方块」</b>：后者能被
-     * 提前摆成一个「假球体」骗出加成。</p>
-     */
-    private static final int MULTIBLOCK_MIN_ERA_RANK = 2;
-
-    /**
-     * 结构检查的入口（每 tick 调一次，内部自己节流）。
-     *
-     * <h2>顺序：先排期，再查时代，最后才扫</h2>
-     * <p>时代不足时直接落到 {@link FormationState#LOCKED} 并<b>不扫描任何方块</b>：
-     * 这是「未解锁」与「建错了」的区分。若在未解锁时还去扫，玩家会看到一堆
-     * {@code MISSING_BLOCK} —— 那是在催他去补方块，而他其实还买不到那个时代。</p>
-     *
-     * <h2>错峰</h2>
-     * <p>每个核心自己记 {@link #nextStructureScanTick} 与 {@link #structureScanPhase}，
-     * 因此不同核心的扫描落在不同 tick 上（见那两个字段的注释）。首次服务端 tick 一定扫一次
-     * —— 否则玩家重进世界后要等最多一秒才能看到结构状态，而这一秒里
-     * {@link #activeModuleContributions()} 会是空的，表现为「刚重进时产能掉一截又涨回来」。</p>
-     */
     private void tickStructure() {
-        if (this.level == null) {
-            return;
-        }
-        long now = this.level.getGameTime();
-
-        // ① 节流：未到点就先做「已成型结构的失载检测」，再返回。
-        //
-        // 为什么失载检测**不能**等到下一次完整扫描：扫描是 20 tick 一次，而区块卸载
-        // 之后的 getBlockState 会返回空气/加载中状态，若这段时间里还在按「已成型」发加成，
-        // 玩家就能靠把区块挤出去白嫖一秒钟的结构收益。所以每个 tick 都要问一次
-        // 「我上次认定的那批区块还在吗」—— 那句问话只看区块票据，不遍历方块。
-        if (now < this.nextStructureScanTick) {
-            verifyLoadedChunks();
-            return;
-        }
-
-        // ② 排下一次。**周期恒为 20 tick**，相位只在首扫后的那一次补上：
-        //
-        //   首扫（phase == MIN_VALUE）：立即扫，并把下一次推到 now + 20 + phase（0..19），
-        //     于是同 tick 一起上线的多个核心，之后分别落在不同的 tick 上；
-        //   之后：next = now + 20 —— 周期严格 20，相位差从此保持不变。
-        //
-        // 为什么不把相位每次都加上：那会让周期变成 20 + phase（19 个核心变 39 tick 一次），
-        // 刷新频率就不是设计值了。也不做「对齐到 gameTime % 20」——那正是要把它们错开的东西。
-        //
-        // 排期必须在时代门禁**之前**完成：否则时代未达时 next 永远停在 MIN_VALUE，
-        // 每个 tick 都会重算一遍 era（遍历整棵升级树 + 构造等级映射），
-        // 而「未解锁」恰恰是最常见、最长久的那个状态。
-        int delay = STRUCTURE_SCAN_INTERVAL_TICKS;
-        if (this.structureScanPhase == Integer.MIN_VALUE) {
-            // 坐标散列取相位：把「同时上线」拆成最多 20 个相位槽，且不需要任何全局注册表。
-            this.structureScanPhase = Math.floorMod(
-                    this.worldPosition.getX() * 31 + this.worldPosition.getZ(),
-                    STRUCTURE_SCAN_INTERVAL_TICKS);
-            delay += this.structureScanPhase;
-        }
-        this.nextStructureScanTick = now + delay;
-
-        // ③ 时代门禁：未达 Era II 一律 LOCKED，且**不扫描任何方块**。
-        if (this.currentEraRank() < MULTIBLOCK_MIN_ERA_RANK) {
-            this.sphereCheck = StructureCheck.of(FormationState.LOCKED);
-            this.ringCheck = StructureCheck.of(FormationState.LOCKED);
-            this.weavingRingCheck = StructureCheck.of(FormationState.LOCKED);
-            this.sphereRotation = Rotation.NONE;
-            return;
-        }
-
-        // ④ 完整扫描：球体优先，因为两个环的配向都由球体决定。
-        scanSphere();
-        // ⑤ 环：只有球体成型时才检查（否则报 NEEDS_SPHERE，且**不**做定点检查）。
-        if (this.sphereCheck.formed()) {
-            scanRing();
-            // ⑥ 虚境编织环：排在**物质转换环之后**，用的仍是球体的配向。
-            //    顺序不是随便排的：两者共享 147 格硬件，先判转换环能让「共享格位坏了」
-            //    这类问题先在玩家更熟悉的那个环上暴露出来，编织环的结论只描述它自己。
-            scanWeavingRing();
-        } else {
-            this.ringCheck = StructureCheck.of(FormationState.NEEDS_SPHERE);
-            this.weavingRingCheck = StructureCheck.of(FormationState.NEEDS_SPHERE);
-        }
-    }
-    /**
-     * 检查中央球体。
-     *
-     * <p>传入的 {@code preferred} 是上一次记录的旋转：球体若已成型，保持同一配向可以避免
-     * 「只要有两个对称配向就来回跳」。{@link CentralSphere#inspect} 会在球体本身对称、
-     * 多个配向都成立时按这个偏好选一个，从而让结果稳定可复现。</p>
-     *
-     * <p>结果里的 {@code rotation()} <b>永远</b>写回 {@link #sphereRotation}（即便这次没成型）：
-     * 它表达的是「这次检查采用的配向」，环必须用同一个数去算控制器位置。
-     * 若只在成型时写，环就会拿上一次的旧旋转去检查一个已经被拆掉的球体。</p>
-     */
-    private void scanSphere() {
-        CentralSphere.Result result = CentralSphere.inspect(
-                serverLevel(), this.worldPosition, this.sphereRotation);
-        this.sphereCheck = result.check();
-        this.sphereRotation = result.rotation();
-    }
-
-    /**
-     * 检查物质转换环。
-     *
-     * <p>用 {@link #sphereRotation} 而不是「自己再猜一次配向」：环的控制器位置是
-     * {@code corePos + 旋转(固定偏移)}，与球体共用同一个旋转基准。两处各算一次
-     * 的结果会在「球体对称、环不对称」时打架 —— 球体说 NONE 成立、环按 90° 找不到控制器，
-     * 于是明明搭对了却显示不完整。</p>
-     */
-    private void scanRing() {
-        this.ringCheck = MatterConversionRing.inspect(
-                serverLevel(), this.worldPosition, this.sphereRotation);
-        if (this.sphereCheck.formed() && this.ringCheck.formed()) {
-            this.matterPortPosition = StructureBlueprint.MATTER_CONVERSION_RING.firstOptionalCellWithBlock(
-                    serverLevel(), this.worldPosition, this.sphereRotation,
-                    ModBlocks.MATTER_CONVERSION_INFILL.get(), ModBlocks.MATTER_CONVERSION_PORT.get());
-        } else {
-            this.matterPortPosition = null;
+        if (this.level instanceof net.minecraft.server.level.ServerLevel serverLevel && !this.isRemoved()) {
+            this.structureState.tick(serverLevel, this.worldPosition, this.level.getGameTime(), this::currentEraRank);
         }
     }
 
-    /** 按球体配向检查编织环，控制器和其他设备一起由蓝图校验。 */
-    private void scanWeavingRing() {
-        this.weavingRingCheck = StructureBlueprint.VOID_WEAVING_RING.inspect(
-                serverLevel(), this.worldPosition, this.sphereRotation);
-    }
-
-    /**
-     * 当前是否装了有效的物质转化端口（阶段 2 的公开入口）。
-     *
-     * <p>运行时访问前重验：球体与环仍成型、端口坐标所在区块已加载（不强制加载）、
-     * 该坐标上仍是端口方块。任一失效即清空缓存并返回 {@code false}，
-     * 让下一次 {@link #scanRing()} 重新发现。多端口只当一个布尔入口。</p>
-     */
     public boolean hasMatterPort() {
-        if (this.matterPortPosition == null) {
-            return false;
-        }
-        if (!this.sphereCheck.formed() || !this.ringCheck.formed()) {
-            this.matterPortPosition = null;
-            return false;
-        }
-        if (this.level == null || !this.level.hasChunkAt(this.matterPortPosition)) {
-            this.matterPortPosition = null;
-            return false;
-        }
-        if (!this.level.getBlockState(this.matterPortPosition).is(ModBlocks.MATTER_CONVERSION_PORT.get())) {
-            this.matterPortPosition = null;
-            return false;
-        }
-        return true;
+        return this.level != null && this.structureState.hasMatterPort(this.level);
     }
 
     /** 物品通道是否接受供料：有效端口 + 已解锁 {@code ae_extract} + 已研究 {@code matter_port_item}。 */
@@ -1232,58 +988,6 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     }
 
     /**
-     * 「已成型结构所在区块是否还加载着」的廉价检测，<b>每 tick</b> 都跑。
-     *
-     * <h2>为什么不能只靠定时扫描</h2>
-     * <p>区块卸载后 {@code getBlockState} 会给出空气，于是定时扫描本身也能发现「结构没了」；
-     * 但那有最多 20 tick 的窗口期，期间加成仍在生效。用区块票据判定把这个窗口关掉：
-     * 卸载即刻生效为 {@link FormationState#CHUNKS_UNLOADED}，效果立即停。</p>
-     *
-     * <h2>为什么只查「已成型」的那一个</h2>
-     * <p>只有成型状态才有「正在生效、必须立刻停」的语义。未成型时（MISSING_BLOCK 等）
-     * 本来就不发加成，检查只是白花钱。而 {@link FormationState#CHUNKS_UNLOADED} 状态
-     * 本身也要继续查：区块重新加载后要能回到成型，那条路径由下一次完整扫描负责，
-     * 这里<b>不</b>提前恢复 —— 恢复必须重新逐块比对，不能靠「区块回来了」就假定结构还在。</p>
-     *
-     * <h2>对应关系</h2>
-     * <ul>
-     *   <li>球体失载 → 球体 {@code CHUNKS_UNLOADED}，两个环同时降级为 {@code NEEDS_SPHERE}
-     *       （球体没了，环的配向就没了依据）；</li>
-     *   <li>环失载 → 该环 {@code CHUNKS_UNLOADED}，球体与另一个环不受影响。</li>
-     * </ul>
-     */
-    private void verifyLoadedChunks() {
-        if (this.sphereCheck.formed()
-                && !chunksLoaded(StructureBlueprint.CENTRAL_SPHERE, this.sphereRotation)) {
-            this.sphereCheck = StructureCheck.of(FormationState.CHUNKS_UNLOADED);
-            // 球体一旦失载，环的配向基准随之作废 —— 三个状态必须一起降级，
-            // 否则环会停在 FORMED 而加成照样发（球体是环的前提）。
-            this.ringCheck = StructureCheck.of(FormationState.NEEDS_SPHERE);
-            this.weavingRingCheck = StructureCheck.of(FormationState.NEEDS_SPHERE);
-            return;
-        }
-        if (this.ringCheck.formed()
-                && !chunksLoaded(StructureBlueprint.MATTER_CONVERSION_RING, this.sphereRotation)) {
-            this.ringCheck = StructureCheck.of(FormationState.CHUNKS_UNLOADED);
-        }
-        if (this.weavingRingCheck.formed()
-                && !chunksLoaded(StructureBlueprint.VOID_WEAVING_RING, this.sphereRotation)) {
-            this.weavingRingCheck = StructureCheck.of(FormationState.CHUNKS_UNLOADED);
-        }
-    }
-
-    /**
-     * 某个蓝图在当前配向下覆盖的区块是否全部加载。
-     *
-     * <p>直接转发到 {@link StructureBlueprint#chunksLoaded}，本方法只负责把
-     * 「服务端世界 + 球心坐标 + 配向」这三样凑齐。抽成方法是为了让两个调用点
-     * 不会各自写错 {@code this.worldPosition} / {@code this.sphereRotation} 的组合。</p>
-     */
-    private boolean chunksLoaded(StructureBlueprint blueprint, Rotation rotation) {
-        return blueprint.chunksLoaded(serverLevel(), this.worldPosition, rotation);
-    }
-
-    /**
      * 当前生效的模块贡献（每次调用都从<b>实时</b>结构状态重算）。
      *
      * <p><b>为什么每次都重算而不是缓存一份</b>：缓存需要在「结构变了」「读档」「换维度」
@@ -1302,8 +1006,8 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 但存量原样保留；重搭回去，同一个数立刻恢复满额加成，玩家不需要重新投一遍结晶。
         VoidCoreConfig.Params params = VoidCoreConfig.currentParams();
         return ModifierCollector.moduleContributions(
-                this.sphereCheck.formed(), this.ringCheck.formed(),
-                this.weavingRingCheck.formed(),
+                this.structureState.sphereCheck().formed(), this.structureState.ringCheck().formed(),
+                this.structureState.weavingRingCheck().formed(),
                 CrystalReturn.weavingBonusRatio(this.weavingInvested, params.weavingFullProgressCost,
                         params.weavingContactBonus));
     }
@@ -1341,13 +1045,13 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 它<b>不</b>参与返还率。曾有一版把这里接到编织环上，结果是「拆掉编织环，返还率跟着掉」
      * —— 而玩家拆编织环时并不会预期自己的返还账本被动。</p>
      *
-     * <p><b>为什么还要与球体相与</b>：球体是环的前提（{@link #ringCheck} 在球体未成型/失载时
+     * <p><b>为什么还要与球体相与</b>：球体是环的前提（{@link #getRingFormation()} 在球体未成型/失载时
      * 会被写成 {@link FormationState#NEEDS_SPHERE}），正常情况下两者同步；把它们显式相与，
      * 是为了让「球体没了还能按环拿加成」这种状态在表达式层面就不可能成立。</p>
      */
     public int crystalReturnPercent() {
         return CrystalReturn.returnPercent(this.crystalReturnUnlocked,
-                this.sphereCheck.formed() && this.ringCheck.formed());
+                this.structureState.sphereCheck().formed() && this.structureState.ringCheck().formed());
     }
 
     /** 待入库 / 待领取的结晶数。 */
@@ -1402,7 +1106,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         if (player != null && player.isSpectator()) {
             return 0;   // 旁观者不参与任何消耗
         }
-        if (!this.weavingRingCheck.formed()) {
+        if (!this.structureState.weavingRingCheck().formed()) {
             return 0;   // 环没搭好：投入会变成「存进一个不存在的进度条」
         }
         // 一次性算出「想投多少」，往后的预览与扣款都用这同一个数，
@@ -1449,25 +1153,13 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     }
 
     /**
-     * 结构状态是「服务端事实」，客户端不该有权威副本。
-     *
-     * <p>本类只挂在服务端 ticker 上（{@link #serverTick} 第一行就挡客户端），因此
-     * {@code this.level} 走到这里时一定是 {@code ServerLevel}。抽成本方法是把那句转型
-     * 收在一处：{@code inspect} 的签名要求 {@code ServerLevel}，若三处各写一次
-     * {@code (ServerLevel) this.level}，将来有人挪动调用点就会漏转型。</p>
-     */
-    private net.minecraft.server.level.ServerLevel serverLevel() {
-        return (net.minecraft.server.level.ServerLevel) this.level;
-    }
-
-    /**
      * 中央球体的当前状态（其他工作表读取；例如菜单/面板轮询显示）。
      *
      * <p>{@code CHECKING} = 还没扫过；{@code LOCKED} = 时代未到。调用方应当把这两种
      * 都当成「暂时无法判断」，不要显示成「未建成」。</p>
      */
     public StructureCheck getSphereFormation() {
-        return this.sphereCheck;
+        return this.structureState.sphereCheck();
     }
 
     /** 缺料合成只读取中央球体缓存，尚无有效事实时等待检测。 */
@@ -1477,19 +1169,15 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     }
 
     public long getVoidApertureOpenedAt() {
-        return this.voidApertureOpenedAt;
+        return this.level != null && this.level.isClientSide
+                ? this.aperturePresentationOpenedAt : this.structureState.voidApertureOpenedAt();
     }
 
     private void updateVoidAperture() {
         if (!(this.level instanceof ServerLevel serverLevel) || this.isRemoved()) {
             return;
         }
-        boolean formed = this.sphereCheck.formed();
-        if (formed == (this.voidApertureOpenedAt >= 0L)) {
-            return;
-        }
-
-        this.voidApertureOpenedAt = formed ? serverLevel.getGameTime() : -1L;
+        if (this.structureState.updateAperture(serverLevel.getGameTime()) == null) return;
         BlockState state = this.getBlockState();
         serverLevel.sendBlockUpdated(this.worldPosition, state, state, Block.UPDATE_CLIENTS);
     }
@@ -1498,24 +1186,24 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     @Override
     protected void writeToStream(RegistryFriendlyByteBuf buffer) {
         super.writeToStream(buffer);
-        boolean formed = this.voidApertureOpenedAt >= 0L;
+        boolean formed = this.structureState.apertureFormed();
         buffer.writeBoolean(formed);
         if (formed) {
-            buffer.writeVarLong(this.voidApertureOpenedAt);
+            buffer.writeVarLong(this.structureState.voidApertureOpenedAt());
         }
     }
 
     @Override
     protected boolean readFromStream(RegistryFriendlyByteBuf buffer) {
         boolean modelDataChanged = super.readFromStream(buffer);
-        this.voidApertureOpenedAt = buffer.isReadable() && buffer.readBoolean() && buffer.isReadable()
-                ? buffer.readVarLong() : -1L;
+        boolean formed = buffer.isReadable() && buffer.readBoolean();
+        this.aperturePresentationOpenedAt = formed && buffer.isReadable() ? buffer.readVarLong() : -1L;
         return modelDataChanged;
     }
 
     /** 物质转换环的当前状态；球体未成型时为 {@link FormationState#NEEDS_SPHERE}。 */
     public StructureCheck getRingFormation() {
-        return this.ringCheck;
+        return this.structureState.ringCheck();
     }
 
     /**
@@ -1526,7 +1214,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 成型与投入进度；超限许可由时代身份决定。</p>
      */
     public StructureCheck getWeavingRingFormation() {
-        return this.weavingRingCheck;
+        return this.structureState.weavingRingCheck();
     }
 
     /**
@@ -1536,7 +1224,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 需要区分时请一并看 {@link #getSphereFormation()} 的状态。</p>
      */
     public Rotation getSphereRotation() {
-        return this.sphereRotation;
+        return this.structureState.sphereRotation();
     }
 
     /**

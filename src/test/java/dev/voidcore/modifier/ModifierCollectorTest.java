@@ -54,6 +54,16 @@ class ModifierCollectorTest {
                 List.of(new NodeEffect(FactorRegistry.OUTPUT_CONTACT_BONUS, "add", 0.5D)));
     }
 
+    /** 与 {@link #contactNode()} 同效果，但数据包标记为 {@code enabled=false}。 */
+    private static UpgradeNode disabledContactNode() {
+        return new UpgradeNode("contact", 1,
+                UpgradeNode.Kind.NUMERIC, UpgradeNode.Role.MAINLINE,
+                UpgradeNode.Pacing.NUMERIC_PROGRESSION,
+                List.of(), List.of(), List.of(), List.of(), List.of(),
+                3, false, 1, null, "测试禁用节点", "builtin",
+                List.of(new NodeEffect(FactorRegistry.OUTPUT_CONTACT_BONUS, "add", 0.5D)));
+    }
+
     /** 一个实现了 output 节点效果的节点（与 output.json 同构）。 */
     private static UpgradeNode outputNode() {
         return node("output", 3,
@@ -152,6 +162,35 @@ class ModifierCollectorTest {
             Set<String> quarantined = new LinkedHashSet<>(List.of("contact"));
             List<FactorContribution> cs = ModifierCollector.collectContributionsWith(
                     id -> 3, List.of(contactNode(), outputNode()), quarantined);
+
+            assertEquals(1, cs.size(), "只剩 output 一条，实际 " + describe(cs));
+            assertEquals(FactorRegistry.OUTPUT_MULTIPLIER_BONUS, cs.get(0).factor());
+        }
+    }
+
+    // =====================================================================================
+    // 2b. 禁用节点不贡献（enabled=false）
+    // =====================================================================================
+
+    @Nested
+    @DisplayName("2b. enabled=false 的节点即使有等级也不贡献")
+    class Disabled {
+
+        @Test
+        @DisplayName("禁用节点：等级非 0 但贡献为空")
+        void disabledNodeIsSkipped() {
+            List<FactorContribution> cs = ModifierCollector.collectContributionsWith(
+                    id -> 3, List.of(disabledContactNode()), Set.of());
+
+            assertTrue(cs.isEmpty(),
+                    "enabled=false 的节点不参与效果计算，实际 " + describe(cs));
+        }
+
+        @Test
+        @DisplayName("只禁用其中一个：启用的节点照常贡献")
+        void onlyDisabledOneSkipped() {
+            List<FactorContribution> cs = ModifierCollector.collectContributionsWith(
+                    id -> 3, List.of(disabledContactNode(), outputNode()), Set.of());
 
             assertEquals(1, cs.size(), "只剩 output 一条，实际 " + describe(cs));
             assertEquals(FactorRegistry.OUTPUT_MULTIPLIER_BONUS, cs.get(0).factor());

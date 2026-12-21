@@ -64,10 +64,7 @@ public final class VoidSlashClient {
         Minecraft client = Minecraft.getInstance();
         LocalPlayer player = client.player;
         if (client.level != null && !client.isPaused()) {
-            VoidSlashNetwork.CLIENT_WAVES.removeIf(VoidSlashPath::finished);
-            for (VoidSlashPath path : VoidSlashNetwork.CLIENT_WAVES) {
-                path.advance(client.level);
-            }
+            VoidSlashClientState.tick(client.level);
         }
         if (gesture == null) {
             return;
@@ -120,7 +117,7 @@ public final class VoidSlashClient {
                 opening = Math.clamp((player.getTicksUsingItem() - openedAt + partial) / 2F, 0F, 1F);
             }
         }
-        if (preview != null || !VoidSlashNetwork.CLIENT_WAVES.isEmpty()) {
+        if (preview != null || !VoidSlashClientState.isEmpty()) {
             VoidSlashRenderer.draw(event, partial, preview, opening);
         }
     }
@@ -129,7 +126,7 @@ public final class VoidSlashClient {
     public static void unload(LevelEvent.Unload event) {
         if (event.getLevel().isClientSide()) {
             cancel();
-            VoidSlashNetwork.CLIENT_WAVES.clear();
+            VoidSlashClientState.clear();
         }
     }
 

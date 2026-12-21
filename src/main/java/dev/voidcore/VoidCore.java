@@ -97,6 +97,9 @@ public final class VoidCore {
         modEventBus.addListener(VoidCoreServerConfig::onUnloading);
         modContainer.registerConfig(ModConfig.Type.SERVER, VoidCoreServerConfig.SPEC);
 
+        // item78：CLIENT 视觉偏好，每位玩家独立保存。
+        modContainer.registerConfig(ModConfig.Type.CLIENT, VoidCoreClientConfig.SPEC);
+
         // S3（PLAN §6.1B 的关键约束）：必须给 POWER_CORE 方块注入 BE 类型 + 服务端 ticker。
         // AEBaseEntityBlock#newBlockEntity 的实现是 blockEntityType.create(pos, state)，
         // 不设置 → 运行时 NPE。放这里是唯一安全时机：方块注册的 lambda 里取 BlockEntityType

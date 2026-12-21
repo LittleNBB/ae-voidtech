@@ -1,6 +1,6 @@
 package dev.voidcore.workbench;
 
-import dev.voidcore.item.VoidWandItem;
+import dev.voidcore.wand.VoidWandComponents;
 import dev.voidcore.wand.VoidWandPlugin;
 import dev.voidcore.wand.VoidWandPlugins;
 import java.util.ArrayList;
@@ -23,7 +23,7 @@ public final class WandWorkbenchAdapter implements VoidWorkbenchAdapter {
 
     @Override
     public List<ItemStack> listModules(ItemStack device) {
-        VoidWandPlugins plugins = VoidWandItem.readPlugins(device);
+        VoidWandPlugins plugins = VoidWandComponents.readPlugins(device);
         List<ItemStack> list = new ArrayList<>();
         for (VoidWandPlugin plugin : VoidWandPlugin.values()) {
             int count = plugins.count(plugin);
@@ -38,7 +38,7 @@ public final class WandWorkbenchAdapter implements VoidWorkbenchAdapter {
     public boolean canInstallOne(ItemStack device, ItemStack candidate) {
         VoidWandPlugin plugin = pluginOf(candidate);
         return plugin != null
-                && VoidWandItem.readPlugins(device).count(plugin) < plugin.maxCount;
+                && VoidWandComponents.readPlugins(device).count(plugin) < plugin.maxCount;
     }
 
     @Override
@@ -47,20 +47,20 @@ public final class WandWorkbenchAdapter implements VoidWorkbenchAdapter {
         if (plugin == null) {
             return false;
         }
-        VoidWandPlugins current = VoidWandItem.readPlugins(device);
+        VoidWandPlugins current = VoidWandComponents.readPlugins(device);
         if (current.count(plugin) >= plugin.maxCount) {
             return false;
         }
-        VoidWandItem.writePlugins(device, current.with(plugin, current.count(plugin) + 1));
+        VoidWandComponents.writePlugins(device, current.with(plugin, current.count(plugin) + 1));
         return true;
     }
 
     @Override
     public ItemStack uninstallOne(ItemStack device, String typeId) {
-        VoidWandPlugins current = VoidWandItem.readPlugins(device);
+        VoidWandPlugins current = VoidWandComponents.readPlugins(device);
         for (VoidWandPlugin plugin : VoidWandPlugin.values()) {
             if (plugin.getSerializedName().equals(typeId) && current.count(plugin) > 0) {
-                VoidWandItem.writePlugins(device, current.with(plugin, current.count(plugin) - 1));
+                VoidWandComponents.writePlugins(device, current.with(plugin, current.count(plugin) - 1));
                 return plugin.createStack();
             }
         }
@@ -69,7 +69,7 @@ public final class WandWorkbenchAdapter implements VoidWorkbenchAdapter {
 
     @Override
     public ItemStack uninstallAll(ItemStack device, String typeId) {
-        VoidWandPlugins current = VoidWandItem.readPlugins(device);
+        VoidWandPlugins current = VoidWandComponents.readPlugins(device);
         for (VoidWandPlugin plugin : VoidWandPlugin.values()) {
             if (!plugin.getSerializedName().equals(typeId)) {
                 continue;
@@ -78,7 +78,7 @@ public final class WandWorkbenchAdapter implements VoidWorkbenchAdapter {
             if (count <= 0) {
                 return ItemStack.EMPTY;
             }
-            VoidWandItem.writePlugins(device, current.with(plugin, 0));
+            VoidWandComponents.writePlugins(device, current.with(plugin, 0));
             return new ItemStack(plugin.moduleItem(), count);
         }
         return ItemStack.EMPTY;

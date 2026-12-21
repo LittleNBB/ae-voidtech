@@ -4,8 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntPredicate;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -110,6 +114,132 @@ class VoidPhaseRulesTest {
             assertTrue(total <= side * side * side,
                     "候选数 " + total + " 超过 (2r+1)^3 = " + (side * side * side));
             assertTrue(total >= 1);
+        }
+    }
+
+    @Nested
+    @DisplayName("脱困搜索步进")
+    class EscapeSearchSteps {
+
+        @Test
+        @DisplayName("前 8 项全堵、第 8 索引可用时需两轮，第二轮命中并清零续点")
+        void ninthCandidateNeedsSecondRound() {
+            int candidateCount = VoidPhaseRules.escapeOffsets().length;
+            assertEquals(100, candidateCount, "当前候选表应为 100 项（按 0..99 钉住）");
+            AtomicInteger calls = new AtomicInteger();
+            IntPredicate freeAtEight = index -> {
+                calls.incrementAndGet();
+                return index == 8;
+            };
+
+            VoidPhaseRules.EscapeStep first =
+                    VoidPhaseRules.stepEscapeSearch(0, candidateCount, freeAtEight);
+            assertEquals(-1, first.foundIndex(), "首轮前 8 项全堵应未命中");
+            assertEquals(8, first.nextCursor(), "首轮预算用尽后游标应停在 8");
+            assertEquals(VoidPhaseRules.MAX_ESCAPE_ATTEMPTS, calls.get(), "首轮应恰好探测 8 项");
+
+            VoidPhaseRules.EscapeStep second =
+                    VoidPhaseRules.stepEscapeSearch(first.nextCursor(), candidateCount, freeAtEight);
+            assertEquals(8, second.foundIndex(), "第二轮应从游标 8 命中");
+            assertEquals(0, second.nextCursor(), "命中后续点应清零");
+            assertEquals(VoidPhaseRules.MAX_ESCAPE_ATTEMPTS + 1, calls.get(),
+                    "第二轮命中后应立即停止探测");
+        }
+
+        @Test
+        @DisplayName("目标 0..99 各自都能在 13 轮内命中，且每轮调用不超过 8 次")
+        void everyTargetHitWithinThirteenRounds() {
+            int candidateCount = 100;
+            int maxRounds = (candidateCount + VoidPhaseRules.MAX_ESCAPE_ATTEMPTS - 1)
+                    / VoidPhaseRules.MAX_ESCAPE_ATTEMPTS;
+            assertEquals(13, maxRounds);
+
+            for (int target = 0; target < candidateCount; target++) {
+                int wanted = target;
+                int cursor = 0;
+                int found = -1;
+                int rounds = 0;
+                while (found < 0 && rounds < maxRounds) {
+                    AtomicInteger calls = new AtomicInteger();
+                    VoidPhaseRules.EscapeStep step = VoidPhaseRules.stepEscapeSearch(
+                            cursor, candidateCount, index -> {
+                                calls.incrementAndGet();
+                                return index == wanted;
+                            });
+                    rounds++;
+                    assertTrue(calls.get() >= 1
+                                    && calls.get() <= VoidPhaseRules.MAX_ESCAPE_ATTEMPTS,
+                            "目标 " + wanted + " 第 " + rounds + " 轮调用 " + calls.get()
+                                    + " 次不在 1.." + VoidPhaseRules.MAX_ESCAPE_ATTEMPTS + " 内");
+                    if (step.foundIndex() >= 0) {
+                        found = step.foundIndex();
+                        assertEquals(wanted, found, "目标 " + wanted + " 命中索引不符");
+                        assertEquals(0, step.nextCursor(), "目标 " + wanted + " 命中后应清零续点");
+                    } else {
+                        assertEquals(-1, step.foundIndex(), "未命中应返回 -1");
+                        cursor = step.nextCursor();
+                    }
+                }
+                assertEquals(wanted, found,
+                        "目标 " + target + " 应在 " + maxRounds + " 轮内命中");
+                assertTrue(rounds <= maxRounds, "目标 " + target + " 超过 13 轮");
+                assertEquals(target / VoidPhaseRules.MAX_ESCAPE_ATTEMPTS + 1, rounds,
+                        "目标 " + target + " 的轮数应符合返回游标推进");
+            }
+        }
+
+        @Test
+        @DisplayName("起点 96 全堵时访问 96/97/98/99/0/1/2/3，后继游标为 4")
+        void startNearTailWrapsAndReturnsSuccessor() {
+            List<Integer> visited = new ArrayList<>();
+            VoidPhaseRules.EscapeStep step = VoidPhaseRules.stepEscapeSearch(96, 100, index -> {
+                visited.add(index);
+                return false;
+            });
+            assertEquals(-1, step.foundIndex());
+            assertEquals(4, step.nextCursor());
+            assertEquals(List.of(96, 97, 98, 99, 0, 1, 2, 3), visited);
+        }
+
+        @Test
+        @DisplayName("负数起点按 floorMod 归一化并回绕到末尾")
+        void negativeStartUsesFloorMod() {
+            List<Integer> visited = new ArrayList<>();
+            VoidPhaseRules.EscapeStep step = VoidPhaseRules.stepEscapeSearch(-1, 100, index -> {
+                visited.add(index);
+                return false;
+            });
+            assertEquals(-1, step.foundIndex());
+            assertEquals(7, step.nextCursor());
+            assertEquals(List.of(99, 0, 1, 2, 3, 4, 5, 6), visited);
+        }
+
+        @Test
+        @DisplayName("候选数少于预算时只探测全部候选，后继游标回到起点")
+        void smallCandidateTableProbesAllOnce() {
+            List<Integer> visited = new ArrayList<>();
+            VoidPhaseRules.EscapeStep step = VoidPhaseRules.stepEscapeSearch(1, 3, index -> {
+                visited.add(index);
+                return false;
+            });
+            assertEquals(-1, step.foundIndex());
+            assertEquals(1, step.nextCursor());
+            assertEquals(List.of(1, 2, 0), visited);
+        }
+
+        @Test
+        @DisplayName("空表或负数候选数直接未中且游标为 0，不调用谓词")
+        void nonPositiveCandidateCountMissesWithoutProbing() {
+            AtomicInteger calls = new AtomicInteger();
+            for (int count : new int[] {0, -1, -100}) {
+                VoidPhaseRules.EscapeStep step = VoidPhaseRules.stepEscapeSearch(5, count, index -> {
+                    calls.incrementAndGet();
+                    return true;
+                });
+                assertEquals(-1, step.foundIndex(), "count=" + count + " 应未命中");
+                assertEquals(0, step.nextCursor(), "count=" + count + " 游标应为 0");
+            }
+            assertEquals(0, calls.get(), "候选数 <= 0 时不得调用谓词");
         }
     }
 

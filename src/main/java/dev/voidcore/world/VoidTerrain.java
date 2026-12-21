@@ -10,10 +10,8 @@ import dev.voidcore.registry.ModBlocks;
 import java.util.List;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.HolderGetter;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.NbtUtils;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
@@ -31,7 +29,7 @@ import org.jetbrains.annotations.Nullable;
  * {@link ModAttachments#VOID_TERRAIN}，供手杖与 TNT 原位还原。
  *
  * <p>记录键是 {@link BlockPos#asLong()} 的十进制字符串，值是
- * {@link NbtUtils#writeBlockState} 的输出；空气不写记录（还原时无记录即空气）。
+ * {@code NbtUtils.writeBlockState} 的输出；空气不写记录（还原时无记录即空气）。
  * 附件是就地改写的，每次写/删后显式 {@code setUnsaved(true)}。</p>
  *
  * <h2>2026-12 起有两个虚空变体</h2>
@@ -42,7 +40,6 @@ import org.jetbrains.annotations.Nullable;
  * 快照与还原逻辑对两者完全一致 —— 记的都是被替换掉的真方块。</p>
  */
 public final class VoidTerrain {
-    private static final String FIELD_SNAPSHOT = "voidcore:erosion";
     private static final int FIELD_UPDATE = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS;
 
     /** 免转化方块标签：{@code data/voidcore/tags/block/immune_to_void_conversion.json}。 */
@@ -113,19 +110,7 @@ public final class VoidTerrain {
         }
 
         CompoundTag records = chunk.getData(ModAttachments.VOID_TERRAIN);
-        String key = key(pos);
-        if (original.isAir()) {
-            // 空气是默认值：顺手清掉这一格可能残留的旧记录，避免还原出过期的方块。
-            if (records.contains(key)) {
-                records.remove(key);
-                chunk.setUnsaved(true);
-            }
-        } else {
-            CompoundTag snapshot = NbtUtils.writeBlockState(original);
-            if (erosion) snapshot.putBoolean(FIELD_SNAPSHOT, true);
-            records.put(key, snapshot);
-            chunk.setUnsaved(true);
-        }
+        VoidTerrainSnapshots.write(records, pos, original, erosion, () -> chunk.setUnsaved(true));
         return true;
     }
 
@@ -176,7 +161,7 @@ public final class VoidTerrain {
         CompoundTag records = chunk.getExistingDataOrNull(ModAttachments.VOID_TERRAIN);
         if (records == null || records.isEmpty()) return;
         for (String key : List.copyOf(records.getAllKeys())) {
-            boolean marked = records.getCompound(key).getBoolean(FIELD_SNAPSHOT);
+            boolean marked = VoidTerrainSnapshots.isErosion(records.getCompound(key));
             if (!marked) continue;
             BlockPos pos;
             try {
@@ -199,10 +184,11 @@ public final class VoidTerrain {
         }
 
         CompoundTag records = chunk.getExistingDataOrNull(ModAttachments.VOID_TERRAIN);
-        if (erosion && (records == null || !records.getCompound(key(pos)).getBoolean(FIELD_SNAPSHOT))) {
+        if (erosion && (records == null || !VoidTerrainSnapshots.isErosion(records, pos))) {
             return RestoreDecision.ABANDON;
         }
-        BlockState original = toAir ? Blocks.AIR.defaultBlockState() : originalState(level, records, pos);
+        BlockState original = toAir ? Blocks.AIR.defaultBlockState()
+                : VoidTerrainSnapshots.read(records, pos, () -> level.holderLookup(Registries.BLOCK));
         if (original == null || (erosion && original.isAir())) {
             return RestoreDecision.ABANDON;
         }
@@ -215,11 +201,7 @@ public final class VoidTerrain {
             return RestoreDecision.RETRY;
         }
         if (records != null) {
-            String key = key(pos);
-            if (records.contains(key)) {
-                records.remove(key);
-                chunk.setUnsaved(true);
-            }
+            VoidTerrainSnapshots.remove(records, pos, () -> chunk.setUnsaved(true));
         }
         return RestoreDecision.DONE;
     }
@@ -237,27 +219,5 @@ public final class VoidTerrain {
             return null;
         }
         return level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
-    }
-
-    private static String key(BlockPos pos) {
-        return Long.toString(pos.asLong());
-    }
-
-    /** 读取原状态；无记录返回空气，解析失败返回 {@code null}。 */
-    @Nullable
-    private static BlockState originalState(ServerLevel level, @Nullable CompoundTag records, BlockPos pos) {
-        if (records == null) {
-            return Blocks.AIR.defaultBlockState();
-        }
-        String key = key(pos);
-        if (!records.contains(key)) {
-            return Blocks.AIR.defaultBlockState();
-        }
-        HolderGetter<Block> blocks = level.holderLookup(Registries.BLOCK);
-        try {
-            return NbtUtils.readBlockState(blocks, records.getCompound(key));
-        } catch (RuntimeException e) {
-            return null;
-        }
     }
 }

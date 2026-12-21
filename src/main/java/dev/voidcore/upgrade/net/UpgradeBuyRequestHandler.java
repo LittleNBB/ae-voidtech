@@ -4,9 +4,8 @@ import dev.voidcore.VoidCore;
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
 import dev.voidcore.menu.PowerCoreMenu;
 import dev.voidcore.menu.UpgradeTreeMenu;
-import dev.voidcore.upgrade.UpgradeNode;
 import dev.voidcore.upgrade.UpgradeTreeHolder;
-import dev.voidcore.upgrade.server.ServerUpgradeAccess;
+import dev.voidcore.upgrade.server.UpgradePurchaseUseCase;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
@@ -27,6 +26,10 @@ import org.jetbrains.annotations.Nullable;
  * ⑤ 交给 BE：{@code tryUpgrade(nodeId, player, expectedLevel)} —— 由 BE 在扣料前调用
  *    {@code UpgradePurchaseGate} 做<b>唯一一次</b>幂等判定 + 条件判定 + 计价 + 扣材料
  * </pre>
+ *
+ * <p>⓪ 留在网络层校验输入；①～③ 与对既有用例的调用由
+ * {@link UpgradePurchaseUseCase} 统一编排，④ 的菜单反查作为延迟目标在准入通过后才执行。
+ * 这样业务准入可以独立验证，又不必把玩家、核心或菜单类型带进服务端用例。</p>
  *
  * <p><b>为什么幂等比较不在本类里</b>：升级有两条入口（终端的升级树走本包，核心菜单走
  * vanilla 按钮包）。把「请求以为的等级 == 核心此刻的等级」写在网络层，等于让菜单入口
@@ -120,7 +123,7 @@ public final class UpgradeBuyRequestHandler {
         logResult(payload, player, result);
     }
 
-    /** 真正校验逻辑，抽出来便于阅读与未来单测。 */
+    /** 校验载荷输入并延迟授权核心，准入与购买调用委托服务端用例。 */
     private static UpgradeBuyRequestPayload.Result process(UpgradeBuyRequestPayload payload,
                                                           ServerPlayer player) {
         // ⓪ 「必须带等级」—— 排在 generation 检查之前。
@@ -138,54 +141,53 @@ public final class UpgradeBuyRequestHandler {
             return UpgradeBuyRequestPayload.Result.INVALID;
         }
 
-        // ① 版本一致性：界面是否基于当前快照。
-        // 这里直接取值 —— 原来开头还有一行裸的 UpgradeTreeHolder.current(); 是空调用
-        // （返回值被丢弃，下一行才真正取值），纯噪音，已删除。
-        var snapshot = UpgradeTreeHolder.current();
-        if (snapshot == null) {
-            // 服务端自己没有可用树：请求无从校验
-            player.displayClientMessage(
-                    Component.translatable("voidcore.msg.upgrade.unavailable"), true);
-            return UpgradeBuyRequestPayload.Result.NOT_PURCHASABLE;
-        }
-        int currentGeneration = snapshot.generation();
-        if (payload.expectedGeneration() != currentGeneration) {
-            // 不静默丢弃：明确告诉玩家数据已更新，让他重新打开界面
-            player.displayClientMessage(
-                    Component.translatable("voidcore.msg.upgrade.stale"),
-                    true);
-            return UpgradeBuyRequestPayload.Result.STALE_GENERATION;
-        }
+        // 版本、节点与可购买性由服务端用例对同一份快照判定；菜单反查延迟到准入通过后，
+        // 以保留既有校验顺序。幂等比较仍只存在于 UpgradePurchaseGate，由核心调用一次。
+        UpgradePurchaseUseCase.Outcome outcome = UpgradePurchaseUseCase.execute(
+                UpgradeTreeHolder.current(),
+                payload.expectedGeneration(),
+                payload.nodeId().toString(),
+                payload.expectedLevel(),
+                () -> {
+                    PowerCoreBlockEntity core = resolveCore(player);
+                    if (core == null) {
+                        return null;
+                    }
+                    return (nodeId, expectedLevel) ->
+                            core.tryUpgrade(nodeId, player, expectedLevel);
+                });
+        return applyOutcome(outcome, player);
+    }
 
-        // ② 当前快照里有没有这个节点（用 id，不用位置）
-        String rawId = payload.nodeId().toString();
-        UpgradeNode node = ServerUpgradeAccess.node(rawId).orElse(null);
-        if (node == null) {
-            player.displayClientMessage(
-                    Component.translatable("voidcore.msg.upgrade.locked"), false);
-            return UpgradeBuyRequestPayload.Result.NODE_NOT_FOUND;
-        }
-
-        // ③ 数据包说它不可购买
-        if (!node.enabled()) {
-            player.displayClientMessage(
-                    Component.translatable("voidcore.msg.upgrade.locked"), false);
-            return UpgradeBuyRequestPayload.Result.NOT_PURCHASABLE;
-        }
-
-        // ④ 找到玩家刚打开的那个核心，交给它重新验证 + 计价 + 扣材料
-        PowerCoreBlockEntity core = resolveCore(player);
-        if (core == null) {
-            return UpgradeBuyRequestPayload.Result.INVALID;
-        }
-        // ⑤ 幂等闸门已下沉到 UpgradePurchaseGate（由核心在扣料前调用一次）。
-        // 这里只把「客户端以为的等级」如实交下去 —— 绝不在这里再比一遍，
-        // 否则「网络入口」与「菜单入口」就有了两套判定，迟早不一致。
-        int expectedLevel = payload.hasExpectedLevel()
-                ? payload.expectedLevel()
-                : UpgradeBuyRequestPayload.LEVEL_UNSPECIFIED;
-        boolean ok = core.tryUpgrade(node.id(), player, expectedLevel);
-        return ok ? UpgradeBuyRequestPayload.Result.OK : UpgradeBuyRequestPayload.Result.NOT_PURCHASABLE;
+    /** 把服务端用例结果映射为既有网络结果，并保持原有提示文案、聊天栏/动作栏与静默分支。 */
+    private static UpgradeBuyRequestPayload.Result applyOutcome(
+            UpgradePurchaseUseCase.Outcome outcome, ServerPlayer player) {
+        return switch (outcome) {
+            case PURCHASED -> UpgradeBuyRequestPayload.Result.OK;
+            case UNAVAILABLE -> {
+                player.displayClientMessage(
+                        Component.translatable("voidcore.msg.upgrade.unavailable"), true);
+                yield UpgradeBuyRequestPayload.Result.NOT_PURCHASABLE;
+            }
+            case STALE_GENERATION -> {
+                player.displayClientMessage(
+                        Component.translatable("voidcore.msg.upgrade.stale"), true);
+                yield UpgradeBuyRequestPayload.Result.STALE_GENERATION;
+            }
+            case NODE_NOT_FOUND -> {
+                player.displayClientMessage(
+                        Component.translatable("voidcore.msg.upgrade.locked"), false);
+                yield UpgradeBuyRequestPayload.Result.NODE_NOT_FOUND;
+            }
+            case NODE_DISABLED -> {
+                player.displayClientMessage(
+                        Component.translatable("voidcore.msg.upgrade.locked"), false);
+                yield UpgradeBuyRequestPayload.Result.NOT_PURCHASABLE;
+            }
+            case NO_AUTHORIZED_CORE -> UpgradeBuyRequestPayload.Result.INVALID;
+            // 核心已按具体原因向玩家反馈，网络层不重复发提示。
+            case REFUSED -> UpgradeBuyRequestPayload.Result.NOT_PURCHASABLE;
+        };
     }
 
     /**

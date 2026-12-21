@@ -1,10 +1,7 @@
 package dev.voidcore.wand;
 
 import dev.voidcore.VoidCore;
-import dev.voidcore.item.VoidWandItem;
 import dev.voidcore.logic.VoidSlashGesture.Aim;
-import java.util.ArrayList;
-import java.util.List;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -16,8 +13,14 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import org.jetbrains.annotations.Nullable;
 
+/**
+ * 手杖释放与斩击飞行网络载荷。
+ *
+ * <p>服务端释放入口只负责把 {@link Release} 的 nullable {@link Aim} 交给
+ * {@link VoidWandInteraction}；客户端飞行入口把波形交给
+ * {@link VoidSlashClientState}。网络类不再持有客户端波形列表，也不直接调用物品类。</p>
+ */
 public final class VoidSlashNetwork {
-    static final List<VoidSlashPath> CLIENT_WAVES = new ArrayList<>();
 
     private VoidSlashNetwork() {}
 
@@ -57,12 +60,10 @@ public final class VoidSlashNetwork {
     public static void registerPayloads(RegisterPayloadHandlersEvent event) {
         var registrar = event.registrar("1");
         registrar.playToServer(Release.TYPE, Release.CODEC,
-                (message, context) -> VoidWandItem.submit((ServerPlayer) context.player(), message));
+                (message, context) -> VoidWandInteraction.submit((ServerPlayer) context.player(), message.aim()));
         registrar.playToClient(Flight.TYPE, Flight.CODEC, (message, context) -> {
             Level level = context.player().level();
-            if (level.dimension() == message.dimension) {
-                CLIENT_WAVES.add(new VoidSlashPath(message.origin, message.aim, message.stop));
-            }
+            VoidSlashClientState.acceptFlight(message.dimension(), level, message.origin(), message.aim(), message.stop());
         });
     }
 
