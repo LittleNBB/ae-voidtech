@@ -22,6 +22,8 @@ import static org.junit.jupiter.api.Assertions.*;
 /** 真实核心与 requester 的显式级联取消夹具。 */
 class QueueCascadeRemovalBehaviorTest {
     @BeforeAll static void bootstrap() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(MinecraftTestFixtures.isAe2Present(),
+                "需要真实 AE2 运行时，请使用 stage3RealBehaviorTest 专项任务");
         MinecraftTestFixtures.ensureAe2Environment();
     }
 
@@ -108,6 +110,8 @@ class QueueCascadeRemovalBehaviorTest {
             var registry = core.craftTicketsForDiagnostics();
             UUID craft = UUID.randomUUID();
             boolean[] canceled = {false};
+            // 避免合成 lambda 方法签名捕获 AE2 Requester 实现，允许无 AE2 时发现测试。
+            Object callbackRequester = requester;
             ICraftingLink link = (ICraftingLink) Proxy.newProxyInstance(ICraftingLink.class.getClassLoader(),
                     new Class<?>[]{ICraftingLink.class}, (proxy, method, args) -> {
                         return switch (method.getName()) {
@@ -119,7 +123,7 @@ class QueueCascadeRemovalBehaviorTest {
                                 assertTrue(queue.playerRejected().containsAll(List.of("a", "b")));
                                 if (synchronous) {
                                     canceled[0] = true;
-                                    requester.jobStateChange((ICraftingLink) proxy);
+                                    ((CoreCraftingRequester) callbackRequester).jobStateChange((ICraftingLink) proxy);
                                 }
                                 yield null;
                             }

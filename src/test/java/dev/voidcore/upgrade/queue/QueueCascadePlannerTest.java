@@ -156,6 +156,7 @@ class QueueCascadePlannerTest {
         assertTrue(be.indexOf("rejectByPlayer") < be.indexOf("removeFromQueueByPlayer"));
         String handler = body("upgrade/net/QueueOpsHandler.java", "public static void handleCascadeRemove(");
         assertTrue(handler.indexOf("resolve(") < handler.indexOf("removeFromQueueCascadeByPlayer"));
+        assertTrue(body("command/VoidCoreCommands.java", "private static int removeFromQueueCascade(").contains("removeFromQueueCascadeByPlayer"));
         assertTrue(body("upgrade/net/QueueOpsHandler.java", "public static void handleRemove(").contains("removeFromQueueByPlayer"));
         assertTrue(body("command/VoidCoreCommands.java", "private static int removeFromQueue(").contains("removeFromQueueByPlayer"));
         assertTrue(body("client/UpgradeTreeScreen.java", "private void handleQueueHit(").contains("QueueCascadeRemoveRequestPayload"));

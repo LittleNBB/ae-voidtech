@@ -1,5 +1,7 @@
 package dev.voidcore.upgrade.queue;
 
+import dev.voidcore.structure.FormationState;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -45,6 +47,15 @@ class FakeQueueContext implements QueueContext {
 
     /** 全局暂停原因；默认 {@link PauseCause#NONE}（不暂停）。 */
     PauseCause globalPause = PauseCause.NONE;
+
+    /** 中央球体默认成型，专项测试可设置任意状态或 null。 */
+    FormationState structureState = FormationState.FORMED;
+
+    @Override
+    public FormationState autoCraftStructureState() {
+        callLog.add("autoCraftStructureState");
+        return structureState;
+    }
 
     /** 节点形态；未登记的 id 一律按 {@link NodeState#VALID}。 */
     final Map<String, NodeState> nodeStates = new LinkedHashMap<>();
@@ -194,7 +205,7 @@ class FakeQueueContext implements QueueContext {
     }
 
     // =====================================================================================
-    // QueueContext 的 11 个方法（只回答、无副作用；每次调用都记账）
+    // QueueContext 的全部方法（只回答、无副作用；每次调用都记账）
     // =====================================================================================
 
     @Override

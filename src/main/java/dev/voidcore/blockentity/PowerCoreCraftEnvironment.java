@@ -1,5 +1,7 @@
 package dev.voidcore.blockentity;
 
+import dev.voidcore.structure.FormationState;
+
 import java.util.UUID;
 
 import org.jetbrains.annotations.Nullable;
@@ -46,6 +48,11 @@ final class PowerCoreCraftEnvironment implements CraftEnvironment {
 
     PowerCoreCraftEnvironment(PowerCoreBlockEntity core) {
         this.core = core;
+    }
+
+    @Override
+    public FormationState autoCraftStructureState() {
+        return this.core.autoCraftStructureState();
     }
 
     @Override

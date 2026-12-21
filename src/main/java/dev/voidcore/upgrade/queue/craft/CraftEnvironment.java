@@ -1,5 +1,7 @@
 package dev.voidcore.upgrade.queue.craft;
 
+import dev.voidcore.structure.FormationState;
+
 import java.util.UUID;
 
 import org.jetbrains.annotations.Nullable;
@@ -38,6 +40,10 @@ import appeng.api.networking.security.IActionSource;
  * 真正需要被测的判定（{@link CraftSubmitGate}）刻意不依赖本接口。</p>
  */
 public interface CraftEnvironment {
+
+    /** 中央球体的当前缓存事实，只有 FORMED 允许缺料合成，缺失事实同样等待。 */
+    @Nullable
+    FormationState autoCraftStructureState();
 
     /** ME 网格；离线 / 未接通时为 {@code null}。 */
     @Nullable

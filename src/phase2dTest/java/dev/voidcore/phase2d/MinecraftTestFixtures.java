@@ -25,6 +25,7 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.TagKey;
@@ -65,6 +66,8 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.scores.Scoreboard;
 import net.minecraft.world.ticks.LevelTickAccess;
 import net.neoforged.neoforge.items.ItemStackHandler;
+import dev.voidcore.structure.FormationState;
+import dev.voidcore.structure.StructureCheck;
 import dev.voidcore.structure.StructureConstruction;
 
 /**
@@ -315,6 +318,19 @@ final class MinecraftTestFixtures {
 
     static Object construction(BlockEntity core) throws Exception {
         return powerCoreClass().getMethod("getStructureConstruction").invoke(core);
+    }
+
+    static StructureConstruction.Host constructionHost() {
+        return new StructureConstruction.Host() {
+            @Override public BlockPos corePos() { return new BlockPos(1, 2, 3); }
+            @Override public ServerLevel serverLevel() { return null; }
+            @Override public int eraRank() { return 1; }
+            @Override public appeng.api.storage.MEStorage onlineMeStorage() { return null; }
+            @Override public StructureCheck sphereFormation() {
+                return StructureCheck.of(FormationState.CHECKING);
+            }
+            @Override public Rotation sphereRotation() { return Rotation.NONE; }
+        };
     }
 
     static Object craftTickets(BlockEntity core) throws Exception {

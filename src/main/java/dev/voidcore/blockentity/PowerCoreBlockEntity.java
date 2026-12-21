@@ -769,7 +769,22 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 它们都吃 this（连接要读槽、引擎要读结构），而内联初始化跑在构造器体之前，
         // 那时槽与升级等级这些字段还是 null。
         this.quantumLink = new CoreQuantumLink(this);
-        this.construction = new StructureConstruction(this);
+        this.construction = new StructureConstruction(new StructureConstruction.Host() {
+            @Override public BlockPos corePos() { return PowerCoreBlockEntity.this.worldPosition; }
+            @Override public net.minecraft.server.level.ServerLevel serverLevel() {
+                return PowerCoreBlockEntity.this.level instanceof net.minecraft.server.level.ServerLevel serverLevel
+                        && !PowerCoreBlockEntity.this.isRemoved() ? serverLevel : null;
+            }
+            @Override public int eraRank() { return PowerCoreBlockEntity.this.currentEraRank(); }
+            @Override public appeng.api.storage.MEStorage onlineMeStorage() {
+                PowerCoreBlockEntity core = PowerCoreBlockEntity.this;
+                if (core.isRemoved() || !core.isOnline()) return null;
+                appeng.api.networking.IGrid grid = core.getMainNode().getGrid();
+                return grid == null ? null : grid.getStorageService().getInventory();
+            }
+            @Override public StructureCheck sphereFormation() { return PowerCoreBlockEntity.this.getSphereFormation(); }
+            @Override public Rotation sphereRotation() { return PowerCoreBlockEntity.this.getSphereRotation(); }
+        });
 
         this.inputHandler = new ItemStackHandler(1) {
             /**
@@ -1453,6 +1468,12 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      */
     public StructureCheck getSphereFormation() {
         return this.sphereCheck;
+    }
+
+    /** 缺料合成只读取中央球体缓存，尚无有效事实时等待检测。 */
+    public FormationState autoCraftStructureState() {
+        StructureCheck check = getSphereFormation();
+        return check == null || check.state() == null ? FormationState.CHECKING : check.state();
     }
 
     public long getVoidApertureOpenedAt() {
@@ -2281,6 +2302,9 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 因此每 tick 调用的代价可控，且不会重复产生物品。
         this.craftingRequester.flushIngestBuffer();
 
+        // 先刷新结构缓存，沿用既有扫描排期，供本 tick 合成和队列读取。
+        tickStructure();
+
         // ---- 阶段 3：推进进行中的合成计算 ----
         //
         // 【为什么每 tick 都要调，而不是只在 20 tick 的心跳里】
@@ -2332,17 +2356,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             syncQueueIfChanged(false);
         }
 
-        // ---- 多方块结构状态：必须在**收集层之前**刷新 ----
-        //
-        // 位置是硬约束，不是因为「顺手放这儿」：
-        //   ① 结构状态是模块因子的唯一输入，若在 ctx 之后才刷新，本 tick 的结算
-        //      用的是上一 tick 的结构结论（成型了却这一 tick 不生效，观感像卡顿）；
-        //   ② 失载检测也在这里，它必须在任何「按成型状态发加成」的动作之前跑完 ——
-        //      见 tickStructure 的注释（否则会有白嫖窗口）。
-        //
-        // 本方法内部自己节流（每核心每 20 tick 一次完整扫描），每 tick 的额外代价
-        // 只在「已成型」时做两次区块票据查询。
-        tickStructure();
+        // 结构缓存已在合成复核与队列心跳前刷新。
         updateVoidAperture();
 
         // ---- 量子纠缠奇点：与外部 ME 网络的真实连接 ----

@@ -458,6 +458,7 @@ public final class QueuePanel {
             // 缺口找得到、样板也在，唯一缺的是一台空闲 CPU（见 QueueStatus#WAITING_CPU）。
             // 说成「合成中」会让玩家以为已经下单了 —— 那是两句完全不同的事实。
             case "WAITING_CPU" -> "等 CPU";
+            case "WAITING_STRUCTURE" -> "等结构";
             case "CRAFTING" -> "合成中";
             case "CANCEL_REQUESTED" -> "取消中";
             case "UNREACHABLE" -> "不可达";
@@ -483,6 +484,7 @@ public final class QueuePanel {
             case "CRAFTING" -> VoidPalette.HIGHLIGHT;   // 在跑
             case "WAITING_CPU" -> VoidPalette.HIGHLIGHT; // 已排到，只差一台空闲 CPU
             case "BLOCKED_MATERIALS" -> VoidPalette.SLOT;
+            case "WAITING_STRUCTURE" -> VoidPalette.SHADOW;
             case "WAITING_PREREQUISITE" -> VoidPalette.SHADOW;
             case "CANCEL_REQUESTED" -> VoidPalette.SHADOW;
             case "BLOCKED_RECIPE" -> VoidPalette.DISABLED;
@@ -500,6 +502,9 @@ public final class QueuePanel {
             return item.reasonText() == null ? "" : item.reasonText();
         }
         StringBuilder sb = new StringBuilder();
+        if ("WAITING_STRUCTURE".equals(item.status()) && item.reasonText() != null) {
+            sb.append(item.reasonText()).append("，缺材料 ");
+        }
         for (int i = 0; i < item.gaps().size(); i++) {
             if (i > 0) {
                 sb.append("，");

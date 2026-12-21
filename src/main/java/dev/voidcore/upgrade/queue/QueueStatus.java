@@ -175,7 +175,7 @@ public enum QueueStatus {
     UNREACHABLE,
 
     /**
-     * 整队暂停：核心结构没成形 / ME 网络断开 / 数据包快照还没加载。
+     * 整队暂停：ME 网络或付款主体不可用 / 数据包快照还没加载。
      *
      * <p>本状态<b>只可能因为全局暂停</b>而产生，且一定作用于<b>全部</b>队列项（不是某些项）。
      * 它是 {@link QueuePlanner} 第①步的唯一产物。</p>
@@ -184,5 +184,8 @@ public enum QueueStatus {
      * 具体是哪种原因由 {@link QueueBlockReason.GlobalPause#cause()} 给出，
      * 而「网络断开」与「快照没加载完」必须分开显示（见 {@link PauseCause}）。</p>
      */
-    PAUSED_GLOBAL
+    PAUSED_GLOBAL,
+
+    /** 缺料且中央球体尚未成型，保留缺口并等待下一轮重新求值。 */
+    WAITING_STRUCTURE
 }

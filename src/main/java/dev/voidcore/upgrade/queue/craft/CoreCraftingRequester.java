@@ -1,5 +1,7 @@
 package dev.voidcore.upgrade.queue.craft;
 
+import dev.voidcore.structure.FormationState;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -906,6 +908,11 @@ public final class CoreCraftingRequester implements ICraftingRequester {
                     + " tick）：" + retryThrottle.describe(request.nowTick()));
         }
 
+        // 中央球体等待保持计算槽空闲，并保留既有退避记录。
+        if (env.autoCraftStructureState() != FormationState.FORMED) {
+            return new SubmitOutcome.Deferred("中央球体等待成型");
+        }
+
         // ---- ③ 网格与服务 ----
         IGrid grid = env.grid();
         if (grid == null) {
@@ -1116,6 +1123,13 @@ public final class CoreCraftingRequester implements ICraftingRequester {
      * 有一个明确的边界，而 {@link #tickCrafting} 只负责「什么时候调用它」。</p>
      */
     private boolean submitCalculatedPlan(CraftCalculationSlot.Attempt attempt, ICraftingPlan plan) {
+        // 完成计划遇到结构等待即作废，只释放本次 token，失败与成功记录保持原值。
+        if (env.autoCraftStructureState() != FormationState.FORMED) {
+            calculationSlot.release(attempt.token());
+            VoidCore.LOGGER.debug("[voidcore] 中央球体等待成型，丢弃本次完成计划：{}", attempt.describe());
+            return true;
+        }
+
         // ---- 采集复核所需的全部事实 ----
         IGrid grid = env.grid();
         GenericStack output = safeFinalOutput(plan);

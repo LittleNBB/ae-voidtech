@@ -1,5 +1,7 @@
 package dev.voidcore.upgrade.queue;
 
+import dev.voidcore.structure.FormationState;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -159,6 +161,12 @@ public final class CoreQueueContext implements QueueContext {
     // =====================================================================================
     // ② 节点形态
     // =====================================================================================
+
+    /** 缺料路径读取中央球体事实，全局暂停由快照、网络与付款主体决定。 */
+    @Override
+    public FormationState autoCraftStructureState() {
+        return this.core.autoCraftStructureState();
+    }
 
     @Override
     public NodeState nodeStateOf(String nodeId) {
