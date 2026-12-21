@@ -12,7 +12,6 @@ import java.util.Set;
 import org.jetbrains.annotations.Nullable;
 
 import dev.voidcore.VoidCore;
-import dev.voidcore.VoidCoreConfig;
 import dev.voidcore.blockentity.MatterInputConfiguration;
 import dev.voidcore.logic.CrystalReturn;
 import dev.voidcore.menu.CoreStatus;
@@ -989,6 +988,9 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
         int generation = ClientTreeState.snapshot().generation();
         switch (hit.kind()) {
             case TOGGLE -> this.queuePanel.setExpanded(!this.queuePanel.expanded());
+            case CASCADE_REMOVE -> PacketDistributor.sendToServer(
+                    new dev.voidcore.upgrade.net.QueueCascadeRemoveRequestPayload(
+                            generation, toResourceLocation(hit.nodeId())));
             case REMOVE -> PacketDistributor.sendToServer(
                     new QueueRemoveRequestPayload(generation, toResourceLocation(hit.nodeId())));
             case RESUME -> PacketDistributor.sendToServer(new QueueAutoResumeRequestPayload(generation));
@@ -1054,7 +1056,8 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
     }
 
     private NodeState stateOf(UpgradeNode node) {
-        return TreeNodeState.stateOf(node, this::levelOfSlotOf, approximateEra());
+        return TreeNodeState.stateOf(node, this::levelOfSlotOf, approximateEra(),
+                this.menu.getCoreStatus().eraThreeContactAdmitted());
     }
 
     /**
@@ -1295,7 +1298,8 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
                     NodeView view = selectedNode();
                     UpgradeNode node = view == null ? null : view.node();
                     UpgradeNodeDetails.Detail details = node == null ? null
-                            : UpgradeNodeDetails.describe(node, approximateEra(), this::levelOfSlotOf, this::nodeById);
+                            : UpgradeNodeDetails.describe(node, approximateEra(), this::levelOfSlotOf, this::nodeById,
+                                    this.menu.getCoreStatus().eraThreeContactAdmitted());
                     int inspectorLeft = sideInspector() ? viewRight() + VIEW_PAD : left;
                     this.inspector.render(g, this.font, inspectorLeft, top, bodyRight(), bottom,
                             compactInspector(), node != null && roomForActions(),
@@ -1319,7 +1323,7 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
                 FormationState.fromId(status.ring().stateId()) == FormationState.FORMED,
                 CoreStatusPanel.weavingRingActive(status),
                 CrystalReturn.weavingBonusRatio(status.weavingInvested(), status.weavingTarget(),
-                        VoidCoreConfig.weavingContactBonus()));
+                        status.weavingContactBonus()));
         return UpgradeEffectPreview.compare(node, factor, this.appliedNodes, this::levelOfSlotOf, modules);
     }
 
@@ -1645,6 +1649,17 @@ public class UpgradeTreeScreen extends AbstractContainerScreen<UpgradeTreeMenu> 
     }
 
     private void renderTreeTooltip(GuiGraphics g, int mouseX, int mouseY) {
+        if (drawerInteractive() && queueDrawerHeight() > 0) {
+            var hit = this.queuePanel.hitAt(mouseX, mouseY, this.leftPos, queueTop(),
+                    this.imageWidth, queueDrawerHeight(), ClientQueueState.snapshot().items());
+            if (hit != null && (hit.kind() == QueuePanel.Hit.Kind.REMOVE
+                    || hit.kind() == QueuePanel.Hit.Kind.CASCADE_REMOVE)) {
+                String key = hit.kind() == QueuePanel.Hit.Kind.REMOVE
+                        ? "gui.voidcore.queue.remove_hint" : "gui.voidcore.queue.cascade_remove_hint";
+                g.renderComponentTooltip(this.font, List.of(Component.translatable(key)), mouseX, mouseY);
+                return;
+            }
+        }
         if (!treeVisible()) {
             return;
         }

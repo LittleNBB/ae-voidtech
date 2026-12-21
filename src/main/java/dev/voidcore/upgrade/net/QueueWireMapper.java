@@ -161,6 +161,8 @@ public final class QueueWireMapper {
             case QueueBlockReason.QuarantinedNode n -> "节点被隔离";
             case QueueBlockReason.DisabledNode n -> "节点被禁用";
             case QueueBlockReason.WaitingPrerequisite p -> "等前置 " + p.nodeId();
+            case QueueBlockReason.ActualContactTooLow c ->
+                    "实际联系度未达 100%（时代三入口 " + c.nodeId() + " 需达到 100% 联系度）";
             case QueueBlockReason.MissingMatterPort m ->
                     "缺物质转化端口（在物质转化环的衬板位安装端口后再研究 " + m.nodeId() + "）";
             case QueueBlockReason.UnreachableNotCondition n -> "被排除条件挡死";

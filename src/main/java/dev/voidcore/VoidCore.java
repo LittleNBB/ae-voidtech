@@ -89,9 +89,13 @@ public final class VoidCore {
         // 同步的「发送时机」全部收敛在 UpgradeTreeSyncSender 里，这里只做挂载：
         // 玩家登录 → 发当前已发布快照；发布成功 → 由 publish 内部广播。
         NeoForge.EVENT_BUS.addListener(UpgradeTreeSyncSender::onPlayerJoin);
+        UpgradeTreeHolder.setPostPublishBroadcastHook(UpgradeTreeSyncSender::broadcastAfterPublish);
 
-        // COMMON 配置 -> run/config/voidcore-common.toml（键表见 PLAN §5.3）。
-        modContainer.registerConfig(ModConfig.Type.COMMON, VoidCoreConfig.SPEC);
+        // SERVER 配置使用世界与服务器作用域。
+        modEventBus.addListener(VoidCoreServerConfig::onLoading);
+        modEventBus.addListener(VoidCoreServerConfig::onReloading);
+        modEventBus.addListener(VoidCoreServerConfig::onUnloading);
+        modContainer.registerConfig(ModConfig.Type.SERVER, VoidCoreServerConfig.SPEC);
 
         // S3（PLAN §6.1B 的关键约束）：必须给 POWER_CORE 方块注入 BE 类型 + 服务端 ticker。
         // AEBaseEntityBlock#newBlockEntity 的实现是 blockEntityType.create(pos, state)，
@@ -118,23 +122,7 @@ public final class VoidCore {
         // 头盔的 ME 无线链接能力：必须在物品注册解析完成之后（common setup）才能取到物品实例。
         modEventBus.addListener((FMLCommonSetupEvent event) -> VoidArmorWirelessLink.register());
 
-        // 配置自检（M2-001-D）：commonSetup 时 COMMON 配置已加载，可以安全读值。
-        // 只做诊断、不修改玩家配置 —— 但把"升级其实没生效"这种静默失效变成日志可见。
-        modEventBus.addListener((FMLCommonSetupEvent event) -> {
-            double perLevel = VoidCoreConfig.bandwidthPerLevel();
-            double base = VoidCoreConfig.bandwidthBase();
-            // 吞吐在 BE 里是 (int) Math.floor(bandwidth)，所以带宽增量 < 1 时升级会被取整吃掉。
-            if (perLevel > 0.0D && perLevel < 1.0D) {
-                LOGGER.warn("[voidcore] feeding.bandwidthPerLevel = {} (< 1) — the core floors bandwidth "
-                        + "to an integer, so each bandwidth upgrade will NOT raise throughput. "
-                        + "This usually means an old voidcore-common.toml predates the item-per-tick model; "
-                        + "delete the file or set bandwidthPerLevel to 1.0 or higher.", perLevel);
-            }
-            if (base > 0.0D && base < 1.0D) {
-                LOGGER.warn("[voidcore] feeding.bandwidthBase = {} (< 1) — floor() makes it 0 items/tick, "
-                        + "so the core will never consume anything. Set it to 1.0 or higher.", base);
-            }
-        });
+        // SERVER 配置由加载、重载及卸载事件发布完整快照。
 
         // S2 虚空核心合成监听：GenesisHandler 用 @EventBusSubscriber 自动挂到游戏总线，这里无需注册。
 

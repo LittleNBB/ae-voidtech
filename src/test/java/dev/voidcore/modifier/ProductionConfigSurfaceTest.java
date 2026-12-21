@@ -11,6 +11,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import dev.voidcore.ServerConfigSchema;
 import dev.voidcore.VoidCoreConfig;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -43,11 +44,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p><b>能</b>：</p>
  * <ol>
  *   <li>{@code Params} 的字段集合恰好是这 20 个，且分类不漂移（§1）；</li>
- *   <li>联系度侧 8 个因子的<b>注册默认值与范围</b>与生产读的配置/硬编码值<b>逐位相同</b>（§2）——
+ *   <li>联系度侧因子的<b>注册默认值与范围</b>与生产读的配置/硬编码值一致（§2），
+ *       {@code contact.decay_ticks} 为 0 起始的 ADD 增量并与配置基线按生产语义合并 ——
  *       这正是「将来把 {@code ModifierCollector.collect} 从 {@code params.*} 改成
  *       {@code merged.get(...)} 时行为完全不变」的可执行证据；</li>
  *   <li>吞吐三维的默认组合在因子路径下仍然是 {@code Q_batch=20 / I=20 / Q_tick=1}（§3）；</li>
- *   <li>输出六因子的默认值在因子路径下仍然给出 {@code C=0 → 1 AE/t}、{@code C=1 → 257 AE/t}（§4）。</li>
+ *   <li>输出六因子的默认值在因子路径下仍然给出 {@code C=0 → 1 AE/t}、{@code C=1 → 36865 AE/t}（§4）。</li>
  * </ol>
  * <p><b>不能</b>：证明「生产路径没读某个字段」。生产入口
  * {@code ModifierCollector.collect} 的签名带 {@code UpgradeLevels}，那是 MC 类型
@@ -123,6 +125,14 @@ class ProductionConfigSurfaceTest {
             "weavingFullProgressCost",
             "weavingContactBonus");
 
+    /**
+     * 由 SERVER 快照直接提供给非公式读者的 2 个字段（旧 {@code PORTAL_MAX_DISTANCE} /
+     * {@code DEBUG_LOG_ENERGY_PER_SECOND} 直接 Spec 读者迁移进完整 Params 快照）。
+     */
+    private static final Set<String> SERVER_DIRECT_FIELDS = Set.of(
+            "portalMaxDistance",
+            "debugLogEnergyPerSecond");
+
     /** 取某类的 public 非静态字段名（保持声明顺序，便于失败时读）。 */
     private static Set<String> publicFields(Class<?> type) {
         return Arrays.stream(type.getFields())
@@ -159,12 +169,13 @@ class ProductionConfigSurfaceTest {
             expected.addAll(LIVE_FIELDS);
             expected.addAll(DEAD_FIELDS);
             expected.addAll(SIDECAR_FIELDS);
+            expected.addAll(SERVER_DIRECT_FIELDS);
 
             assertEquals(expected, actual,
                     "VoidCoreConfig.Params 的字段集合变了。请回来做一个决定："
                             + "新字段是「进入生产计算」还是「僵尸」？"
-                            + "然后同步 LIVE_FIELDS / DEAD_FIELDS / SIDECAR_FIELDS 与 "
-                            + "docs/research/FACTOR_CONFIGURABILITY_AUDIT.md §1.2 的三张表。"
+                            + "然后同步 LIVE_FIELDS / DEAD_FIELDS / SIDECAR_FIELDS / "
+                            + "SERVER_DIRECT_FIELDS 与迁移说明。"
                             + "实际字段：" + actual);
         }
 
@@ -184,6 +195,12 @@ class ProductionConfigSurfaceTest {
             Set<String> deadAndSidecar = new LinkedHashSet<>(DEAD_FIELDS);
             deadAndSidecar.retainAll(SIDECAR_FIELDS);
             assertTrue(deadAndSidecar.isEmpty(), "同时是「死」与「旁路」：" + deadAndSidecar);
+
+            for (Set<String> other : List.of(LIVE_FIELDS, DEAD_FIELDS, SIDECAR_FIELDS)) {
+                Set<String> overlap = new LinkedHashSet<>(SERVER_DIRECT_FIELDS);
+                overlap.retainAll(other);
+                assertTrue(overlap.isEmpty(), "SERVER 直接字段与其它分类重叠：" + overlap);
+            }
         }
 
         @Test
@@ -222,7 +239,7 @@ class ProductionConfigSurfaceTest {
     // =====================================================================================
 
     @Nested
-    @DisplayName("2. 联系度侧：FactorRegistry 的注册值 == 生产路径实际读的值（逐位）")
+    @DisplayName("2. 联系度侧：FactorRegistry 的注册值 == 生产路径实际读的值（decay_ticks 为配置基线 + 节点 ADD 贡献）")
     class ContactSideParity {
 
         /**
@@ -288,7 +305,7 @@ class ProductionConfigSurfaceTest {
         }
 
         @Test
-        @DisplayName("★ 追随三参数：注册默认值 == 配置默认值（rise_min / rise_ticks / decay_ticks）")
+        @DisplayName("★ 追随参数：rise_min/rise_ticks 注册默认值 == 配置默认值；decay_ticks 为 0 起始的节点 ADD 增量")
         void contactFollowFactorsMatchConfig() {
             VoidCoreConfig.Params p = new VoidCoreConfig.Params();
 
@@ -296,8 +313,51 @@ class ProductionConfigSurfaceTest {
                     "生产读 params.contactRiseMinPerTick");
             assertSameDefault(FactorRegistry.CONTACT_RISE_TICKS, p.contactRiseTicksMax,
                     "生产读 params.contactRiseTicksMax");
-            assertSameDefault(FactorRegistry.CONTACT_DECAY_TICKS, p.contactDecayTicks,
-                    "生产读 params.contactDecayTicks");
+
+            // contact.decay_ticks 是节点贡献的 ADD 增量，不是配置基线本身：
+            // 生产在 ModifierCollector.contactDecayTicksOf 里把配置基线与因子贡献相加。
+            assertSameDefault(FactorRegistry.CONTACT_DECAY_TICKS, 0.0D,
+                    "节点对基础下降时长的累加量，默认 0；配置基线由 params.contactDecayTicks 单独提供");
+            assertEquals(0, Double.compare(ServerConfigSchema.CONTACT_DECAY_TICKS.defaultValue(), p.contactDecayTicks),
+                    "配置基线 contact.decayTicks 必须来自 ServerConfigSchema 的默认值");
+            assertEquals(20_000, p.contactDecayTicks,
+                    "当前配置基线默认值 20000 tick（POWER_CALCULATION_MODEL / ServerConfigSchema）");
+        }
+
+        @Test
+        @DisplayName("★ contact.decay_ticks：配置基线与节点 ADD 贡献按生产语义合并（含上下界夹取）")
+        void contactDecayCombinesConfiguredBaseWithAddedFactor() {
+            int configuredBase = ServerConfigSchema.CONTACT_DECAY_TICKS.defaultValue();
+            assertEquals(20_000, configuredBase, "前提：配置基线默认 20000 tick");
+
+            FactorMerger.Result noContribution = ModifierCollector.merge(List.of(), false);
+            assertEquals(configuredBase, productionContactDecayTicks(noContribution, configuredBase),
+                    "没有节点贡献时组合结果就是配置基线 20000");
+
+            FactorMerger.Result withNode = ModifierCollector.merge(List.of(
+                    new FactorContribution(FactorRegistry.CONTACT_DECAY_TICKS,
+                            MergeRule.ADD, 4_000.0D, "test:decay_boost")), false);
+            assertTrue(withNode.errors().isEmpty(), "合法 ADD 贡献不应产生合并错误，实际 " + withNode.errors());
+            assertEquals(configuredBase + 4_000, productionContactDecayTicks(withNode, configuredBase),
+                    "组合语义：20000 基线 + 4000 节点 ADD = 24000");
+
+            assertEquals(200, productionContactDecayTicks(noContribution, 1),
+                    "组合结果下界夹到 200 tick（即使配置基线低于下界）");
+            assertEquals(200_000, productionContactDecayTicks(withNode, 199_999),
+                    "组合结果上界夹到 200000 tick（199999 + 4000）");
+        }
+
+        /**
+         * 按生产组合语义合并配置基线与 {@code contact.decay_ticks} 节点 ADD 贡献。
+         *
+         * <p>对应 {@code ModifierCollector.contactDecayTicksOf}（私有方法，参数/返回值均为纯值）：
+         * {@code max(200, configuredBase + merged.get(CONTACT_DECAY_TICKS))}，再四舍五入并夹到
+         * {@code <= 200000}。这里与 §4 的 {@code mirrorCollect} 一样采用镜像，不引入 MC 类型。</p>
+         */
+        private static int productionContactDecayTicks(FactorMerger.Result merged, int configuredBase) {
+            double totalTicks = Math.max(200.0D,
+                    configuredBase + merged.get(FactorRegistry.CONTACT_DECAY_TICKS));
+            return (int) Math.min(200000.0D, Math.round(totalTicks));
         }
 
         @Test
@@ -309,7 +369,15 @@ class ProductionConfigSurfaceTest {
             assertSameRange(FactorRegistry.CONTACT_CAP_LIMIT, 0.0D, 1.0D, "contact.contactMax");
             assertSameRange(FactorRegistry.CONTACT_RISE_MIN, 1.0E-6D, 1.0D, "contact.riseMinPerTick");
             assertSameRange(FactorRegistry.CONTACT_RISE_TICKS, 1.0D, 20000.0D, "contact.riseTicksMax");
-            assertSameRange(FactorRegistry.CONTACT_DECAY_TICKS, 200.0D, 200000.0D, "contact.decayTicks");
+
+            // contact.decay_ticks 只承载节点 ADD 增量，范围 [0, 180000]；
+            // 配置基线 contact.decayTicks 的 [200, 200000] 由 ServerConfigSchema 单独守护。
+            assertSameRange(FactorRegistry.CONTACT_DECAY_TICKS, 0.0D, 180000.0D,
+                    "contact.decay_ticks ADD 增量因子（FACTOR_SPEC）");
+            assertEquals(0, Double.compare(ServerConfigSchema.CONTACT_DECAY_TICKS.min(), 200.0D),
+                    "配置基线 contact.decayTicks 下界应为 200 tick");
+            assertEquals(0, Double.compare(ServerConfigSchema.CONTACT_DECAY_TICKS.max(), 200000.0D),
+                    "配置基线 contact.decayTicks 上界应为 200000 tick");
 
             // cap_base / cap_bonus 没有对应配置项（生产是硬编码），只能断言硬编码值在自己的范围内。
             FactorDef capBase = FactorRegistry.get(FactorRegistry.CONTACT_CAP_BASE);
@@ -485,10 +553,10 @@ class ProductionConfigSurfaceTest {
         }
 
         @Test
-        @DisplayName("★ C=1 → 257 AE/t（POWER_CALCULATION_MODEL §6.1 黄金值）")
+        @DisplayName("★ C=1 → 36865 AE/t（POWER_CALCULATION_MODEL §6.1 黄金值）")
         void contactOneGivesGoldenValue() {
-            assertEquals(257.0D, mirrorCollect(1.0D).aePerTick(1.0D), 1.0E-9D,
-                    "1 + 256·F(1,k)·1·1·1 = 257。F(1,k)=1 对任意 k 恒成立，"
+            assertEquals(36865.0D, mirrorCollect(1.0D).aePerTick(1.0D), 1.0E-9D,
+                    "1 + 36864·F(1,k)·1·1·1 = 36865。F(1,k)=1 对任意 k 恒成立，"
                             + "所以这条同时验证了曲线在满值时归一");
         }
 
@@ -498,7 +566,7 @@ class ProductionConfigSurfaceTest {
             FactorMerger.Result merged = ModifierCollector.merge(List.of(), false);
 
             assertEquals(1.0D, merged.get(FactorRegistry.OUTPUT_BASE_AE), 0.0D, "P_base");
-            assertEquals(256.0D, merged.get(FactorRegistry.OUTPUT_MAX_VOID_ENERGY), 0.0D, "V_max");
+            assertEquals(36864.0D, merged.get(FactorRegistry.OUTPUT_MAX_VOID_ENERGY), 0.0D, "V_max");
             assertEquals(0.0D, merged.get(FactorRegistry.OUTPUT_CONTACT_BONUS), 0.0D, "B_C");
             assertEquals(0.0D, merged.get(FactorRegistry.OUTPUT_MULTIPLIER_BONUS), 0.0D, "B_o");
             assertEquals(1.0D, merged.get(FactorRegistry.OUTPUT_EFFICIENCY), 0.0D, "η");
@@ -506,7 +574,7 @@ class ProductionConfigSurfaceTest {
         }
 
         @Test
-        @DisplayName("★ 僵尸输出字段不参与：改 maxAePerTick 不改变因子路径的 V_max")
+        @DisplayName("★ [legacy 对照] 僵尸输出字段不参与：改 maxAePerTick 不改变因子路径的 V_max")
         void deadOutputFieldsDoNotAffectFactorPath() {
             FactorMerger.Result defaults = ModifierCollector.merge(List.of(), false);
             double vMaxAbsent = defaults.get(FactorRegistry.OUTPUT_MAX_VOID_ENERGY);
@@ -541,13 +609,17 @@ class ProductionConfigSurfaceTest {
     class SidecarFields {
 
         @Test
-        @DisplayName("fePerAe / feBufferCapacity 有独立的具名 getter（不经 Params）")
-        void sidecarFieldsHaveNamedGetters() {
-            // 这两个 getter 必须存在且为静态 —— 它们是 FE 出口的唯一读取入口。
-            // 用反射而不是调用：调用会触发 ModConfigSpec 的 get()，那需要配置已加载。
-            assertNotNull(getStaticMethod("fePerAe"), "VoidCoreConfig.fePerAe() 必须存在");
-            assertNotNull(getStaticMethod("feBufferCapacity"), "VoidCoreConfig.feBufferCapacity() 必须存在");
-            assertNotNull(getStaticMethod("linkMaxDistance"), "VoidCoreConfig.linkMaxDistance() 必须存在");
+        @DisplayName("SERVER 字段统一从已发布的完整 Params 快照读取（无逐键 Spec getter）")
+        void sidecarFieldsAreReadFromPublishedSnapshot() {
+            // 生产读者不再直接碰 ModConfigSpec：统一调用 currentParams() 取完整纯值快照。
+            assertNotNull(getStaticMethod("currentParams"),
+                    "VoidCoreConfig.currentParams() 必须存在（服务器线程发布后的生产读者入口）");
+            assertNotNull(getStaticMethod("hasPublishedParams"),
+                    "VoidCoreConfig.hasPublishedParams() 必须存在");
+            assertNull(getStaticMethod("fePerAe"),
+                    "旧逐键 getter 已迁移到 Params 快照字段，不应再保留第二读取入口");
+            assertNull(getStaticMethod("weavingContactBonus"),
+                    "客户端预览必须走 CoreStatus 同步值，不能保留本地配置读取入口");
         }
 
         @Test
@@ -567,13 +639,13 @@ class ProductionConfigSurfaceTest {
         }
 
         @Test
-        @DisplayName("bandwidthBase / bandwidthPerLevel 仍有具名 getter（VoidCore 的警告依赖它们）")
-        void deadBandwidthGettersStillExist() {
-            // VoidCore.java:100-110 在启动时读这两个值打「<1 会取整成 0」的警告。
-            // 它们在生产计算里是死的，但在启动诊断里是活的 —— 所以不能当「无引用的死代码」删掉。
-            assertNotNull(getStaticMethod("bandwidthBase"), "VoidCoreConfig.bandwidthBase() 必须存在");
-            assertNotNull(getStaticMethod("bandwidthPerLevel"),
-                    "VoidCoreConfig.bandwidthPerLevel() 必须存在");
+        @DisplayName("旧 feeding.bandwidth* 具名 getter 已随退役键移除（启动警告不再读取它们）")
+        void retiredBandwidthGettersAreGone() {
+            // 这两个旧 COMMON 键退出规格后，commonSetup 的两条 <1 警告也一并移除。
+            assertNull(getStaticMethod("bandwidthBase"),
+                    "feeding.bandwidthBase 已退役，不应再暴露读取入口");
+            assertNull(getStaticMethod("bandwidthPerLevel"),
+                    "feeding.bandwidthPerLevel 已退役，不应再暴露读取入口");
         }
 
         /** 取本类某个 public static 无参方法；不存在返回 {@code null}。 */

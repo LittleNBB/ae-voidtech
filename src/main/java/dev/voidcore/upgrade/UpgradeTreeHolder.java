@@ -62,12 +62,34 @@ public final class UpgradeTreeHolder {
     private static final Object PUBLISH_LOCK = new Object();
 
     /**
+     * 发布成功后的广播 hook。由组合入口在启动时注入，使本类不再直接依赖网络层。
+     *
+     * <p>{@code null} 表示尚未注入（例如纯单测）：发布本身照常完成，只是不广播。</p>
+     */
+    @Nullable
+    private static volatile Runnable postPublishBroadcastHook;
+
+    /**
+     * 注入「发布成功后广播」的窄 hook（只此一个动作，不是通用事件框架）。
+     *
+     * @param hook 广播动作；{@code null} 表示清除
+     */
+    public static void setPostPublishBroadcastHook(@Nullable Runnable hook) {
+        postPublishBroadcastHook = hook;
+    }
+
+    /**
      * 发布一份**已校验**的快照，返回是否真的替换了。
      *
      * <p>调用点只有 {@link UpgradeNodeLoader#apply}，且那时已确认校验通过。</p>
      *
+     * <p><b>已有有效树时的整次拒发</b>（所有者裁决）：只要当前存在已发布的有效快照，
+     * 候选快照上的任何校验错误或隔离节点都会拒绝本次发布，保留当前快照实例与 generation
+     * 不变。首次加载（没有有效快照）继续沿用原有的 fatalErrors 判定，不在本方法内改变
+     * 首次加载行为。</p>
+     *
      * @param candidate 候选快照（不可变）
-     * @return {@code true} 表示已替换；{@code false} 表示候选被拒（校验未过）
+     * @return {@code true} 表示已替换；{@code false} 表示候选被拒
      */
     public static boolean publish(UpgradeTreeSnapshot candidate) {
         if (candidate == null) {
@@ -75,27 +97,37 @@ public final class UpgradeTreeHolder {
             return false;
         }
 
-        // 关键：**被隔离节点自身产生的错误不算致命**。
-        //
-        // 隔离的意义就是「把这个坏节点摘出去，让其余节点继续工作」
-        // （docs/design/PREREQUISITE_MODEL.md §7.2）。如果隔离开了却还因为它的错误拒绝发布，
-        // 那隔离就毫无意义 —— 一个第三方脏节点照样会拖垮整棵树。
-        //
-        // 所以这里只统计「不属于任何被隔离节点」的错误：
-        // 那些错误来自仍然留在有效树里的节点，才是真正的致命问题（例如内置节点坏了）。
-        List<UpgradeTreeValidator.Issue> fatal = candidate.errors().stream()
-                .filter(issue -> !candidate.quarantined().containsKey(issue.nodeId()))
-                .toList();
+        UpgradeTreeSnapshot existing = CURRENT.get();
+        boolean previousValid = isValidTree(existing);
+        boolean candidateHasErrors = !candidate.ok() || !candidate.quarantined().isEmpty();
+
+        // 已有有效快照时，候选的任何校验错误或隔离都让整次重载失败：
+        // 保留旧快照与 generation，绝不递增代数。
+        if (previousValid && candidateHasErrors) {
+            VoidCore.LOGGER.error("[voidcore] 升级树重载被拒绝：候选存在 {} 个校验错误 / {} 个隔离节点，"
+                            + "保留现有快照 generation {}（不递增）。",
+                    candidate.errors().size(), candidate.quarantined().size(),
+                    existing.generation());
+            logCandidateDiagnostics(candidate);
+            return false;
+        }
+
+        // 判据由 UpgradeTreeSnapshot 统一提供（isAvailable 共用同一条规则）：
+        // 只有「不属于任何被隔离节点」的错误才是真正的致命问题（例如内置节点坏了）。
+        // 保留给首次加载（尚无有效快照）与直接调用方使用。
+        List<UpgradeTreeValidator.Issue> fatal = candidate.fatalErrors();
 
         if (!fatal.isEmpty()) {
             VoidCore.LOGGER.error("[voidcore] 升级树校验未通过（{} 个致命错误，另有 {} 个已隔离）"
                             + "，保留上一份有效快照。旧快照{}存在。",
                     fatal.size(),
                     candidate.errors().size() - fatal.size(),
-                    current() == null ? "不" : "");
+                    existing == null ? "不" : "");
             for (UpgradeTreeValidator.Issue issue : fatal) {
                 VoidCore.LOGGER.error("[voidcore]   [{}] {}", issue.code(), issue.message());
             }
+            // 被隔离节点的错误与隔离原因同样属于被拒候选；全部输出，避免只留在对象里。
+            logCandidateDiagnostics(candidate, fatal);
             return false;
         }
 
@@ -118,20 +150,28 @@ public final class UpgradeTreeHolder {
         if (!published.quarantined().isEmpty()) {
             VoidCore.LOGGER.warn("[voidcore] 已隔离 {} 个节点，其余节点正常工作",
                     published.quarantined().size());
+            for (java.util.Map.Entry<String, String> entry : published.quarantined().entrySet()) {
+                VoidCore.LOGGER.warn("[voidcore]   [ISOLATED] 节点={} 原因={}",
+                        entry.getKey(), entry.getValue());
+            }
         }
 
         // 发布成功 → 广播给在线玩家（用户裁决 §2 的严格顺序：
         // 构建 → 校验 → 原子发布 → 生成新 generation → 广播）。
         // 放在这里而不是调用方，是为了保证「发布成功」与「广播」不会有人漏掉一边。
+        // 广播动作由组合入口通过窄 hook 注入，本类不直接依赖网络层。
         //
         // 注意：apply() 执行时服务器可能还不存在（首次加载早于 MinecraftServer 创建），
-        // 此时 getCurrentServer() 为 null，broadcast 内部会安全跳过 —— 玩家登录时还会再发一次。
-        try {
-            dev.voidcore.upgrade.net.UpgradeTreeSyncSender.broadcastAfterPublish();
-        } catch (Throwable t) {
-            // 广播失败绝不能影响「已经发布成功」这个事实
-            VoidCore.LOGGER.warn("[voidcore] 升级树广播失败（快照已发布，不影响服务端判定）：{}",
-                    t.toString());
+        // 此时注入的广播实现会安全跳过 —— 玩家登录时还会再发一次。
+        Runnable broadcastHook = postPublishBroadcastHook;
+        if (broadcastHook != null) {
+            try {
+                broadcastHook.run();
+            } catch (Throwable t) {
+                // 广播失败绝不能影响「已经发布成功」这个事实
+                VoidCore.LOGGER.warn("[voidcore] 升级树广播失败（快照已发布，不影响服务端判定）：{}",
+                        t.toString());
+            }
         }
         return true;
     }
@@ -140,6 +180,45 @@ public final class UpgradeTreeHolder {
     @Nullable
     public static UpgradeTreeSnapshot current() {
         return CURRENT.get();
+    }
+
+    /**
+     * 该快照是否可作为「已有有效树」用于整次拒发判断。
+     *
+     * <p>与 {@link #isAvailable()} 同一口径：非空、至少有一个有效节点且没有致命错误。
+     * 首次加载失败、空快照或全部隔离后的空快照不算有效树。</p>
+     */
+    static boolean isValidTree(@Nullable UpgradeTreeSnapshot snapshot) {
+        return snapshot != null
+                && !snapshot.validNodes().isEmpty()
+                && !snapshot.hasFatalErrors();
+    }
+
+    /**
+     * 输出候选快照中的全部校验错误与隔离明细。
+     *
+     * <p>参数 {@code alreadyLogged} 用于首次加载的 fatal 分支避免重复打印同一条 fatal 错误，
+     * 但仍会补全其余错误与隔离原因。</p>
+     */
+    private static void logCandidateDiagnostics(UpgradeTreeSnapshot candidate) {
+        logCandidateDiagnostics(candidate, List.of());
+    }
+
+    private static void logCandidateDiagnostics(UpgradeTreeSnapshot candidate,
+                                                List<UpgradeTreeValidator.Issue> alreadyLogged) {
+        for (UpgradeTreeValidator.Issue issue : candidate.errors()) {
+            if (alreadyLogged.contains(issue)) {
+                continue;
+            }
+            boolean quarantined = issue.nodeId() != null
+                    && candidate.quarantined().containsKey(issue.nodeId());
+            VoidCore.LOGGER.error("[voidcore]   [{}] 节点={} 已隔离={} {}",
+                    issue.code(), issue.nodeId(), quarantined, issue.message());
+        }
+        for (java.util.Map.Entry<String, String> entry : candidate.quarantined().entrySet()) {
+            VoidCore.LOGGER.error("[voidcore]   [ISOLATED] 节点={} 原因={}",
+                    entry.getKey(), entry.getValue());
+        }
     }
 
     /** 当前有效快照的 {@link Optional} 形式。 */
@@ -154,13 +233,7 @@ public final class UpgradeTreeHolder {
      * 明确错误，而不是显示空白或回退硬编码（用户裁决 §3）。</p>
      */
     public static boolean isAvailable() {
-        UpgradeTreeSnapshot snapshot = CURRENT.get();
-        if (snapshot == null || snapshot.validNodes().isEmpty()) {
-            return false;
-        }
-        // 与 publish 同一口径：只有「非隔离节点产生的错误」才算致命
-        return snapshot.errors().stream()
-                .noneMatch(issue -> !snapshot.quarantined().containsKey(issue.nodeId()));
+        return isValidTree(CURRENT.get());
     }
 
     /**

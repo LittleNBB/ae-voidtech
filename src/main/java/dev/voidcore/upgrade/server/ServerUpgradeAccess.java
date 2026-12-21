@@ -178,7 +178,7 @@ public final class ServerUpgradeAccess {
      * <p><b>M2-042：不在此时展开标签。</b>实测证明标签内容在
      * {@code AddReloadListenerEvent} 阶段尚未绑定（size=0），
      * 要到 {@code ServerStartedEvent} 之后才可用（size=1）。
-     * 所以这里只把 {@link dev.voidcore.logic.CostEntry} 原样传给
+     * 所以这里只把 {@link dev.voidcore.logic.CostSpec} 原样传给
      * {@link UpgradeCost#ofEntries}，真正展开发生在支付时。</p>
      *
      * <p>节点没写 costs 时回退占位：{@code costs: []} 与「没写 costs」
@@ -186,13 +186,13 @@ public final class ServerUpgradeAccess {
      * 节点瞬间免费。</p>
      */
     private static List<UpgradeCost> buildCosts(UpgradeNode node, int maxLevel) {
-        List<dev.voidcore.logic.CostEntry> entries = node.costs();
+        List<dev.voidcore.logic.CostSpec> entries = node.costs();
         if (entries == null || entries.isEmpty()) {
             return placeholderCosts(maxLevel);
         }
         // 每级一条成本项列表 -> 每级一个 UpgradeCost（懒展开）
         List<UpgradeCost> result = new ArrayList<>(entries.size());
-        for (dev.voidcore.logic.CostEntry entry : entries) {
+        for (dev.voidcore.logic.CostSpec entry : entries) {
             result.add(UpgradeCost.ofEntries(List.of(entry)));
         }
         return List.copyOf(result);
@@ -214,8 +214,8 @@ public final class ServerUpgradeAccess {
             return List.of();
         }
         return List.of(UpgradeCost.ofEntries(List.of(
-                dev.voidcore.logic.CostEntry.ofItem(
-                        net.minecraft.resources.ResourceLocation.parse("minecraft:flint"), 1))));
+                dev.voidcore.logic.CostSpec.ofItem(
+                        "minecraft:flint", 1))));
     }
 
     /** 当前快照的一行摘要（命令/日志用）。 */

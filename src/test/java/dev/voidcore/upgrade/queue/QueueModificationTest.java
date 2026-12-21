@@ -27,6 +27,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p><b>零 Minecraft 依赖</b>。</p>
  */
 class QueueModificationTest {
+    @Test
+    void explicitRejectionCanPrecedePendingCancellation() {
+        UpgradeQueue queue = new UpgradeQueue();
+        queue.add("a", null, null);
+        queue.markPendingRemoval("a");
+        queue.rejectByPlayer("a");
+        queue.rejectByPlayer("absent");
+        queue.rejectByPlayer(null);
+        queue.rejectByPlayer(" ");
+        assertEquals(Set.of("a", "absent"), queue.playerRejected());
+        assertFalse(queue.removeByPlayer("a"));
+        assertTrue(queue.contains("a"));
+        assertTrue(queue.isPendingRemoval("a"));
+        queue.confirmRemoval("a");
+        assertFalse(queue.contains("a"));
+        assertTrue(queue.playerRejected().contains("a"));
+    }
 
     private static final UUID PLAYER = UUID.randomUUID();
 

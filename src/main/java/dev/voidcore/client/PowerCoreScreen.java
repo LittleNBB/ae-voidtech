@@ -465,7 +465,7 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
                 // 旧写法用 placeholderCostsForMigration 造占位成本，导致 GUI 与服务端
                 // 支付的完全是两份数据 —— 界面显示 flint x 1，实际扣 iron_ingot x 8。
                 //
-                // 现在直接取 node.costs()：一条 CostEntry 对应一级，与
+                // 现在直接取 node.costs()：一条 CostSpec 对应一级，与
                 // ServerUpgradeAccess.buildCosts() 是同一个数据来源。
                 // 注意 UpgradeCost.ofEntries 是惰性的（标签要等服务端启动后才绑完），
                 // 客户端只拿它显示「要求什么」，绝不调 items() 做展开 ——
@@ -481,10 +481,10 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     }
 
     /**
-     * 把节点的 {@link dev.voidcore.logic.CostEntry} 列表转成 GUI 用的
+     * 把节点的 {@link dev.voidcore.logic.CostSpec} 列表转成 GUI 用的
      * {@link UpgradeCost} 列表。
      *
-     * <p><b>一条 CostEntry = 一级</b>，与 {@code ServerUpgradeAccess.buildCosts()}
+     * <p><b>一条 CostSpec = 一级</b>，与 {@code ServerUpgradeAccess.buildCosts()}
      * 完全同构 —— GUI 展示的成本与服务端扣的成本来自同一份数据包定义。</p>
      *
      * <p><b>不展开、不合并</b>：
@@ -497,12 +497,12 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
      */
     private static List<UpgradeCost> buildDisplayCosts(
             dev.voidcore.upgrade.UpgradeNode node) {
-        java.util.List<dev.voidcore.logic.CostEntry> entries = node.costs();
+        java.util.List<dev.voidcore.logic.CostSpec> entries = node.costs();
         if (entries == null || entries.isEmpty()) {
             return List.of();
         }
         List<UpgradeCost> out = new java.util.ArrayList<>(entries.size());
-        for (dev.voidcore.logic.CostEntry entry : entries) {
+        for (dev.voidcore.logic.CostSpec entry : entries) {
             out.add(UpgradeCost.ofEntries(List.of(entry)));
         }
         return List.copyOf(out);
@@ -966,7 +966,7 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
      *
      * <p><b>数量不经过 ItemStack</b>：{@code ItemStack.CODEC} 的 count 上限是 99
      * （{@code ExtraCodecs.intRange(1,99)}），但成本数量设计上允许到
-     * {@code CostEntry.MAX_COUNT=2304}。所以这里<b>只把数量当文字画</b>，
+     * {@code CostSpec.MAX_COUNT=2304}。所以这里<b>只把数量当文字画</b>，
      * 不复用任何 ItemStack 的序列化路径。</p>
      */
     private void drawRowCost(GuiGraphics g, Upgrade node, int level,
@@ -976,7 +976,7 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
         if (cost == null) {
             return;   // 已满级：不画成本
         }
-        java.util.List<dev.voidcore.logic.CostEntry> entries = cost.entries();
+        java.util.List<dev.voidcore.logic.CostSpec> entries = cost.entries();
         if (entries.isEmpty()) {
             // 空成本 = 免费解锁。明确画出来，不能留白让玩家以为是「没显示」。
             g.drawString(this.font,
@@ -1016,10 +1016,11 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
     }
 
     /** 摘要用的短名：物品用 path，标签用 #path（不擅自展开成具体物品）。 */
-    private static String shortName(dev.voidcore.logic.CostEntry entry) {
-        String head = entry.isTag()
-                ? "#" + entry.tag().getPath()
-                : entry.item().getPath();
+    private static String shortName(dev.voidcore.logic.CostSpec entry) {
+        String id = entry.id();
+        int separator = id.indexOf(':');
+        String path = separator < 0 ? id : id.substring(separator + 1);
+        String head = entry.isTag() ? "#" + path : path;
         return head + " x" + entry.count();
     }
 
@@ -1031,10 +1032,10 @@ public class PowerCoreScreen extends AbstractContainerScreen<PowerCoreMenu> {
      * 「任意匹配物品均可」。</p>
      */
     private static List<Component> buildCostTooltip(
-            java.util.List<dev.voidcore.logic.CostEntry> entries) {
+            java.util.List<dev.voidcore.logic.CostSpec> entries) {
         List<Component> lines = new java.util.ArrayList<>();
         lines.add(Component.translatable("gui.voidcore.cost.title"));
-        for (dev.voidcore.logic.CostEntry entry : entries) {
+        for (dev.voidcore.logic.CostSpec entry : entries) {
             if (entry.isTag()) {
                 lines.add(Component.translatable("gui.voidcore.cost.tag",
                         "#" + entry.tag(), entry.count()));

@@ -28,7 +28,6 @@
   "prerequisites": {
     "all": [
       "e2h_con_bonus_3",
-      "e2h_con_cap_3",
       "e2h_con_bonus2_2"
     ],
     "any": [],

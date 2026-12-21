@@ -263,6 +263,11 @@ class QueueOwnershipTest {
         }
 
         @Override
+        public boolean actualContactTooLow(String nodeId) {
+            return false;
+        }
+
+        @Override
         public boolean canAffordNow(String nodeId) {
             return false;
         }

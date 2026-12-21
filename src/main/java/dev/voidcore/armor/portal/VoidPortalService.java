@@ -171,7 +171,7 @@ public final class VoidPortalService {
         }
 
         // ② 出口：服务端自己打一条射线，绝不用客户端给的坐标。
-        int maxDistance = VoidCoreConfig.PORTAL_MAX_DISTANCE.getAsInt();
+        int maxDistance = VoidCoreConfig.currentParams().portalMaxDistance;
         Vec3 eye = player.getEyePosition();
         // 距离上限按两扇门的底点计算；射线从眼睛出发，命中面到出口底点最多还差一格。
         double rayLength = maxDistance + eye.distanceTo(entryBase) + 1.0D;

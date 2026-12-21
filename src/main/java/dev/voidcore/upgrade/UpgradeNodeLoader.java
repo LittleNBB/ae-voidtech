@@ -1,11 +1,18 @@
 package dev.voidcore.upgrade;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.google.gson.JsonElement;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
 
@@ -30,8 +37,14 @@ import net.minecraft.util.profiling.ProfilerFiller;
  * 所以改由本类直接从 {@link ResourceManager} 读取。
  *
  * <h2>逐文件解析（坏包隔离）</h2>
- * 每个 JSON <b>独立</b> {@code try/catch}：一个文件坏了只记录一条错误，
- * 其余文件照常进候选集。这与 {@code docs/design/PREREQUISITE_MODEL.md} §7 的分级隔离一致。
+ * 每个 JSON <b>独立</b> {@code try/catch}：一个文件坏了只记录一条诊断，其余文件照常进入候选集。
+ * 但根据所有者裁决：<b>一旦当前已有有效升级树，候选的任何解析、校验、依赖或隔离错误都会让
+ * 整次 reload 被拒绝</b>，保留旧快照与 generation；首次加载（尚无有效树）仍沿用原有的
+ * 逐文件容错与发布规则。所有被拒候选的诊断（含被隔离节点）都会写入日志并可通过
+ * {@link #lastAttempt()}/{@link #describeCurrent()} 查询。
+ *
+ * <p><b>仍为 OPEN、本实现刻意不改的边界</b>：首次加载失败时的产品表现、无错误的空资源集/
+ * 作者有意清空内容、以及未知 JSON 字段的严重度，继续按既有行为处理，不在本项擅自裁决。</p>
  *
  * <h2>双缓冲（用户裁决 §3）</h2>
  * <ul>
@@ -56,13 +69,45 @@ public final class UpgradeNodeLoader
     public static final String DIRECTORY = "voidcore/upgrade_node";
 
 
+    /** 最近一次重载尝试的诊断报告；由 {@link #apply} 更新。 */
+    private static final AtomicReference<UpgradeLoadReport> LAST_ATTEMPT =
+            new AtomicReference<>(null);
+
+    /**
+     * 一个已解析节点或解析失败资源的来源元数据（节点 ID 作为映射键）。
+     *
+     * @param resource 资源 ID（{@code namespace:path}）
+     * @param packId   原始资源包 ID（{@code Resource#sourcePackId()}，可为 {@code null}）
+     * @param source   分类后的来源（{@code builtin} / {@code datapack:<packId>}）
+     */
+    public record NodeOrigin(String resource, @Nullable String packId, String source) {
+    }
+
     /**
      * {@code prepare()} 的产物：候选节点 + 逐文件诊断。
      *
-     * @param nodes   解析成功的节点（可能含语义错误，交给 Validator 判定）
-     * @param problems 逐文件的解析失败记录（不阻断其它文件）
+     * @param nodes            解析成功的节点（可能含语义错误，交给 Validator 判定）
+     * @param problems         逐文件的解析失败摘要字符串（兼容旧调用；详细字段见 parseDiagnostics）
+     * @param parseDiagnostics 结构化的解析诊断（资源/来源/节点/字段/原因）
+     * @param nodeOrigins      节点 ID → 来源元数据（供校验/隔离诊断定位资源与来源）
      */
-    public record Prepared(List<UpgradeNode> nodes, List<String> problems) {
+    public record Prepared(List<UpgradeNode> nodes, List<String> problems,
+                           List<UpgradeDiagnostic> parseDiagnostics,
+                           Map<String, NodeOrigin> nodeOrigins) {
+
+        public Prepared {
+            nodes = List.copyOf(nodes == null ? List.of() : nodes);
+            problems = List.copyOf(problems == null ? List.of() : problems);
+            parseDiagnostics = List.copyOf(
+                    parseDiagnostics == null ? List.of() : parseDiagnostics);
+            nodeOrigins = Collections.unmodifiableMap(new LinkedHashMap<>(
+                    nodeOrigins == null ? Map.of() : nodeOrigins));
+        }
+
+        /** 兼容旧调用/测试的两参构造。 */
+        public Prepared(List<UpgradeNode> nodes, List<String> problems) {
+            this(nodes, problems, List.of(), Map.of());
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -73,23 +118,41 @@ public final class UpgradeNodeLoader
     protected Prepared prepare(ResourceManager manager, ProfilerFiller profiler) {
         List<UpgradeNode> nodes = new ArrayList<>();
         List<String> problems = new ArrayList<>();
+        List<UpgradeDiagnostic> parseDiagnostics = new ArrayList<>();
+        Map<String, NodeOrigin> nodeOrigins = new LinkedHashMap<>();
 
         // listResources 返回「所有命名空间下、该目录内」的 JSON，且已按数据包优先级合并
         Map<ResourceLocation, Resource> found =
                 manager.listResources(DIRECTORY, path -> path.getPath().endsWith(".json"));
 
         if (found.isEmpty()) {
-            problems.add("在 " + DIRECTORY + " 下没找到任何节点 JSON"
-                    + "（检查 resource path 或资源是否打包）");
-            return new Prepared(List.of(), problems);
+            String cause = "在 " + DIRECTORY + " 下没找到任何节点 JSON"
+                    + "（检查 resource path 或资源是否打包）";
+            problems.add(cause);
+            parseDiagnostics.add(new UpgradeDiagnostic(
+                    UpgradeDiagnostic.Phase.PARSE, "NO_NODE_RESOURCES",
+                    null, null, null, null, null, cause, false));
+            return new Prepared(List.of(), problems, parseDiagnostics, nodeOrigins);
         }
 
         for (Map.Entry<ResourceLocation, Resource> entry : found.entrySet()) {
             ResourceLocation file = entry.getKey();
             String nodeId = idFromPath(file);
+            Resource resource = entry.getValue();
 
-            // ★ 逐文件独立 try/catch：一个坏文件不能拖垮其余节点
-            try (var reader = entry.getValue().openAsReader()) {
+            String packId = null;
+            String source = "builtin";
+            try {
+                packId = resource.sourcePackId();
+                source = sourceForPackId(packId);
+            } catch (RuntimeException ignored) {
+                // 来源读取失败不阻断解析；诊断仍保留资源与节点定位。
+            }
+            NodeOrigin origin = new NodeOrigin(file.toString(), packId, source);
+
+            // ★ 逐文件独立 try/catch：一个坏文件不能拖垮其余节点的解析；
+            // 是否整次拒绝由 apply 按「是否已有有效快照」统一决定。
+            try (var reader = resource.openAsReader()) {
                 JsonElement json = JsonParser.parseReader(reader);
 
                 // M2-060：schema_version 是**文件格式元数据**，在进入 model 之前处理。
@@ -102,8 +165,9 @@ public final class UpgradeNodeLoader
                 // 一个合法的 v1 文件会被错误隔离）。
                 String versionProblem = checkSchemaVersion(json);
                 if (versionProblem != null) {
-                    problems.add(file + "：" + versionProblem);
-                    continue;   // 隔离该文件：不进入 nodes，其余节点照常加载
+                    addParseFailure(problems, parseDiagnostics, "SCHEMA_VERSION",
+                            origin, nodeId, SchemaVersionCheck.FIELD, versionProblem);
+                    continue;   // 隔离该文件：不进入 nodes，其余节点照常解析
                 }
 
                 // 用户裁决 2026-12-02：max_level > 1 明确报错，不静默截断。
@@ -112,23 +176,90 @@ public final class UpgradeNodeLoader
                 // 自己写了个 3 级节点，实际只能买 1 次，且没有任何提示。
                 String maxLevelProblem = checkMaxLevel(json, nodeId);
                 if (maxLevelProblem != null) {
-                    problems.add(file + "：" + maxLevelProblem);
+                    addParseFailure(problems, parseDiagnostics, "MAX_LEVEL",
+                            origin, nodeId, "max_level", maxLevelProblem);
                     continue;   // 隔离该文件，与 schema_version 失败同等处理
                 }
 
                 var result = UpgradeNodeCodec.codecWithId(nodeId).parse(JsonOps.INSTANCE, json);
 
                 if (result.error().isPresent()) {
-                    problems.add(file + "：" + result.error().get().message());
+                    String cause = result.error().get().message();
+                    addParseFailure(problems, parseDiagnostics, "CODEC_PARSE",
+                            origin, nodeId, fieldForCodecError(cause), cause);
                 } else {
-                    nodes.add(withSource(result.result().orElseThrow(), entry.getValue()));
+                    UpgradeNode parsed = result.result().orElseThrow();
+                    nodes.add(withSource(parsed, resource));
+                    nodeOrigins.put(parsed.id(), origin);
                 }
             } catch (Exception e) {
-                problems.add(file + "：" + e.getClass().getSimpleName() + ": " + e.getMessage());
+                String cause = e.getClass().getSimpleName() + ": " + e.getMessage();
+                String code = e instanceof JsonParseException ? "JSON_PARSE" : "READ_ERROR";
+                addParseFailure(problems, parseDiagnostics, code,
+                        origin, nodeId, null, cause);
             }
         }
 
-        return new Prepared(List.copyOf(nodes), List.copyOf(problems));
+        return new Prepared(List.copyOf(nodes), List.copyOf(problems),
+                List.copyOf(parseDiagnostics), nodeOrigins);
+    }
+
+    private static void addParseFailure(List<String> problems,
+                                        List<UpgradeDiagnostic> diagnostics,
+                                        String code,
+                                        NodeOrigin origin,
+                                        String nodeId,
+                                        @Nullable String field,
+                                        String cause) {
+        StringBuilder problem = new StringBuilder(origin.resource())
+                .append("（").append(origin.source()).append("）");
+        if (field != null) {
+            problem.append(" [").append(field).append("]");
+        }
+        problem.append("：").append(cause);
+        problems.add(problem.toString());
+        diagnostics.add(new UpgradeDiagnostic(
+                UpgradeDiagnostic.Phase.PARSE, code,
+                origin.resource(), origin.packId(), origin.source(),
+                nodeId, field, cause, false));
+    }
+
+    /**
+     * 从 Codec 错误文本中提取可得的字段/JSON 路径。
+     *
+     * <p>DFU 的 {@code FieldDecoder} 在缺键时给出 {@code "No key <field> in ..."}；
+     * 枚举字段给出 {@code "upgrade node 的 <field> 取值非法"}；成本项错误给出中文前缀。
+     * 嵌套列表的代码本身不携带完整路径，这里补上常见字段名/数组路径
+     * （例如 {@code costs[].count}、{@code effects[].factor}）。</p>
+     */
+    @Nullable
+    private static String fieldForCodecError(String message) {
+        if (message == null || message.isBlank()) {
+            return null;
+        }
+        Matcher noKey = Pattern.compile("No key ([A-Za-z0-9_]+) in\\b").matcher(message);
+        if (noKey.find()) {
+            return fieldPathForName(noKey.group(1));
+        }
+        Matcher enumField = Pattern.compile("upgrade node 的 ([A-Za-z0-9_]+) 取值非法")
+                .matcher(message);
+        if (enumField.find()) {
+            return enumField.group(1);
+        }
+        if (message.contains("成本项") || message.contains("Not a valid resource location")) {
+            return "costs";
+        }
+        return null;
+    }
+
+    private static String fieldPathForName(String name) {
+        return switch (name) {
+            case "item", "tag", "count" -> "costs[]." + name;
+            case "factor", "op", "value" -> "effects[]." + name;
+            case "nodes", "min_required" -> "prerequisites.groups[]." + name;
+            case "all", "any", "groups", "not" -> "prerequisites." + name;
+            default -> name;
+        };
     }
 
     /**
@@ -237,39 +368,103 @@ public final class UpgradeNodeLoader
 
     @Override
     protected void apply(Prepared prepared, ResourceManager manager, ProfilerFiller profiler) {
-        // 1) 逐文件问题：只记日志，不阻断 —— 这些文件压根没进候选集
-        if (!prepared.problems().isEmpty()) {
-            VoidCore.LOGGER.error("[voidcore] 升级节点加载：{} 个文件解析失败（其余节点照常加载）\n{}",
-                    prepared.problems().size(),
-                    String.join("\n", prepared.problems().stream().map(s -> "  " + s).toList()));
-        }
+        UpgradeTreeSnapshot previous = UpgradeTreeHolder.current();
+        int previousGeneration = previous == null ? 0 : previous.generation();
+        boolean previousAvailable = UpgradeTreeHolder.isValidTree(previous);
 
         if (prepared.nodes().isEmpty()) {
+            if (!prepared.problems().isEmpty() || !prepared.parseDiagnostics().isEmpty()) {
+                VoidCore.LOGGER.error("[voidcore] 升级节点加载：{} 个文件解析失败（其余节点照常加载）",
+                        prepared.problems().size());
+                logErrorDiagnostics(prepared.parseDiagnostics());
+            }
             VoidCore.LOGGER.error("[voidcore] 升级节点加载：没有可用的节点定义，"
                     + "升级树功能将不可用（保留上一份有效快照，若有）");
+            if (previousAvailable) {
+                VoidCore.LOGGER.error("[voidcore] 升级树重载被拒绝：保留现有快照 generation {}（不递增）",
+                        previousGeneration);
+            }
+            String summary = "没有可用的节点定义（解析错误 "
+                    + prepared.parseDiagnostics().size() + "）"
+                    + (previousAvailable
+                            ? "，保留现有快照 generation=" + previousGeneration
+                            : "，当前没有有效快照");
+            LAST_ATTEMPT.set(new UpgradeLoadReport(
+                    UpgradeLoadReport.Outcome.REJECTED,
+                    previousGeneration, previousAvailable, 0,
+                    prepared.parseDiagnostics(), List.of(), summary));
             return;
         }
 
         // 2) 语义校验（拓扑/时代/前置/节奏）—— 复用已有 Validator，不重复实现规则
         UpgradeTreeValidator.Result validation = UpgradeTreeValidator.validate(prepared.nodes());
 
-        // 3) 构建候选快照（代数 +1）
+        // 3) 构建候选快照（generation 先给 0 占位）
         // 注意：这里**不**分配 generation。它表达的是「发布顺序」，必须在
         // UpgradeTreeHolder.publish 的锁内取号，否则并发重载可能乱序（用户裁决 §三.1）。
-        // 候选快照先给 0，发布时由 withGeneration 补上真实版本号。
         UpgradeTreeSnapshot candidate =
                 UpgradeTreeSnapshot.from(prepared.nodes(), validation, 0);
 
+        List<UpgradeDiagnostic> validationDiagnostics =
+                diagnosticsForIssues(candidate.errors(), candidate.quarantined(),
+                        prepared.nodeOrigins());
+        List<UpgradeDiagnostic> isolationDiagnostics =
+                isolationDiagnostics(candidate.quarantined(), prepared.nodeOrigins());
+        List<UpgradeDiagnostic> warningDiagnostics =
+                diagnosticsForIssues(candidate.warnings(), candidate.quarantined(),
+                        prepared.nodeOrigins());
+
+        List<UpgradeDiagnostic> allErrorDiagnostics = new ArrayList<>();
+        allErrorDiagnostics.addAll(prepared.parseDiagnostics());
+        allErrorDiagnostics.addAll(validationDiagnostics);
+        allErrorDiagnostics.addAll(isolationDiagnostics);
+
+        boolean candidateHasErrors = !prepared.problems().isEmpty()
+                || !prepared.parseDiagnostics().isEmpty()
+                || !candidate.errors().isEmpty()
+                || !candidate.quarantined().isEmpty();
+
+        // 所有者裁决：一旦已有有效升级树，候选的任何解析、校验、依赖或隔离错误
+        // 都拒绝整次 reload，保留旧快照实例与 generation（不调用 publish，不取号、不广播）。
+        if (previousAvailable && candidateHasErrors) {
+            String summary = String.format(Locale.ROOT,
+                    "候选存在解析/校验/隔离错误（解析=%d，校验=%d，隔离=%d），拒绝整次重载，"
+                            + "保留现有快照 generation=%d（可用=true）",
+                    prepared.parseDiagnostics().size(), candidate.errors().size(),
+                    candidate.quarantined().size(), previousGeneration);
+            VoidCore.LOGGER.error("[voidcore] 升级树重载被拒绝：{}", summary);
+            logErrorDiagnostics(allErrorDiagnostics);
+            logWarningDiagnostics(warningDiagnostics);
+            LAST_ATTEMPT.set(new UpgradeLoadReport(
+                    UpgradeLoadReport.Outcome.REJECTED,
+                    previousGeneration, previousAvailable, 0,
+                    allErrorDiagnostics, warningDiagnostics, summary));
+            return;
+        }
+
+        // 以下为首次加载（尚无有效旧树）路径：保持既有解析隔离与发布语义。
+        if (!prepared.problems().isEmpty()) {
+            VoidCore.LOGGER.error("[voidcore] 升级节点加载：{} 个文件解析失败（其余节点照常加载）",
+                    prepared.problems().size());
+            logErrorDiagnostics(prepared.parseDiagnostics());
+        }
+
         if (!candidate.ok()) {
-            // 内置内容出错 = 致命（用户裁决 §3）。UpgradeTreeHolder.publish 会拒发并保留旧快照。
+            // 首次加载出现错误：是否发布由 Holder 的 fatalErrors 规则决定；
+            // 无论结果如何，先把本轮所有错误与隔离明细完整记入日志。
             VoidCore.LOGGER.error("[voidcore] 升级节点校验失败：{} 个错误 / {} 个警告 / {} 个隔离",
                     candidate.errors().size(), candidate.warnings().size(),
                     candidate.quarantined().size());
+            logErrorDiagnostics(validationDiagnostics);
+            logErrorDiagnostics(isolationDiagnostics);
+            logWarningDiagnostics(warningDiagnostics);
         } else if (!candidate.warnings().isEmpty() || !candidate.quarantined().isEmpty()) {
             VoidCore.LOGGER.warn("[voidcore] 升级节点校验通过，但有 {} 个警告 / {} 个隔离节点",
                     candidate.warnings().size(), candidate.quarantined().size());
-            candidate.quarantined().forEach((id, reason) ->
-                    VoidCore.LOGGER.warn("[voidcore]   隔离 {}：{}", id, reason));
+            logWarningDiagnostics(warningDiagnostics);
+            logIsolationWarnings(isolationDiagnostics);
+        } else if (!warningDiagnostics.isEmpty()) {
+            logWarningDiagnostics(warningDiagnostics);
         }
 
         // 4) 原子发布：只有成功才推进代数与当前快照
@@ -283,8 +478,168 @@ public final class UpgradeNodeLoader
                         live.generation(),
                         live.validNodes().size(),
                         sampleNotes(live));
+                String summary = String.format(Locale.ROOT,
+                        "发布成功 generation=%d（原 generation=%d），节点=%d，隔离=%d",
+                        live.generation(), previousGeneration, live.validNodes().size(),
+                        live.quarantined().size());
+                LAST_ATTEMPT.set(new UpgradeLoadReport(
+                        UpgradeLoadReport.Outcome.PUBLISHED,
+                        previousGeneration, previousAvailable, live.generation(),
+                        allErrorDiagnostics, warningDiagnostics, summary));
             }
+        } else {
+            String summary = String.format(Locale.ROOT,
+                    "发布被拒绝，保留现有快照 generation=%d（可用=%s）",
+                    previousGeneration, previousAvailable);
+            VoidCore.LOGGER.error("[voidcore] 升级树重载被拒绝：{}", summary);
+            logErrorDiagnostics(allErrorDiagnostics);
+            logWarningDiagnostics(warningDiagnostics);
+            LAST_ATTEMPT.set(new UpgradeLoadReport(
+                    UpgradeLoadReport.Outcome.REJECTED,
+                    previousGeneration, previousAvailable, 0,
+                    allErrorDiagnostics, warningDiagnostics, summary));
         }
+    }
+
+    private static void logErrorDiagnostics(List<UpgradeDiagnostic> diagnostics) {
+        for (UpgradeDiagnostic diagnostic : diagnostics) {
+            VoidCore.LOGGER.error("[voidcore]   {}", diagnostic.describe());
+        }
+    }
+
+    private static void logWarningDiagnostics(List<UpgradeDiagnostic> diagnostics) {
+        for (UpgradeDiagnostic diagnostic : diagnostics) {
+            VoidCore.LOGGER.warn("[voidcore]   {}", diagnostic.describe());
+        }
+    }
+
+    private static void logIsolationWarnings(List<UpgradeDiagnostic> diagnostics) {
+        for (UpgradeDiagnostic diagnostic : diagnostics) {
+            VoidCore.LOGGER.warn("[voidcore]   {}", diagnostic.describe());
+        }
+    }
+
+    private static List<UpgradeDiagnostic> diagnosticsForIssues(
+            List<UpgradeTreeValidator.Issue> issues,
+            Map<String, String> quarantined,
+            Map<String, NodeOrigin> origins) {
+        List<UpgradeDiagnostic> out = new ArrayList<>();
+        for (UpgradeTreeValidator.Issue issue : issues) {
+            String nodeId = issue.nodeId();
+            NodeOrigin origin = nodeId == null ? null : origins.get(nodeId);
+            out.add(new UpgradeDiagnostic(
+                    UpgradeDiagnostic.Phase.VALIDATION,
+                    issue.code(),
+                    origin == null ? null : origin.resource(),
+                    origin == null ? null : origin.packId(),
+                    origin == null ? null : origin.source(),
+                    nodeId,
+                    fieldForIssue(issue),
+                    issue.message(),
+                    nodeId != null && quarantined.containsKey(nodeId)));
+        }
+        return List.copyOf(out);
+    }
+
+    private static List<UpgradeDiagnostic> isolationDiagnostics(
+            Map<String, String> quarantined,
+            Map<String, NodeOrigin> origins) {
+        List<UpgradeDiagnostic> out = new ArrayList<>();
+        for (Map.Entry<String, String> entry : quarantined.entrySet()) {
+            NodeOrigin origin = origins.get(entry.getKey());
+            out.add(new UpgradeDiagnostic(
+                    UpgradeDiagnostic.Phase.ISOLATION,
+                    "ISOLATED",
+                    origin == null ? null : origin.resource(),
+                    origin == null ? null : origin.packId(),
+                    origin == null ? null : origin.source(),
+                    entry.getKey(),
+                    fieldForIsolationReason(entry.getValue()),
+                    entry.getValue(),
+                    true));
+        }
+        return List.copyOf(out);
+    }
+
+    @Nullable
+    private static String fieldForIsolationReason(@Nullable String reason) {
+        if (reason == null) {
+            return null;
+        }
+        if (reason.startsWith("升级效果非法")) {
+            return "effects";
+        }
+        if (reason.startsWith("category 非法")) {
+            return "category";
+        }
+        if (reason.startsWith("依赖链含错误节点")) {
+            return "prerequisites";
+        }
+        return null;
+    }
+
+    @Nullable
+    private static String fieldForIssue(UpgradeTreeValidator.Issue issue) {
+        String code = issue.code();
+        String message = issue.message();
+        if (code.startsWith("COST_")) {
+            Matcher costAt = Pattern.compile("第 (\\d+) 项成本").matcher(message);
+            if (costAt.find()) {
+                try {
+                    int index = Integer.parseInt(costAt.group(1)) - 1;
+                    return "costs[" + Math.max(0, index) + "]";
+                } catch (NumberFormatException ignored) {
+                    // 回退到 costs 字段
+                }
+            }
+            return "costs";
+        }
+        if (code.startsWith("FACTOR_") || code.equals("UNKNOWN_FACTOR")
+                || code.equals("INVALID_FACTOR_OP")) {
+            return "effects";
+        }
+        if (code.startsWith("CATEGORY_")) {
+            return "category";
+        }
+        if (code.startsWith("ERA_ENTRY_")) {
+            return "era_entry";
+        }
+        if (code.equals("ERA_CROSS_WITHOUT_ENTRY")) {
+            return "prerequisites";
+        }
+        if (code.equals("ERA_OR_DEAD")) {
+            return "prerequisites.any";
+        }
+        if (code.startsWith("ERA_")) {
+            return "era";
+        }
+        if (code.startsWith("PREREQ_") || code.equals("DANGLING")
+                || code.equals("ENABLED_DEPENDS_DISABLED")
+                || code.equals("UNREACHABLE_ENABLED") || code.equals("UNREACHABLE_SAMPLE")
+                || code.equals("NOT_UPWARD") || code.equals("CYCLE")
+                || code.startsWith("NOT_")) {
+            return "prerequisites";
+        }
+        if (code.startsWith("SOURCE_")) {
+            return "source";
+        }
+        if (code.startsWith("PACING_") || code.equals("NO_BUFFER")) {
+            return "pacing";
+        }
+        if (code.equals("DISABLED_NO_NOTE")) {
+            return "note";
+        }
+        if (code.equals("ROOT_HAS_PRE") || code.equals("NO_PREREQ")
+                || code.equals("ORPHAN")) {
+            return "prerequisites";
+        }
+        if (code.equals("ROOT_COUNT")) {
+            return "role";
+        }
+        if (code.equals("LEAF_HAS_CHILD")) {
+            return "role";
+        }
+        return null;
     }
 
     /**
@@ -321,9 +676,7 @@ public final class UpgradeNodeLoader
      */
     private static UpgradeNode withSource(UpgradeNode node, Resource resource) {
         String packId = resource.sourcePackId();
-        // 内置 = 模组 jar 内的资源（pack id 为 "mod_resources" 之类）；其余视为数据包
-        boolean builtin = packId == null || packId.equals("mod_resources") || packId.startsWith("vanilla");
-        String source = builtin ? "builtin" : "datapack:" + packId;
+        String source = sourceForPackId(packId);
         // ⚠ record 不可变 → 只能逐字段重建；**每加一个字段都必须在这里补一行**。
         // 漏一个的后果是静默丢数据：编译器会静默选中 16 参的兼容重载并补 List.of()，
         // 单测也测不到（project 的 test 源集零 MC 依赖，见 build.gradle:34-49，
@@ -332,21 +685,91 @@ public final class UpgradeNodeLoader
         return new UpgradeNode(node.id(), node.layer(), node.kind(), node.role(), node.pacing(),
                 node.all(), node.any(), node.groups(), node.notNodes(), node.costs(),
                 node.enabled(), node.era(), node.eraEntry(),
-                node.note(), source, node.effects(), node.category());
+                node.note(), source, node.effects(), node.categoryRaw());
     }
 
+    /**
+     * 判断资源包 ID 是否属于 VoidCore 自身的内置资源。
+     *
+     * <p><b>目标版本证据（NeoForge 21.1.249 一手源码）</b>：</p>
+     * <ul>
+     *   <li>{@code Resource#sourcePackId()} 返回 {@code Resource#source().packId()}，
+     *       而 {@code PackResources#packId()} 默认返回 {@code location().id()}；</li>
+     *   <li>{@code ResourcePackLoader.packFinder} 为每个模组构造
+     *       {@code PackLocationInfo("mod/" + modIds)}，因此本模组的服务端数据资源
+     *       实际 pack ID 是 {@code mod/voidcore}（子包），而 {@code mod_data} /
+     *       {@code mod_resources} 只是无资源的聚合父包；</li>
+     *   <li>{@code ServerPacksSource} 的 {@code VANILLA_PACK_INFO} 使用 {@code "vanilla"}；</li>
+     *   <li>{@code FolderRepositorySource} 的外部数据包为 {@code file/<name>}。</li>
+     * </ul>
+     *
+     * <p>因此不能只匹配 {@code mod_data}：必须识别目标版本实际携带资源的
+     * {@code mod/voidcore} 子包。其它模组的 {@code mod/<other>} 与外部 {@code file/*}
+     * 仍归为 {@code datapack:}，第三方隔离语义保持。</p>
+     */
+    static boolean isBuiltinPack(@Nullable String packId) {
+        if (packId == null) {
+            return true;
+        }
+        if (packId.startsWith("vanilla")) {
+            return true;
+        }
+        if (packId.equals("mod_resources") || packId.equals("mod_data")) {
+            return true;
+        }
+        if (packId.startsWith("mod/")) {
+            // 同一 jar 可包含多个 modId，ResourcePackLoader 用逗号拼接。
+            String rest = packId.substring("mod/".length());
+            for (String modId : rest.split(",")) {
+                if (VoidCore.MODID.equals(modId.trim())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    static String sourceForPackId(@Nullable String packId) {
+        return isBuiltinPack(packId) ? "builtin" : "datapack:" + packId;
+    }
+
+    /** 最近一次重载尝试的结构化报告；尚未执行过时为 {@link Optional#empty()}。 */
+    public static Optional<UpgradeLoadReport> lastAttempt() {
+        return Optional.ofNullable(LAST_ATTEMPT.get());
+    }
+
+    /** 最近一次重载尝试的诊断列表（含解析、校验与被隔离节点明细）。 */
+    public static List<UpgradeDiagnostic> lastDiagnostics() {
+        UpgradeLoadReport report = LAST_ATTEMPT.get();
+        return report == null ? List.of() : report.diagnostics();
+    }
+
+    /** 清除最近一次尝试记录（测试与重载生命周期辅助使用）。 */
+    public static void clearLastAttempt() {
+        LAST_ATTEMPT.set(null);
+    }
+
+    /** 最近一次重载尝试的可查询多行文本。 */
+    public static String describeDiagnostics() {
+        UpgradeLoadReport report = LAST_ATTEMPT.get();
+        return report == null ? "升级树：尚无加载尝试记录" : report.describe();
+    }
 
     public static String describeCurrent() {
         UpgradeTreeSnapshot snapshot = UpgradeTreeHolder.current();
+        String base;
         if (snapshot == null) {
-            return "升级树：未发布（功能不可用）";
+            base = "升级树：未发布（功能不可用）";
+        } else {
+            base = String.format("升级树：generation=%d，有效节点=%d，隔离=%d，错误=%d，警告=%d",
+                    snapshot.generation(),
+                    snapshot.validNodes().size(),
+                    snapshot.quarantined().size(),
+                    snapshot.errors().size(),
+                    snapshot.warnings().size());
         }
-        return String.format("升级树：generation=%d，有效节点=%d，隔离=%d，错误=%d，警告=%d",
-                snapshot.generation(),
-                snapshot.validNodes().size(),
-                snapshot.quarantined().size(),
-                snapshot.errors().size(),
-                snapshot.warnings().size());
+        UpgradeLoadReport report = LAST_ATTEMPT.get();
+        return report == null ? base : base + "\n最近一次重载：" + report.describe();
     }
 
     /** 供测试与命令使用：把节点列表按 id 建表（同 id 后者覆盖前者，与 Validator 口径一致）。 */

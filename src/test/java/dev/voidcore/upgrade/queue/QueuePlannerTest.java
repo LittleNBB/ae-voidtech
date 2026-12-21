@@ -889,4 +889,106 @@ class QueuePlannerTest {
             assertFalse(p.outcomes().get(0).reason() instanceof QueueBlockReason.MissingMatterPort);
         }
     }
+
+    // =====================================================================================
+    // ⑤ 时代三入口实际联系度准入：独立原因、命中即停、恢复后按正常顺序执行/合成
+    // =====================================================================================
+
+    @Nested
+    @DisplayName("⑤ 时代三入口实际联系度准入")
+    class ActualContactAdmission {
+
+        @Test
+        @DisplayName("低联系度：即便可支付且可合成也只报 WAITING_PREREQUISITE + ActualContactTooLow，不触及下游查询")
+        void lowContactBlocksBeforePaymentAndCraftQueries() {
+            ctx.contactTooLow("era3_entry")
+                    .afford("era3_entry")
+                    .gap("era3_entry", req("minecraft:iron_ingot", 16L))
+                    .craftable("minecraft:iron_ingot");
+
+            QueuePlanner.Plan p = plan(queue(entry("era3_entry", 0)), ctx);
+
+            QueuePlanner.EntryOutcome outcome = p.outcomes().get(0);
+            assertEquals(QueueStatus.WAITING_PREREQUISITE, outcome.status(),
+                    "联系度不足是可自愈等待，归 WAITING_PREREQUISITE");
+            QueueBlockReason.ActualContactTooLow reason = assertInstanceOf(
+                    QueueBlockReason.ActualContactTooLow.class, outcome.reason(),
+                    "必须产出独立的 ActualContactTooLow，而不是伪装成等某个前置节点");
+            assertEquals("era3_entry", reason.nodeId(), "原因携带的是时代三入口节点 id");
+            assertFalse(outcome.reason() instanceof QueueBlockReason.WaitingPrerequisite,
+                    "不得把联系度门槛伪装成 WaitingPrerequisite");
+            assertInstanceOf(QueueAction.Wait.class, p.action(),
+                    "低联系度命中后不执行、不下合成单");
+
+            assertTrue(ctx.has("actualContactTooLow"), "planner 必须询问新门槛");
+            int prereqAt = ctx.callLog.indexOf("firstUnmetPrerequisite");
+            int contactAt = ctx.callLog.indexOf("actualContactTooLow");
+            assertTrue(prereqAt >= 0 && contactAt > prereqAt,
+                    "实际联系度门槛应排在普通前置检查之后，实际调用日志：" + ctx.callLog);
+            for (String downstream : new String[] {
+                    "missingMatterPort", "canAffordNow", "missingFor",
+                    "craftGapsFor", "craftRetryReady", "canCraft"}) {
+                assertFalse(ctx.has(downstream),
+                        "低联系度命中即停，不得触及支付/缺料/合成查询：" + downstream);
+            }
+        }
+
+        @Test
+        @DisplayName("低联系度只阻塞该项，不牵连同轮后面的 READY 项")
+        void lowContactDoesNotBlockOtherReadyItems() {
+            ctx.contactTooLow("era3_entry").afford("other");
+
+            QueuePlanner.Plan p = plan(
+                    queue(entry("era3_entry", 0), entry("other", 1)), ctx);
+
+            assertEquals(QueueStatus.WAITING_PREREQUISITE, p.outcomes().get(0).status());
+            assertInstanceOf(QueueBlockReason.ActualContactTooLow.class,
+                    p.outcomes().get(0).reason());
+            assertEquals(QueueStatus.READY, p.outcomes().get(1).status());
+            QueueAction.Execute execute = assertInstanceOf(
+                    QueueAction.Execute.class, p.action());
+            assertEquals("other", execute.nodeId(), "联系度门槛不得传播成整队阻塞");
+        }
+
+        @Test
+        @DisplayName("联系度恢复后按正常顺序：可支付 → Execute，缺料可合成 → Craft")
+        void contactRecoveryRestoresExecuteAndCraftOrder() {
+            FakeQueueContext recoveredExecute = new FakeQueueContext().afford("era3_entry");
+            QueuePlanner.Plan executed = plan(queue(entry("era3_entry", 0)), recoveredExecute);
+            assertEquals(QueueStatus.READY, executed.outcomes().get(0).status());
+            assertNull(executed.outcomes().get(0).reason());
+            QueueAction.Execute execute = assertInstanceOf(
+                    QueueAction.Execute.class, executed.action(),
+                    "门槛恢复后，可支付项应按正常顺序 Execute");
+            assertEquals("era3_entry", execute.nodeId());
+
+            FakeQueueContext recoveredCraft = new FakeQueueContext()
+                    .gap("era3_entry", req("minecraft:iron_ingot", 16L))
+                    .craftable("minecraft:iron_ingot");
+            QueuePlanner.Plan crafted = plan(queue(entry("era3_entry", 0)), recoveredCraft);
+            assertEquals(QueueStatus.BLOCKED_MATERIALS, crafted.outcomes().get(0).status());
+            QueueAction.Craft craft = assertInstanceOf(
+                    QueueAction.Craft.class, crafted.action(),
+                    "门槛恢复后，缺料且可合成项应按正常顺序 Craft");
+            assertEquals("era3_entry", craft.nodeId());
+            assertEquals("minecraft:iron_ingot", craft.gap().itemId());
+        }
+
+        @Test
+        @DisplayName("稳定文案说明 100% 联系度门槛且不拼接变化中的实际 double")
+        void stableDescriptionAvoidsDynamicDouble() {
+            QueueBlockReason.ActualContactTooLow reason =
+                    new QueueBlockReason.ActualContactTooLow("era3_entry");
+            String text = dev.voidcore.upgrade.net.QueueWireMapper.describeReason(reason);
+
+            assertFalse(text.isBlank(), "原因文案不能为空");
+            assertTrue(text.contains("联系度"), "文案应明确联系度门槛：" + text);
+            assertTrue(text.contains("100%"), "文案应给出稳定门槛 100%：" + text);
+            assertTrue(text.contains("era3_entry"), "文案应能定位入口节点：" + text);
+            assertEquals(text, dev.voidcore.upgrade.net.QueueWireMapper.describeReason(
+                            new QueueBlockReason.ActualContactTooLow("era3_entry")),
+                    "同一原因的文案必须稳定，不能拼入变化中的实际联系度 double");
+            assertFalse(text.contains("等前置"), "不得伪装成等某个可购买的前置节点：" + text);
+        }
+    }
 }

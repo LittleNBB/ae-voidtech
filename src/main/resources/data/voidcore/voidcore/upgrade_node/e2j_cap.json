@@ -27,7 +27,6 @@
   ],
   "prerequisites": {
     "all": [
-      "e2h_cap_a_2",
       "e2h_cap_b_2"
     ],
     "any": [],

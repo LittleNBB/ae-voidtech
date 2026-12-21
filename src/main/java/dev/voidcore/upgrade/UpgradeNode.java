@@ -33,42 +33,8 @@ import java.util.Set;
  * <p>{@code all} / {@code any} 只是语法糖，判定与校验统一走 {@link #effectiveGroups()}，
  * 避免两条路径迟早不一致（{@code docs/design/PREREQUISITE_MODEL.md} §2.4）。</p>
  *
- * <h2>⚠ 已登记的架构取舍：{@code costs} 打破了「零 MC 依赖」（2026-11-28）</h2>
- *
- * <p><b>事实</b>：{@code costs} 的元素类型 {@link dev.voidcore.logic.CostEntry} 持有
- * {@code ResourceLocation} / {@code TagKey} / {@code ItemStack}（{@code CostEntry.java}
- * 的 import 段），于是本类从「纯数据」变成了「间接依赖 {@code net.minecraft.*}」。
- * 上面那段「为什么这里用 {@link String} 而不是 {@code ResourceLocation}」的理由，
- * <b>对 {@code costs} 已经不再成立</b>——本类现在无法在零 MC classpath 下构造。</p>
- *
- * <p><b>受影响的是哪条约束</b>：{@code docs/design/RULE_COMPONENTS_DESIGN.md} §7 的验收标准
- * 「Java 校验器能在一个没有 MC 运行时的环境里跑完」，以及 {@code build.gradle}
- * 里「test 源集零 Minecraft 依赖」这条纪律（该处注释明确写了不要给 test 加 MC 依赖）。</p>
- *
- * <p><b>这条破坏目前是「潜伏」的，不是立刻爆炸的</b> —— 实测结果（{@code testCompileClasspath}
- * 与 {@code testRuntimeClasspath} 都只有 JUnit，没有 MC）：
- * <ul>
- *   <li>{@code compileTestJava} 与全部测试<b>仍然通过</b>，因为 record 字段是
- *       {@code List<CostEntry>}，擦除后签名里只剩 {@code List}，类加载器无需解析
- *       {@code ResourceLocation}；而且现有测试里<b>没有任何一个真正构造 {@code CostEntry}</b>
- *       （{@code CostEntryCodecTest} 只访问 {@code MAX_COUNT} 这个编译期常量，
- *       并明确记录「连构造都要先解析 {@code ResourceLocation}」）。</li>
- *   <li>一旦有测试写出 {@code CostEntry.ofItem(...)} / {@code tagKey()} / {@code expand()}
- *       这类真正用到 {@code ResourceLocation} 的代码，就<b>编译期报「找不到符号」</b>；
- *       而若只是让含成本项的节点参与 {@code equals} / {@code hashCode}（record 会逐字段比较，
- *       非空列表才逐元素触发），则可能在运行期抛 {@code NoClassDefFoundError}。</li>
- * </ul>
- * 也就是说：本类不再「保证」离线可用，只是「离线时暂时没被触发」。后续任何用到成本的
- * 单测都必须自带 MC 类型（或改用下面说的 {@code CostSpec} 拆分），不能再假定零 MC 可用。</p>
- *
- * <p><b>为什么还是这样加了</b>：成本是节点定义的一部分（{@code docs/design/UPGRADE_COST_DESIGN.md} §1
- * 把 {@code costs} 放在节点 JSON 里），而支付与加载期诊断都按节点取成本；
- * 若把成本挂在节点之外，就出现了「同一份节点数据分两处存放」的第二个真相。
- * 用 {@code CostEntry} 而不是这里自定义一个纯 record，是为了让
- * {@code Payments} / 校验器拿到的就是同一个类型，不必在边界上再转一次。</p>
- *
- * <p><b>如果日后要恢复纯度</b>，正解是抽一个纯 JDK 的 {@code CostSpec(ResourceLocation→String)}
- * 放在规则层，由 {@code CostEntry} 与之互转；但那属于独立重构，不在本次改动范围。</p>
+ * <p>成本由纯 JDK {@link dev.voidcore.logic.CostSpec} 表示，JSON、网络和 Minecraft 注册表
+ * 解析分别位于对应 adapter。</p>
  *
  * @param id       节点身份（全局唯一，存档按它存等级）
  * @param layer    垂直层级；所有依赖边必须满足 {@code layer(目标) > layer(前置)}
@@ -102,7 +68,7 @@ public record UpgradeNode(
         List<String> any,
         List<PrereqGroup> groups,
         List<String> notNodes,
-        List<dev.voidcore.logic.CostEntry> costs,
+        List<dev.voidcore.logic.CostSpec> costs,
         boolean enabled,
         Integer era,
         String eraEntry,
@@ -169,7 +135,7 @@ public record UpgradeNode(
      * 加载期已经报过错，运行期不该因为一份坏数据让整个核心停摆。
      * 与「隔离该节点」的处置相比，这条路径更温和，且症状可见（成本只收了第一项）。</p>
      */
-    public dev.voidcore.logic.CostEntry singleCost() {
+    public dev.voidcore.logic.CostSpec singleCost() {
         return this.costs.isEmpty() ? null : this.costs.get(0);
     }
 
@@ -192,7 +158,7 @@ public record UpgradeNode(
     @Deprecated
     public UpgradeNode(String id, int layer, Kind kind, Role role, Pacing pacing,
                        List<String> all, List<String> any, List<PrereqGroup> groups,
-                       List<String> notNodes, List<dev.voidcore.logic.CostEntry> costs,
+                       List<String> notNodes, List<dev.voidcore.logic.CostSpec> costs,
                        int maxLevel, boolean enabled, Integer era, String eraEntry,
                        String note, String source,
                        List<dev.voidcore.modifier.NodeEffect> effects) {
@@ -209,7 +175,7 @@ public record UpgradeNode(
     @Deprecated
     public UpgradeNode(String id, int layer, Kind kind, Role role, Pacing pacing,
                        List<String> all, List<String> any, List<PrereqGroup> groups,
-                       List<String> notNodes, List<dev.voidcore.logic.CostEntry> costs,
+                       List<String> notNodes, List<dev.voidcore.logic.CostSpec> costs,
                        int maxLevel, boolean enabled, Integer era, String eraEntry,
                        String note, String source,
                        List<dev.voidcore.modifier.NodeEffect> effects,
@@ -227,7 +193,7 @@ public record UpgradeNode(
     @Deprecated
     public UpgradeNode(String id, int layer, Kind kind, Role role, Pacing pacing,
                        List<String> all, List<String> any, List<PrereqGroup> groups,
-                       List<String> notNodes, List<dev.voidcore.logic.CostEntry> costs,
+                       List<String> notNodes, List<dev.voidcore.logic.CostSpec> costs,
                        int maxLevel, boolean enabled, Integer era, String eraEntry,
                        String note, String source) {
         this(id, layer, kind, role, pacing, all, any, groups, notNodes, costs,
@@ -243,7 +209,7 @@ public record UpgradeNode(
     /** Phase 3 便捷版：给 {@link Category} 枚举而不是原始字符串。 */
     public UpgradeNode(String id, int layer, Kind kind, Role role, Pacing pacing,
                        List<String> all, List<String> any, List<PrereqGroup> groups,
-                       List<String> notNodes, List<dev.voidcore.logic.CostEntry> costs,
+                       List<String> notNodes, List<dev.voidcore.logic.CostSpec> costs,
                        boolean enabled, Integer era, String eraEntry,
                        String note, String source,
                        List<dev.voidcore.modifier.NodeEffect> effects,

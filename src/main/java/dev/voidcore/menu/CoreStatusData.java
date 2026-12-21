@@ -5,6 +5,7 @@ import java.util.function.Supplier;
 import org.jetbrains.annotations.Nullable;
 
 import dev.voidcore.blockentity.PowerCoreBlockEntity;
+import dev.voidcore.upgrade.UpgradeUnlockEvaluator;
 import dev.voidcore.logic.QuantumLinkState;
 import dev.voidcore.structure.FormationState;
 import dev.voidcore.structure.StructureCheck;
@@ -105,11 +106,11 @@ final class CoreStatusData implements ContainerData {
      * 那会让玩家以为新核心的球体已经建好）。FE 容量取 {@code getMaxEnergyStored()}
      * （实现就是读配置 {@code feBufferCapacity}，可为 0）。</p>
      *
-     * <p><b>本轮追加的四个读数（编织已投入 / 满进度目标 / 结晶返还百分比 / 待入库结晶）
-     * 与上面那些在同一帧采样，不做任何本地推算</b>：目标值与返还百分比都是服务端按配置与
-     * 升级算出来的，客户端自己乘一遍就会与核心里的真值分叉。离线分支走 8 参构造
-     * （四个值全 0），所以 {@code weavingTarget()} 在离线时天然是 0 —— 界面据此把
-     * 「目标未知」与「目标为零」区分开。</p>
+     * <p><b>本轮追加的编织/结晶读数（编织已投入 / 满进度目标 / 结晶返还百分比 / 待入库结晶 /
+     * 编织联系度加成）与上面那些在同一帧采样，不做任何本地推算</b>：目标值、返还百分比与
+     * 加成量都是服务端按配置与升级算出来的，客户端自己乘一遍就会与核心里的真值分叉。
+     * 离线分支走 8 参构造（这些值全 0），所以 {@code weavingTarget()} 在离线时天然是 0 ——
+     * 界面据此把「目标未知」与「目标为零」区分开。</p>
      *
      * @param core       服务端核心；{@code null} = 这一帧没有可信的核心
      * @param connection 连接状态（由调用方按自己的判定优先级给出）
@@ -118,9 +119,10 @@ final class CoreStatusData implements ContainerData {
         if (core == null) {
             return new CoreStatus(connection, CoreStatus.OutputMode.OFFLINE, 0, 0.0F, 0.0F, 0.0F, 0, 0);
         }
-        // 联系度**不再夹到 1000**：虚境编织环成型后服务端会算出 >100% 的真实值，
+        // 联系度**不再夹到 1000**：时代三身份许可服务端计算 >100% 的真实值，
         // 在这里夹取等于把已解锁的超限读数抹平（界面会永远显示 100.0%）。
         // 越界保护交给展示层（条形填充夹 0..1，数字按像素宽裁剪）。
+        // 准入采样实际 double 的共享谓词，千分比只用于展示。
         return new CoreStatus(connection, outputMode(core), core.getContactPermille(),
                 rate(core.getAePerTick()), rate(core.getEmaRate()), rate(core.getBandwidth()),
                 Math.max(0, core.getFeStored()),
@@ -129,7 +131,8 @@ final class CoreStatusData implements ContainerData {
                 report(core.getWeavingRingFormation()),
                 quantumId(core.getQuantumLinkState()),
                 core.weavingInvested(), core.weavingTarget(), core.crystalReturnPercent(),
-                core.pendingCrystals());
+                core.pendingCrystals(), core.weavingContactBonus(),
+                UpgradeUnlockEvaluator.eraThreeContactAdmitted(core.getContact()));
     }
 
     /**

@@ -199,7 +199,7 @@ class ModifierCollectorTest {
             FactorMerger.Result merged = ModifierCollector.merge(List.of(), false);
 
             assertEquals(1.0D, merged.get(FactorRegistry.OUTPUT_BASE_AE), 1.0E-12D);
-            assertEquals(256.0D, merged.get(FactorRegistry.OUTPUT_MAX_VOID_ENERGY), 1.0E-12D);
+            assertEquals(36864.0D, merged.get(FactorRegistry.OUTPUT_MAX_VOID_ENERGY), 1.0E-12D);
             assertEquals(0.0D, merged.get(FactorRegistry.OUTPUT_CONTACT_BONUS), 1.0E-12D);
             assertEquals(0.0D, merged.get(FactorRegistry.OUTPUT_MULTIPLIER_BONUS), 1.0E-12D);
             assertEquals(1.0D, merged.get(FactorRegistry.OUTPUT_EFFICIENCY), 1.0E-12D);
@@ -218,14 +218,14 @@ class ModifierCollectorTest {
     }
 
     // =====================================================================================
-    // 4. 完整链路：等级 → 贡献 → Context → 输出
+    // 4. 完整链路：合成因子贡献 → FactorMerger → Context → 输出
     // =====================================================================================
 
     @Nested
-    @DisplayName("4. 端到端：买了 contact 3 级，满联系度输出从 257 变成 641")
+    @DisplayName("4. 端到端：合成因子贡献 → FactorMerger → Context → 满联系度输出")
     class EndToEnd {
 
-        /** 用默认配置 + 指定 B_C 构造 Context（模拟「收集层已算好」的结果）。 */
+        /** 用默认配置 + 合成 B_C/B_o 增量贡献，经 FactorMerger 后构造 Context（测试意图：合并因子 → Context → 输出）。 */
         private CalculationContext contextWith(double bC, double bO) {
             List<FactorContribution> cs = new java.util.ArrayList<>();
             if (bC != 0.0D) {
@@ -253,30 +253,30 @@ class ModifierCollectorTest {
         }
 
         @Test
-        @DisplayName("无升级：C=1 → 257")
+        @DisplayName("无升级（B_C=B_o=0）：C=1 → 36865")
         void baseline() {
-            assertEquals(257.0D, contextWith(0.0D, 0.0D).aePerTick(1.0D), 1.0E-9D);
+            assertEquals(36865.0D, contextWith(0.0D, 0.0D).aePerTick(1.0D), 1.0E-9D);
         }
 
         @Test
-        @DisplayName("contact 3 级（B_C=1.5）：C=1 → 641")
+        @DisplayName("合成B_C增量=1.5（M_C=2.5）：C=1 → 92161")
         void contactMaxed() {
-            // 1 + 256 * 1 * 2.5 * 1 * 1 = 641
-            assertEquals(641.0D, contextWith(1.5D, 0.0D).aePerTick(1.0D), 1.0E-9D);
+            // 1 + 36864 * 1 * 2.5 * 1 * 1 = 92161
+            assertEquals(92161.0D, contextWith(1.5D, 0.0D).aePerTick(1.0D), 1.0E-9D);
         }
 
         @Test
-        @DisplayName("output 3 级（B_o=1.5）：C=1 → 641")
+        @DisplayName("合成B_o增量=1.5（M_o=2.5）：C=1 → 92161")
         void outputMaxed() {
-            // 1 + 256 * 1 * 1 * 1 * 2.5 = 641
-            assertEquals(641.0D, contextWith(0.0D, 1.5D).aePerTick(1.0D), 1.0E-9D);
+            // 1 + 36864 * 1 * 1 * 1 * 2.5 = 92161
+            assertEquals(92161.0D, contextWith(0.0D, 1.5D).aePerTick(1.0D), 1.0E-9D);
         }
 
         @Test
-        @DisplayName("两者都 3 级：C=1 → 1601（两个 2.5 相乘）")
+        @DisplayName("合成B_C/B_o增量=1.5：C=1 → 230401（两个 2.5 相乘）")
         void bothMaxed() {
-            // 1 + 256 * 1 * 2.5 * 1 * 2.5 = 1601
-            assertEquals(1601.0D, contextWith(1.5D, 1.5D).aePerTick(1.0D), 1.0E-9D);
+            // 1 + 36864 * 1 * 2.5 * 1 * 2.5 = 230401
+            assertEquals(230401.0D, contextWith(1.5D, 1.5D).aePerTick(1.0D), 1.0E-9D);
         }
 
         @Test
@@ -333,7 +333,7 @@ class ModifierCollectorTest {
         void mergeNullIsSafe() {
             FactorMerger.Result merged = ModifierCollector.merge(null, false);
             assertNotNull(merged);
-            assertEquals(256.0D, merged.get(FactorRegistry.OUTPUT_MAX_VOID_ENERGY), 1.0E-12D);
+            assertEquals(36864.0D, merged.get(FactorRegistry.OUTPUT_MAX_VOID_ENERGY), 1.0E-12D);
         }
 
         @Test

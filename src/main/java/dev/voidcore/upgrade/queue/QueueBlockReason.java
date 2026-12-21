@@ -68,6 +68,7 @@ public sealed interface QueueBlockReason permits
         QueueBlockReason.MissingMaterials, QueueBlockReason.MissingRecipe,
         QueueBlockReason.InvalidNode, QueueBlockReason.QuarantinedNode,
         QueueBlockReason.DisabledNode, QueueBlockReason.WaitingPrerequisite,
+        QueueBlockReason.ActualContactTooLow,
         QueueBlockReason.MissingMatterPort,
         QueueBlockReason.UnreachableNotCondition, QueueBlockReason.OwnerChanged,
         QueueBlockReason.GlobalPause {
@@ -176,6 +177,19 @@ public sealed interface QueueBlockReason permits
      * @param nodeId 第一个未满足的前置节点 id —— <b>注意</b>：它是「缺谁」，不是「谁被我卡着」
      */
     record WaitingPrerequisite(String nodeId) implements QueueBlockReason {
+    }
+
+    /**
+     * 时代三入口的实际联系度未达到门槛。
+     *
+     * <p>与 {@link WaitingPrerequisite} 同属「等一个可恢复条件」，状态为
+     * {@link QueueStatus#WAITING_PREREQUISITE}，但原因必须独立：它等的是核心实际联系度
+     * 达到 100%，不是某个可购买的升级节点。只携带 {@code nodeId}，<b>不携带</b>变化的
+     * 实际 double —— 文案稳定，队列指纹不会因联系度小数抖动而变化。</p>
+     *
+     * @param nodeId 受时代三入口实际联系度门槛约束的入口节点 id
+     */
+    record ActualContactTooLow(String nodeId) implements QueueBlockReason {
     }
 
     /**

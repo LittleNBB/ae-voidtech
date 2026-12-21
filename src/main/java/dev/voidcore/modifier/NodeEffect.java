@@ -38,10 +38,13 @@ import java.util.Objects;
  * 诊断能准确说出「你写的是什么、允许的是什么」。</p>
  *
  * @param factorId 因子 id（如 {@code voidcore:throughput.base}）
- * @param op       原始 op 字符串；{@code null} = 未指定
+ * @param op       原始 op 字符串；{@code null} 或空白 = 未指定
  * @param value    数值
  */
 public record NodeEffect(String factorId, String op, double value) {
+
+    /** 单个节点允许声明的效果数量上限，校验与网络解码共用。 */
+    public static final int MAX_EFFECTS = 32;
 
     public NodeEffect {
         Objects.requireNonNull(factorId, "factorId");

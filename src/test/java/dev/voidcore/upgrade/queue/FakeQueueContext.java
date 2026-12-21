@@ -61,6 +61,9 @@ class FakeQueueContext implements QueueContext {
     /** 节点 id → 第一个未满足的前置 id（不在表里 = 前置全满足，即 OR 组已被别的分支满足）。 */
     final Map<String, String> unmetPrereq = new LinkedHashMap<>();
 
+    /** 「仅因时代三入口实际联系度未达门槛而不可购买」的节点 id（不在集合里 = 不因该门槛受阻）。 */
+    final Set<String> actualContactTooLowIds = new LinkedHashSet<>();
+
     /** 此刻付得起的节点 id。 */
     final Set<String> affordable = new LinkedHashSet<>();
 
@@ -124,6 +127,12 @@ class FakeQueueContext implements QueueContext {
 
     FakeQueueContext unmet(String nodeId, String prereqNodeId) {
         unmetPrereq.put(nodeId, prereqNodeId);
+        return this;
+    }
+
+    /** 让某个节点进入「仅因时代三入口实际联系度未达门槛而不可购买」的状态。 */
+    FakeQueueContext contactTooLow(String... nodeIds) {
+        actualContactTooLowIds.addAll(List.of(nodeIds));
         return this;
     }
 
@@ -224,6 +233,12 @@ class FakeQueueContext implements QueueContext {
         callLog.add("firstUnmetPrerequisite");
         // 返回 null = 前置全满足。这里直接复用 Map 的 null 语义，不需要额外哨兵。
         return unmetPrereq.get(nodeId);
+    }
+
+    @Override
+    public boolean actualContactTooLow(String nodeId) {
+        callLog.add("actualContactTooLow");
+        return actualContactTooLowIds.contains(nodeId);
     }
 
     @Override

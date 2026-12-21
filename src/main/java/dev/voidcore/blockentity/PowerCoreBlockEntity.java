@@ -551,7 +551,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     /** 已发出但还没进 ME / 还没被玩家领取的结晶数（恒 {@code >= 0}，饱和到 long 上界）。 */
     private long pendingCrystals;
 
-    /** 已投入虚境编织环的结晶数（满进度门槛见 {@link VoidCoreConfig#weavingFullProgressCost()}）。 */
+    /** 已投入虚境编织环的结晶数（满进度门槛见 {@link VoidCoreConfig.Params#weavingFullProgressCost}）。 */
     private int weavingInvested;
 
     /**
@@ -1285,14 +1285,20 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 【为什么拆环不丢进度】weavingInvested 存在 BE 里、跟着 progression 走，
         // 与「环此刻是否成型」无关。所以拆掉几块 → 本 Boolean 变假、加成暂停，
         // 但存量原样保留；重搭回去，同一个数立刻恢复满额加成，玩家不需要重新投一遍结晶。
+        VoidCoreConfig.Params params = VoidCoreConfig.currentParams();
         return ModifierCollector.moduleContributions(
                 this.sphereCheck.formed(), this.ringCheck.formed(),
                 this.weavingRingCheck.formed(),
-                CrystalReturn.weavingBonusRatio(this.weavingInvested, weavingTarget(),
-                        VoidCoreConfig.weavingContactBonus()));
+                CrystalReturn.weavingBonusRatio(this.weavingInvested, params.weavingFullProgressCost,
+                        params.weavingContactBonus));
     }
 
     // ---- 编织和结晶读数 ------------------------------------------------------------------
+
+    /** 当前服务器发布快照中的编织加成。 */
+    public double weavingContactBonus() {
+        return VoidCoreConfig.currentParams().weavingContactBonus;
+    }
 
     /** 已投入虚境编织环的结晶数。 */
     public int weavingInvested() {
@@ -1307,7 +1313,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 所以这里不做「离线返回 0」的伪装 —— 那会让本类自己也不可信。</p>
      */
     public int weavingTarget() {
-        return VoidCoreConfig.weavingFullProgressCost();
+        return VoidCoreConfig.currentParams().weavingFullProgressCost;
     }
 
     /**
@@ -1315,8 +1321,8 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      *
      * <p>直接由「解锁位 + 物质转换环是否成型」现算，不缓存 —— 拆环/重搭的同一 tick 就生效。</p>
      *
-     * <p><b>为什么是物质转换环而不是虚境编织环</b>：编织环的产出是联系度加成与过载开关
-     * （见 {@link #activeModuleContributions()} 与 {@code CoreMath.tick} 的过载入参），
+     * <p><b>为什么是物质转换环而不是虚境编织环</b>：编织环的产出是独立联系度加成
+     * （见 {@link #activeModuleContributions()}；超限许可由时代身份决定），
      * 它<b>不</b>参与返还率。曾有一版把这里接到编织环上，结果是「拆掉编织环，返还率跟着掉」
      * —— 而玩家拆编织环时并不会预期自己的返还账本被动。</p>
      *
@@ -1420,7 +1426,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         return ModifierCollector.collect(
                 this.levels,
                 dev.voidcore.upgrade.UpgradeTreeHolder.current(),
-                VoidCoreConfig.Params.fromConfig(),
+                VoidCoreConfig.currentParams(),
                 this.contact, this.emaRate,
                 this.contactDecayStartTick, this.contactDecayFrom,
                 collectTraces,
@@ -1495,8 +1501,8 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 虚境编织环的当前状态；球体未成型时为 {@link FormationState#NEEDS_SPHERE}。
      *
      * <p>与 {@link #getRingFormation()} 并列的第二份结论，<b>不</b>是它的派生值：
-     * 两个环各自整环成立才各自为 {@code FORMED}。界面/服务端要判断「允许过载」时
-     * 应当读它（{@code CoreMath.tick} 的 {@code allowOvercap} 入参）。</p>
+     * 两个环各自整环成立才各自为 {@code FORMED}。该状态供界面/服务端展示编织环
+     * 成型与投入进度；超限许可由时代身份决定。</p>
      */
     public StructureCheck getWeavingRingFormation() {
         return this.weavingRingCheck;
@@ -1691,7 +1697,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 自己拼一套条件必然与它漂移，而漂移的后果是「队列认为能买、购买时被拒」。
         dev.voidcore.upgrade.UpgradePlayerState state =
                 dev.voidcore.upgrade.UpgradePlayerState.of(
-                        stringKeyedLevels(), computeEra(snapshot, state0(stringKeyedLevels())));
+                        stringKeyedLevels(), computeEra(snapshot, state0(stringKeyedLevels())), getContact());
         java.util.List<String> candidates = new java.util.ArrayList<>();
         // 候选的排序依据单独收集：判定器只回答「能不能买」，
         // 而「先买哪个」需要 era/layer 这两个字段（见 AutoResearch.order 的注释）。
@@ -2000,6 +2006,59 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             this.craftingRequester.retryThrottle().clearNode(nodeId);
         }
         return removed ? QueueRemoveResult.REMOVED : QueueRemoveResult.NOT_PRESENT;
+    }
+
+    /** 显式级联与普通单删共用既有两阶段取消路径。 */
+    public QueueCascadeRemoveResult removeFromQueueCascadeByPlayer(
+            String nodeId, @Nullable java.util.UUID actor) {
+        var snapshot = dev.voidcore.upgrade.server.ServerUpgradeAccess.snapshot();
+        if (snapshot == null || !dev.voidcore.upgrade.server.ServerUpgradeAccess.isAvailable()
+                || nodeId == null || nodeId.isBlank()) {
+            return new QueueCascadeRemoveResult(java.util.List.of(), 0, 0);
+        }
+        String normalized = nodeId.toLowerCase(java.util.Locale.ROOT);
+        if (normalized.startsWith(VoidCore.MODID + ":")) {
+            normalized = normalized.substring(VoidCore.MODID.length() + 1);
+        }
+        String rootId = dev.voidcore.upgrade.server.ServerUpgradeAccess.node(normalized)
+                .map(dev.voidcore.upgrade.UpgradeNode::id).orElse(normalized);
+        var entries = this.upgradeQueue.entries();
+        var selected = dev.voidcore.upgrade.queue.QueueCascadePlanner.plan(snapshot,
+                dev.voidcore.upgrade.UpgradePlayerState.of(
+                        stringKeyedLevels(), currentEraRank(), getContact()),
+                entries, this.upgradeQueue.pendingRemoval(), rootId);
+        var present = new java.util.HashSet<String>();
+        for (var entry : entries) {
+            present.add(entry.nodeId());
+        }
+        // 所有拒绝必须先于任何 cancel，AE2 可在 cancel 内同步回调。
+        for (String id : selected) {
+            this.upgradeQueue.rejectByPlayer(id);
+        }
+        for (String id : selected) {
+            removeFromQueueByPlayer(id, actor);
+        }
+        int removed = 0;
+        int pending = 0;
+        for (String id : selected) {
+            if (present.contains(id)) {
+                if (!this.upgradeQueue.contains(id)) {
+                    removed++;
+                } else if (this.upgradeQueue.isPendingRemoval(id)) {
+                    pending++;
+                }
+            }
+        }
+        setChanged();
+        return new QueueCascadeRemoveResult(selected, removed, pending);
+    }
+
+    /** 数量按取消调用完成后的实际队列事实计算。 */
+    public record QueueCascadeRemoveResult(java.util.List<String> selectedNodeIds,
+                                            int removed, int pending) {
+        public QueueCascadeRemoveResult {
+            selectedNodeIds = java.util.List.copyOf(selectedNodeIds);
+        }
     }
 
     /** {@link #removeFromQueueByPlayer} 的三种结果。 */
@@ -2313,7 +2372,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         // 2026-12-05：改为走 buildContext(...)，让本方法、currentBatch()、
         // throughputPerTick() 三处共用**同一份**模块贡献集合。直接调 collect 会让
         // 「槽容量」与「实际吞噬」拿到不同的 batch（模块成型时差 25%）。
-        // 配置快照（Params.fromConfig）也随之收进 buildContext，热路径上少一次重复读取。
+        // 配置快照（currentParams）也随之收进 buildContext，热路径上少一次重复读取。
         dev.voidcore.modifier.CalculationContext ctx = buildContext(false);
 
         // ---- 统一吞噬结算（防双倍消耗）：所有供给通道共用**同一个**吞吐额度。----
@@ -2394,12 +2453,13 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
 
         // Context 已带运行期状态（contact / ema / decay 进度），直接用。
         //
-        // 过载开关 = 编织环成型 **且** 已投满额（2026-12-07 需求变更）。
-        // 只成型不算：成形只说明「结构搭对了」，满额才说明「玩家真的喂满了这台机器」。
-        // 供料仍须足够 —— effectiveQ 与带宽、contact.qReference 那条曲线一个字都没动，
-        // 超限数值与发电曲线依旧分开核算（过载只抬「允许到达的上限」，不是白送产能）。
-        boolean allowOvercap = this.weavingRingCheck.formed()
-                && CrystalReturn.isWeavingComplete(this.weavingInvested, weavingTarget());
+        // 过载许可 = 时代身份达到时代三（owner e1017 / item118）：进入时代三后由时代身份
+        // 授予超 100% 许可；时代二达到真实 100% 只产生入口购买资格，实际联系度仍由供料、
+        // 吞吐与现行追随曲线计算。编织环只按既有独立加成逻辑参与输出，不再决定超限许可。
+        // 本 tick 复用同一轮已购入口推导的 gateEraRank（matterEraRank：快照不可用时为
+        // UNKNOWN_ERA_RANK=0，条件为 false，保持 fail-closed）。
+        // 供料仍须足够 —— effectiveQ 与带宽、contact.qReference 曲线未变，超限只抬上限。
+        boolean allowOvercap = gateEraRank >= 3;
         double effectiveBandwidth = quotaMode
                 ? ctx.throughputPerTick() * 1.10D : ctx.throughputPerTick();
         CoreMath.Result out = quotaMode
@@ -2479,7 +2539,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             setChanged();
         }
 
-        if (VoidCoreConfig.DEBUG_LOG_ENERGY_PER_SECOND.get()
+        if (VoidCoreConfig.currentParams().debugLogEnergyPerSecond
                 && this.tickCounter % TICKS_PER_SECOND == 0L) {
             VoidCore.LOGGER.info(
                     "[voidcore] power_core at {}: contact={} ema={}/t bw={} speed={} ae={}/t consumed={} waste={} mode={}",
@@ -2547,7 +2607,8 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * @param ae 本 tick 的产能量（AE 单位，{@code >= 0}）
      */
     private void accumulateFe(double ae) {
-        double fePerAe = VoidCoreConfig.fePerAe();
+        VoidCoreConfig.Params params = VoidCoreConfig.currentParams();
+        double fePerAe = params.fePerAe;
         // 配置非法（0 / 负 / NaN）时不产出 FE，也不记账 —— 与旧实现同口径。
         double feGain = (ae > 0.0D && fePerAe > 0.0D) ? ae * fePerAe : 0.0D;
         if (Double.isInfinite(feGain) || feGain < 0.0D) {
@@ -2565,7 +2626,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         }
 
         FeRouting.Result result = FeRouting.settle(
-                this.feStored, feGain, accepted, Math.max(0, VoidCoreConfig.feBufferCapacity()));
+                this.feStored, feGain, accepted, Math.max(0, params.feBufferCapacity));
         this.feStored = result.bufferedAfter();
         if (result.wasted() > 0.0D) {
             // 缓冲满 + 网络不收 = 真的浪费（与 AE 侧「网络吃不下」同一套统计口径）。
@@ -3042,7 +3103,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 当前吞吐上限（个/tick，摊销值），供 GUI 显示。
      *
      * <p><b>M2-059 Step 3a：与主路径同源</b>。旧实现这里自己造一份
-     * {@code Params.fromConfig()} 而不经 {@code applyEffects}，与 {@code tickServer}
+     * {@code currentParams()} 而不经 {@code applyEffects}，与 {@code tickServer}
      * 不同源——当时唯一被折的字段无人读取所以无害，但接通因子消费后会变成
      * 「槽容量按 A 算、实际吞噬按 B 算」（症状：槽能装 N 个却每 tick 只吃 M 个）。
      * 现在两者都走 {@code ModifierCollector}，结构上不可能再分叉。</p>
@@ -4226,7 +4287,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         }
         // 时代按「只有等级表」的状态推算（era 参数此刻还不该被读，给 FIRST_ERA 只是为了让
         // UpgradePlayerState 的清洗规则只有一份实现，见 state0）。
-        UpgradePlayerState state = UpgradePlayerState.of(levels, computeEra(snapshot, state0(levels)));
+        UpgradePlayerState state = UpgradePlayerState.of(levels, computeEra(snapshot, state0(levels)), getContact());
 
         // 节点 id 统一成快照口径（调用方可能传 "voidcore:bandwidth" 完整写法）。
         // 快照里查不到时原样交给闸门，由它返回 NO_NODE（判定只此一处，不在这里预先拒绝）。

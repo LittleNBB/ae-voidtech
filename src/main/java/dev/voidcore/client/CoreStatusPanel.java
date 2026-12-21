@@ -312,7 +312,7 @@ public final class CoreStatusPanel {
 
         List<Component> lines = new ArrayList<>(3);
         lines.add(weavingMaterials(status));
-        if (weavingLimitLifted(status)) {
+        if (weavingBonusComplete(status)) {
             lines.add(Component.translatable("gui.voidcore.structure.weaving_ring.contact_hint"));
         } else {
             lines.add(Component.translatable(active ? "gui.voidcore.weaving.tip.invest"
@@ -371,7 +371,7 @@ public final class CoreStatusPanel {
                 String.format(Locale.ROOT, "%,d", status.weavingTarget()));
     }
 
-    private static boolean weavingLimitLifted(CoreStatus status) {
+    private static boolean weavingBonusComplete(CoreStatus status) {
         return weavingRingActive(status) && status.weavingComplete();
     }
 
@@ -697,11 +697,10 @@ public final class CoreStatusPanel {
      * 那样「有一点联系」和「一点都没有」看起来一样。这里把最低档提到
      * {@link VoidPalette#SHADOW}（下一档的色阶），不新增色相：这是可读性下限，不是新档位。</p>
      *
-     * <h2>超过 100%（虚境编织环成型后）</h2>
+     * <h2>超过 100%（时代三身份许可）</h2>
      * <p>服务端会报出 &gt;1000‰ 的真实值，这里是<b>唯一</b>负责「读起来是什么样」的地方：</p>
      * <ul>
-     *   <li><b>数字画真实值</b>（142.5%），不再夹到 100.0% —— 夹掉它等于把玩家刚建好的
-     *       那个环的效果藏起来；</li>
+     *   <li><b>数字画真实值</b>（142.5%），保留进入时代三后积累的超限读数；</li>
      *   <li><b>横条填充恒在 0..1</b>：条是「相对 100% 的进度尺」，超出的部分没有像素可以画，
      *       按比例放大就会画到轨道外面去（那是像素溢出，不是超限显示）；</li>
      *   <li><b>超限时数字与填充换成深紫灰</b>（{@link #CONTACT_OVER_CAP}）：
@@ -777,11 +776,7 @@ public final class CoreStatusPanel {
 
         List<Component> tip = new ArrayList<>(2);
         tip.add(Component.translatable("gui.voidcore.core_status.tip.contact", number));
-        if (status.weavingTarget() > 0) {
-            tip.add(Component.translatable(weavingLimitLifted(status)
-                    ? "gui.voidcore.structure.weaving_ring.contact_hint"
-                    : "gui.voidcore.weaving.tip.limit"));
-        }
+        tip.add(Component.translatable("gui.voidcore.weaving.tip.limit"));
         addHover(innerLeft, rowY - 1, rowW, 10, tip);
     }
 

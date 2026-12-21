@@ -1,6 +1,8 @@
 package dev.voidcore.upgrade.net;
 
 import java.util.List;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 
 import dev.voidcore.VoidCore;
 import dev.voidcore.upgrade.UpgradeNode;
@@ -102,6 +104,18 @@ public final class UpgradeTreeSyncSender {
     private UpgradeTreeSyncSender() {
     }
 
+    /**
+     * 某个玩家当前授权核心的队列填充入口。
+     *
+     * <p>生产路径由 {@code PowerCoreBlockEntity#buildSyncPayloadWithQueue} 提供；
+     * 它是本类与「核心」之间的唯一抽象。单玩家路径与发布广播共用这一入口，
+     * 测试也能用真实载荷构建替身直接验证逐玩家发送，而不必启动 Minecraft 服务器。</p>
+     */
+    @FunctionalInterface
+    interface QueuePayloadBuilder {
+        UpgradeTreeSyncPayload build(UpgradeTreeSyncPayload base);
+    }
+
     // -----------------------------------------------------------------------
     // 注册
     // -----------------------------------------------------------------------
@@ -183,10 +197,41 @@ public final class UpgradeTreeSyncSender {
             return;
         }
 
-        UpgradeTreeSyncPayload payload = buildCurrentPayload();
-        PacketDistributor.sendToAllPlayers(payload);
+        // 发布后的树快照只构建一次：所有在线玩家拿到同一 generation 的树。
+        // 不能再用 sendToAllPlayers(base)：base 的队列段是默认空队列，而客户端
+        // UpgradeTreeSyncHandler 无条件接受队列段，会把在线玩家的队列视图清空。
+        // 这里逐玩家复用 buildPayloadFor，把各自授权核心的真实队列随同一份树发给本人。
+        UpgradeTreeSyncPayload base = buildCurrentPayload();
+        broadcastPayloads(
+                server.getPlayerList().getPlayers(),
+                base,
+                UpgradeTreeSyncSender::buildPayloadFor,
+                (player, payload) -> PacketDistributor.sendToPlayer(player, payload));
         VoidCore.LOGGER.debug("[voidcore] 升级树快照已广播：gen={} available={} nodes={}",
-                payload.generation(), payload.available(), payload.nodes().size());
+                base.generation(), base.available(), base.nodes().size());
+    }
+
+    /**
+     * 逐玩家广播的最小可测单元：对每个在线玩家构造本人载荷并发送。
+     *
+     * <p>生产路径传入已发布一次的 {@code base}、{@link #buildPayloadFor} 与
+     * {@link PacketDistributor#sendToPlayer}。没有在线玩家时不调用构造器或发送器。
+     * 该接缝只承载「发给谁、发什么」这一条发包职责，不复制核心解析或队列求值。</p>
+     */
+    static <P> int broadcastPayloads(
+            List<P> players,
+            UpgradeTreeSyncPayload base,
+            BiFunction<P, UpgradeTreeSyncPayload, UpgradeTreeSyncPayload> payloadForPlayer,
+            BiConsumer<P, UpgradeTreeSyncPayload> sender) {
+        if (players == null || players.isEmpty()) {
+            return 0;
+        }
+        int sent = 0;
+        for (P player : players) {
+            sender.accept(player, payloadForPlayer.apply(player, base));
+            sent++;
+        }
+        return sent;
     }
 
     /**
@@ -273,19 +318,52 @@ public final class UpgradeTreeSyncSender {
      */
     public static UpgradeTreeSyncPayload buildPayloadFor(@org.jetbrains.annotations.Nullable
                                                          net.minecraft.server.level.ServerPlayer player) {
-        UpgradeTreeSyncPayload base = buildCurrentPayload();
-        dev.voidcore.blockentity.PowerCoreBlockEntity core = resolveCoreOf(player);
-        if (core == null || !base.available()) {
+        return buildPayloadFor(player, buildCurrentPayload());
+    }
+
+    /**
+     * 用指定的已发布基础载荷为某个玩家构造载荷。
+     *
+     * <p>广播路径对同一代已发布快照只构建一次基础载荷，再为每个在线玩家各自补队列；
+     * 单玩家路径与测试复用同一套降级语义：无授权核心或树不可用时原样返回基础载荷，
+     * 队列构造异常时退回基础载荷。</p>
+     */
+    static UpgradeTreeSyncPayload buildPayloadFor(
+            @org.jetbrains.annotations.Nullable net.minecraft.server.level.ServerPlayer player,
+            UpgradeTreeSyncPayload base) {
+        return fillQueue(base, resolveQueueBuilder(player));
+    }
+
+    /**
+     * 把授权核心的队列视图填入基础载荷。
+     *
+     * <p>没有授权核心、树不可用或队列构造异常时都退回基础载荷（保持原单玩家路径语义）。</p>
+     */
+    static UpgradeTreeSyncPayload fillQueue(
+            UpgradeTreeSyncPayload base,
+            @org.jetbrains.annotations.Nullable QueuePayloadBuilder queuePayload) {
+        if (queuePayload == null || !base.available()) {
             return base;
         }
         try {
-            return core.buildSyncPayloadWithQueue(base);
+            return queuePayload.build(base);
         } catch (RuntimeException e) {
             // 队列数据出问题（求值异常等）不该让玩家连升级树都收不到。
             // 降级成「树正常、队列为空」，并留一条日志。
             VoidCore.LOGGER.warn("[voidcore] 构造队列同步数据失败，本次只发升级树", e);
             return base;
         }
+    }
+
+    /**
+     * 解析玩家授权核心对应的队列填充入口；没有授权核心时返回 {@code null}。
+     * 核心解析沿用 {@link #resolveCoreOf}（菜单优先、无效菜单失败关闭）。
+     */
+    @org.jetbrains.annotations.Nullable
+    private static QueuePayloadBuilder resolveQueueBuilder(
+            @org.jetbrains.annotations.Nullable net.minecraft.server.level.ServerPlayer player) {
+        dev.voidcore.blockentity.PowerCoreBlockEntity core = resolveCoreOf(player);
+        return core == null ? null : core::buildSyncPayloadWithQueue;
     }
 
     /**

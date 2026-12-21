@@ -22,7 +22,7 @@
   ],
   "prerequisites": {
     "all": [
-      "e2h_cap"
+      "era2_entry"
     ],
     "any": [],
     "groups": []

@@ -78,7 +78,8 @@ import org.jetbrains.annotations.Nullable;
  *    a. 已购且不是活动项 → 进 toRemove，outcome 占位 READY/null（不参与动作决策）
  *    b. 是活动项        → CRAFTING / CANCEL_REQUESTED，reason = null，到此为止
  *    c. 其余：nodeState → ownerChanged → permanentlyBlocked
- *            → firstUnmetPrerequisite → canAffordNow → missingFor（命中即停）
+ *            → firstUnmetPrerequisite → actualContactTooLow → missingMatterPort
+ *            → canAffordNow → missingFor（命中即停）
  *
  * ③ 决策（全部求值完成后）：
  *    toRemove 非空        → Remove(toRemove)      ← 只改本地队列，可先做
@@ -535,6 +536,17 @@ public final class QueuePlanner {
         if (unmet != null) {
             return new EntryOutcome(nodeId, QueueStatus.WAITING_PREREQUISITE,
                     new QueueBlockReason.WaitingPrerequisite(unmet));
+        }
+
+        // ---- 实际联系度（时代三入口门槛，排在普通前置之后、支付/缺料/合成之前）----
+        //
+        // 只在 evaluator 明确返回 ActualContactTooLow 时成立（时代三入口且实际联系度
+        // 未达到有限 >= 1.0）。状态与前置未满足同归 WAITING_PREREQUISITE（可自愈的等待，
+        // 不下合成单也不执行），但原因独立成 ActualContactTooLow(nodeId)，避免 UI 把
+        // 「等 100% 联系度」显示成「等某个可购买的升级节点」。
+        if (ctx.actualContactTooLow(nodeId)) {
+            return new EntryOutcome(nodeId, QueueStatus.WAITING_PREREQUISITE,
+                    new QueueBlockReason.ActualContactTooLow(nodeId));
         }
 
         // ---- 物质转化端口（独立于升级前置，只在该节点本可购买时成立）----

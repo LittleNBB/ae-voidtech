@@ -66,6 +66,8 @@ public final class QueuePanel {
             TOGGLE,
             /** 取消这一项。 */
             REMOVE,
+            /** 显式级联取消。 */
+            CASCADE_REMOVE,
             /** 上移。 */
             MOVE_UP,
             /** 下移。 */
@@ -258,11 +260,12 @@ public final class QueuePanel {
         int noX = left + dev.voidcore.upgrade.client.QueuePanelGeometry.ROW_PAD + 2;
         g.drawString(font, no, noX, y + 4, VoidPalette.SHADOW, false);
 
-        // 节点名：从行号右侧开始，且必须让出「状态徽章 + 三个按钮」的宽度，
+        // 节点名从行号右侧开始，为状态徽章和四个按钮保留宽度。
         // 否则长节点名会画到徽章与按钮上面（那是最刺眼的一类重叠）。
         String name = shortName(item.nodeId());
         String badge = statusText(item.status());
-        int reservedRight = dev.voidcore.upgrade.client.QueuePanelGeometry.ROW_PAD + font.width(badge) + 1 + (dev.voidcore.upgrade.client.QueuePanelGeometry.BTN + 1) * 3 + 2;
+        int buttonLeft = dev.voidcore.upgrade.client.QueuePanelGeometry.cascadeButtonX(left, width);
+        int reservedRight = left + width - buttonLeft + font.width(badge) + 4;
         int nameX = noX + font.width(no) + 2;
         int nameSpace = Math.max(0, (left + width - reservedRight) - nameX);
         if (nameSpace > 0) {
@@ -272,13 +275,13 @@ public final class QueuePanel {
 
         // 状态徽章：右上角。颜色取自 VoidPalette 的离散档位（无渐变）。
         int badgeW = font.width(badge);
-        int badgeX = left + width - dev.voidcore.upgrade.client.QueuePanelGeometry.ROW_PAD - badgeW - 1;
+        int badgeX = buttonLeft - badgeW - 2;
         g.drawString(font, badge, badgeX, y + 4, statusColor(item.status()), false);
 
         // 第二行：缺口（有就显示，最多 3 项）+ 溢出。
         // 可用宽度要让出按钮区（第二行不与按钮重叠，但右侧留白更整齐）。
         int textY = y + 12;
-        int detailSpace = Math.max(0, width - dev.voidcore.upgrade.client.QueuePanelGeometry.ROW_PAD * 2 - 2 - (dev.voidcore.upgrade.client.QueuePanelGeometry.BTN + 1) * 3);
+        int detailSpace = Math.max(0, buttonLeft - noX - 2);
         String detail = gapText(item);
         if (!detail.isEmpty() && detailSpace > 0) {
             g.drawString(font, clip(font, detail, detailSpace), noX, textY,
@@ -301,14 +304,17 @@ public final class QueuePanel {
 
         // ---- 操作按钮：× ↑ ↓ ----
         int btnY = y + 4;
-        int removeX = left + width - dev.voidcore.upgrade.client.QueuePanelGeometry.ROW_PAD - dev.voidcore.upgrade.client.QueuePanelGeometry.BTN - 1;
-        int upX = removeX - dev.voidcore.upgrade.client.QueuePanelGeometry.BTN - 1;
-        int downX = upX - dev.voidcore.upgrade.client.QueuePanelGeometry.BTN - 1;
+        int removeX = dev.voidcore.upgrade.client.QueuePanelGeometry.removeButtonX(left, width);
+        int upX = dev.voidcore.upgrade.client.QueuePanelGeometry.upButtonX(left, width);
+        int downX = dev.voidcore.upgrade.client.QueuePanelGeometry.downButtonX(left, width);
+        int cascadeX = dev.voidcore.upgrade.client.QueuePanelGeometry.cascadeButtonX(left, width);
 
+        drawButton(g, font, cascadeX, btnY, "!", isHovered(mouseX, mouseY, cascadeX, btnY));
         drawButton(g, font, removeX, btnY, "x", isHovered(mouseX, mouseY, removeX, btnY));
         drawButton(g, font, upX, btnY, "^", isHovered(mouseX, mouseY, upX, btnY));
         drawButton(g, font, downX, btnY, "v", isHovered(mouseX, mouseY, downX, btnY));
 
+        hits.add(new Hit(Hit.Kind.CASCADE_REMOVE, item.nodeId(), 0));
         hits.add(new Hit(Hit.Kind.REMOVE, item.nodeId(), 0));
         hits.add(new Hit(Hit.Kind.MOVE_UP, item.nodeId(), -1));
         hits.add(new Hit(Hit.Kind.MOVE_DOWN, item.nodeId(), 1));
@@ -410,10 +416,14 @@ public final class QueuePanel {
             QueueItemWire item = items.get(i);
             int rowY = top + TITLE_H + i * dev.voidcore.upgrade.client.QueuePanelGeometry.ROW_H;
             int btnY = rowY + 4;
-            int removeX = left + width - dev.voidcore.upgrade.client.QueuePanelGeometry.ROW_PAD - dev.voidcore.upgrade.client.QueuePanelGeometry.BTN - 1;
-            int upX = removeX - dev.voidcore.upgrade.client.QueuePanelGeometry.BTN - 1;
-            int downX = upX - dev.voidcore.upgrade.client.QueuePanelGeometry.BTN - 1;
+            int removeX = dev.voidcore.upgrade.client.QueuePanelGeometry.removeButtonX(left, width);
+            int upX = dev.voidcore.upgrade.client.QueuePanelGeometry.upButtonX(left, width);
+            int downX = dev.voidcore.upgrade.client.QueuePanelGeometry.downButtonX(left, width);
+            int cascadeX = dev.voidcore.upgrade.client.QueuePanelGeometry.cascadeButtonX(left, width);
 
+            if (inRect(mouseX, mouseY, cascadeX, btnY)) {
+                return new Hit(Hit.Kind.CASCADE_REMOVE, item.nodeId(), 0);
+            }
             if (inRect(mouseX, mouseY, removeX, btnY)) {
                 return new Hit(Hit.Kind.REMOVE, item.nodeId(), 0);
             }
@@ -556,7 +566,9 @@ public final class QueuePanel {
         return switch (hit.kind()) {
             case TOGGLE -> Component.literal(expanded ? "收起队列" : "展开队列")
                     .withStyle(ChatFormatting.GRAY);
-            case REMOVE -> Component.literal("移出队列（合成中会等 AE2 确认）")
+            case REMOVE -> Component.translatable("gui.voidcore.queue.remove_hint")
+                    .withStyle(ChatFormatting.GRAY);
+            case CASCADE_REMOVE -> Component.translatable("gui.voidcore.queue.cascade_remove_hint")
                     .withStyle(ChatFormatting.GRAY);
             case MOVE_UP -> Component.literal("上移").withStyle(ChatFormatting.GRAY);
             case MOVE_DOWN -> Component.literal("下移").withStyle(ChatFormatting.GRAY);

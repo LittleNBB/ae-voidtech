@@ -559,6 +559,8 @@ public final class VoidCoreCommands {
                     "节点 " + n.nodeId() + " 被禁用（数据包里 enabled=false）";
             case dev.voidcore.upgrade.queue.QueueBlockReason.WaitingPrerequisite p ->
                     "等前置 " + p.nodeId() + "（买下它就能推进）";
+            case dev.voidcore.upgrade.queue.QueueBlockReason.ActualContactTooLow c ->
+                    "节点 " + c.nodeId() + " 需要实际联系度达到 100% 才能进入时代三";
             case dev.voidcore.upgrade.queue.QueueBlockReason.MissingMatterPort m ->
                     "节点 " + m.nodeId() + " 缺物质转化端口"
                             + "（在物质转化环的衬板位安装端口后再研究）";

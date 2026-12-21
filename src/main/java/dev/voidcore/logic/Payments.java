@@ -28,7 +28,7 @@ import org.jetbrains.annotations.Nullable;
  * 两条通道都要求「整单成功」。</p>
  *
  * <h2>标签语义（本次修复的核心）</h2>
- * <p>一次购买只有 0 或 1 条 {@link CostEntry}，而它可能是一个<b>标签</b>。
+ * <p>一次购买只有 0 或 1 条 {@link CostSpec}，而它可能是一个<b>标签</b>。
  * 标签的正确语义是「<b>这些候选物品合计</b>凑够一个总数」，例如
  * {@code #c:ingots/copper ×10} 可以由「A 4 个 + B 6 个」支付。</p>
  *

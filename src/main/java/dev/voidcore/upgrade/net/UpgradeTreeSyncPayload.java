@@ -202,8 +202,14 @@ public record UpgradeTreeSyncPayload(
      * <p>升号理由仍同构：旧客户端只认 24 个槽，它会<b>忽略</b>多出来的五个读数 ——
      * 界面不崩，但编织进度条永远不动、结晶返还那一行永远不出现，玩家会以为
      * 「材料投进去没起作用」。这又是静默的语义分叉，只能靠握手期拒绝版本不一致的客户端。</p>
+     *
+     * <h2>版本 12：SERVER 配置编织加成同步</h2>
+     * <p>CoreStatus 从 29 增至 31 槽，同步服务端权威 weavingContactBonus；客户端升级预览
+     * 读取该同步值，避免与本机配置分叉，因此旧版本客户端需在握手时拒绝。</p>
      */
-    public static final String PROTOCOL_VERSION = "11";
+    // 版本 13：CoreStatus 31→32，槽 30 为准入确认（0 = 未确认/未同步），连接态最后。
+    // 旧客户端会错读建造块起点，必须在共享 registrar 握手期拒绝。
+    public static final String PROTOCOL_VERSION = "13";
 
     // -----------------------------------------------------------------------
     // 单个节点的线格式
@@ -249,8 +255,8 @@ public record UpgradeTreeSyncPayload(
                     }
                     String note = ByteBufCodecs.STRING_UTF8.decode(buf);
                     // M2-043：成本随节点下发（与 UpgradeNodeCodec 共用同一套字节布局）
-                    java.util.List<dev.voidcore.logic.CostEntry> costs =
-                            dev.voidcore.logic.CostEntry.readList(asFriendly(buf));
+                    java.util.List<dev.voidcore.logic.CostSpec> costs =
+                            CostSpecFriendlyBufCodec.readList(asFriendly(buf));
                     // Step 2：效果随节点下发。**必须紧跟 costs**，与 UpgradeNodeCodec
                     // 的 STREAM_CODEC 逐字节一致 —— 两处顺序不同会让客户端解出乱码，
                     // 且只在真实联机时暴露（M2-045 已经踩过一次这个坑）。
@@ -302,7 +308,7 @@ public record UpgradeTreeSyncPayload(
                             buf, node.eraEntry() == null ? "" : node.eraEntry());
                     ByteBufCodecs.STRING_UTF8.encode(buf, node.note());
                     // M2-043：成本必须在 note 之后写，与 decode 顺序严格一致
-                    dev.voidcore.logic.CostEntry.writeList(asFriendly(buf), node.costs());
+                    CostSpecFriendlyBufCodec.writeList(asFriendly(buf), node.costs());
                     // Step 2：效果紧跟 costs（与 decode 顺序严格一致，也与
                     // UpgradeNodeCodec.STREAM_CODEC 的写入位置一致）
                     dev.voidcore.upgrade.net.NodeEffectWire.writeList(asFriendly(buf), node.effects());
@@ -319,7 +325,7 @@ public record UpgradeTreeSyncPayload(
     /**
      * 把裸 {@code ByteBuf} 视作 {@code FriendlyByteBuf}。
      *
-     * <p>整包 codec 的泛型是 {@code ByteBuf}，但 {@code CostEntry} 的读写
+     * <p>整包 codec 的泛型是 {@code ByteBuf}，但 {@code CostSpec} 的读写
      * 用的是 {@code FriendlyByteBuf} 的 writeVarInt/writeUtf。两者操作同一段字节，
      * 类型上需要一次显式转换。</p>
      */

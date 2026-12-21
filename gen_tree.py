@@ -273,7 +273,6 @@ E2_HUBS = [
     ("e2h_eff",  O_EFF,   0.3,   "效率枢纽",     "throughput"),
     ("e2h_pbase",O_PBASE, 40.0,  "保底枢纽",     "throughput"),
     ("e2h_fast", T_INT,   0.85,  "急速枢纽",     "throughput"),
-    ("e2h_cap",  C_CAP,   1.5,   "上限枢纽",     "contact"),
 ]
 for hid, factor, value, label, cat in E2_HUBS:
     add(hid, 9, 2, "numeric", "mainline", "numeric_progression", cat,
@@ -288,7 +287,6 @@ E2_BRANCHES = [
     ("e2h_thr",  "fast",  T_INT,   0.82,  3, "急速推进"),
     ("e2h_thr",  "ratio", T_RATIO, 0.15,  2, "比例推进"),
     ("e2h_con",  "bonus", C_BONUS, 0.4,   3, "联系推进"),
-    ("e2h_con",  "cap",   C_CAP,   1.5,   3, "上限推进"),
     ("e2h_con",  "bonus2",C_BONUS, 0.5,   2, "联系强化"),
     ("e2h_void", "void",  O_VOID,  384.0, 3, "虚空推进"),
     ("e2h_void", "eff",   O_EFF,   0.25,  3, "效率推进"),
@@ -303,12 +301,11 @@ E2_BRANCHES = [
     ("e2h_pbase","b",     O_VOID,  448.0, 2, "虚空精炼"),
     ("e2h_fast", "a",     T_INT,   0.84,  2, "急速精炼"),
     ("e2h_fast", "b",     T_RATIO, 0.16,  2, "比例精炼"),
-    ("e2h_cap",  "a",     C_CAP,   1.6,   2, "上限精炼"),
     ("e2h_cap",  "b",     C_BONUS, 0.45,  2, "联系精炼"),
 ]
 for hub, suffix, factor, value, length, label in E2_BRANCHES:
     layer = 10
-    prev = hub
+    prev = "era2_entry" if hub == "e2h_cap" else hub
     for i in range(1, length + 1):
         nid = f"{hub}_{suffix}_{i}"
         add(nid, layer, 2, "numeric", "branch" if i == 1 else "sub_branch",
@@ -323,13 +320,13 @@ for hub, suffix, factor, value, length, label in E2_BRANCHES:
 # 三条支路汇回一个节点 —— 这是「分岔后收束」，也是 DAG 里真正的多前置。
 E2_JOIN = [
     ("e2j_thr",  "e2h_thr",  ["batch_3", "fast_3", "ratio_2"],  "吞吐三路合流"),
-    ("e2j_con",  "e2h_con",  ["bonus_3", "cap_3", "bonus2_2"],  "联系三路合流"),
+    ("e2j_con",  "e2h_con",  ["bonus_3", "bonus2_2"],           "联系三路合流"),
     ("e2j_void", "e2h_void", ["void_3", "eff_3", "pbase_2"],    "虚空三路合流"),
     ("e2j_out",  "e2h_out",  ["mult_3", "eff2_3", "pbase2_2"],  "输出三路合流"),
     ("e2j_eff",  "e2h_eff",  ["a_2", "b_2"],                    "效率双路合流"),
     ("e2j_pbase","e2h_pbase",["a_2", "b_2"],                    "保底双路合流"),
     ("e2j_fast", "e2h_fast", ["a_2", "b_2"],                    "急速双路合流"),
-    ("e2j_cap",  "e2h_cap",  ["a_2", "b_2"],                    "上限双路合流"),
+    ("e2j_cap",  "e2h_cap",  ["b_2"],                           "上限双路合流"),
 ]
 for jid, hub, suffixes, desc in E2_JOIN:
     add(jid, 13, 2, "numeric", "junction", "numeric_progression", "convenience",

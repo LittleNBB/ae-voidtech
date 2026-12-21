@@ -56,13 +56,13 @@ public final class NodeEffectWire {
      * 作者本该拆成多个节点（每个节点一条「升级动机」更容易读）。
      * 真需要更多时应改协议（分包/按因子分组），而不是抬高这个上限。</p>
      */
-    private static final int MAX_EFFECTS = 32;
+    private static final int MAX_EFFECTS = NodeEffect.MAX_EFFECTS;
 
     /** 写一个效果。 */
     public static void write(FriendlyByteBuf buf, NodeEffect effect) {
         buf.writeUtf(effect.factorId());
-        // op 可空：用存在位而不是空串，避免「作者真的写了个空 op」与「没写」混淆
-        //（后者用默认规则，前者应报 INVALID_OP）。
+        // null 或空白 op 由 NodeEffect.validate 按默认规则处理。
+        // 线格式以存在位保留原字符串。
         buf.writeBoolean(effect.op() != null);
         if (effect.op() != null) {
             buf.writeUtf(effect.op());

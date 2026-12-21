@@ -67,9 +67,9 @@ import org.jetbrains.annotations.Nullable;
  * index 2             : AE/t ×100（旧）
  * index 3             : 输出模式（旧编码，{@code MODE_AE/MODE_FE/MODE_OFFLINE}）
  * index 4, 5          : 节点购买位打包（旧，2 槽 × 32 位 = 64 节点）
- * index 6 .. 34       : 核心读数块（{@link CoreStatus}，29 个定长槽：8 读数 + 15 结构
- *                       + 1 量子链接 + 4 编织/结晶 + 连接）
- * 共 35 个（DATA_COUNT）
+ * index 6 .. 37       : 核心读数块（{@link CoreStatus}，32 个定长槽：8 读数 + 15 结构
+ *                       + 1 量子链接 + 4 编织/结晶 + 2 编织联系度加成 + 1 准入确认 + 连接）
+ * 共 38 个（DATA_COUNT）
  * </pre>
  * <p>为什么新的块<b>追加</b>而不是替换旧字段：老屏幕（{@code PowerCoreScreen}）
  * 还在按旧下标读值，而本次任务不允许动视觉代码。追加让两套读者共存，
@@ -396,8 +396,8 @@ public class PowerCoreMenu extends AbstractContainerMenu {
      * {@code IllegalStateException: PowerCoreMenu 旧数据槽数量 14 != 6} ——
      * 而且因为 {@code client == null} 只在客户端成立，<b>专属服务端/单测都发现不了</b>，
      * 表现是「右键核心直接崩客户端」。这里按闸门的实际含义传长度，
-     * 读数块的 29 个槽由 {@code addDataSlots(this.status)} 另外登记（总长仍是
-     * {@link #DATA_COUNT} = 35）。</p>
+     * 读数块的 32 个槽由 {@code addDataSlots(this.status)} 另外登记（总长仍是
+     * {@link #DATA_COUNT} = 38）。</p>
      */
     public PowerCoreMenu(int containerId, Inventory playerInventory, FriendlyByteBuf buf) {
         this(containerId, playerInventory, buf.readBlockPos(),
@@ -412,7 +412,7 @@ public class PowerCoreMenu extends AbstractContainerMenu {
      *
      * <p>槽位在这里统一添加，而不是在两个公开构造里各写一遍 —— 后者正是
      * 「客户端漏加几个槽位」这类只在开窗时才崩、且本地跑不出来（无图形界面）的 bug 的温床。
-     * 只要 {@code core == null} 判定正确，37 个槽位就是<b>同一个代码路径</b>产出的。</p>
+     * 只要 {@code core == null} 判定正确，38 个槽位就是<b>同一个代码路径</b>产出的。</p>
      *
      * <p><b>几何按 readOnly 分支，但槽位数量不分叉</b>：只改 {@code x}/{@code y} 实参。</p>
      */
@@ -849,11 +849,11 @@ public class PowerCoreMenu extends AbstractContainerMenu {
             return false;
         }
         if (level != player.level()) {
-            // 跨维度：开窗时 VoidCoreConfig.LINK_CROSS_DIMENSION 已在开窗路径上校验过，
-            // 这里不再用距离判定。
+            // 跨维度：沿用既有行为（不按距离判定）；旧 link.crossDimension 已退役，
+            // 跨维度门禁未接线，见 docs/design/SERVER_CONFIG_MIGRATION_2026-12-19.md。
             return true;
         }
-        double maxDistance = VoidCoreConfig.linkMaxDistance();
+        double maxDistance = VoidCoreConfig.currentParams().linkMaxDistance;
         if (maxDistance <= 0.0D) {
             return true;
         }

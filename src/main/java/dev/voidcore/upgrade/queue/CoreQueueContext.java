@@ -302,6 +302,23 @@ public final class CoreQueueContext implements QueueContext {
     }
 
     /**
+     * 该节点是否仅因实际联系度未达到时代三入口门槛而暂不可购买。
+     *
+     * <p>直接复用 {@link UpgradeUnlockEvaluator}：只识别它给出的
+     * {@link UpgradeUnlockEvaluator.BlockReason.ActualContactTooLow}，不在本类重复比较
+     * 联系度阈值。快照缺失或 id 为空时保守返回 {@code false}（不能归因成「仅因联系度」）。</p>
+     */
+    @Override
+    public boolean actualContactTooLow(String nodeId) {
+        if (this.snapshot == null || nodeId == null) {
+            return false;
+        }
+        UpgradeUnlockEvaluator.UnlockResult result =
+                UpgradeUnlockEvaluator.evaluate(this.snapshot, stateForEvaluator(), nodeId);
+        return result.blockedBy() instanceof UpgradeUnlockEvaluator.BlockReason.ActualContactTooLow;
+    }
+
+    /**
      * 三个端口研究节点是否「仅因缺物质转化端口」而无法研究。
      *
      * <p>判定委托给纯函数 {@link MatterPortQueueGate#missingMatterPort} —— 它在
@@ -725,17 +742,19 @@ public final class CoreQueueContext implements QueueContext {
     }
 
     /**
-     * 此刻这一项的「前置组是否仍然全满足」且「没有被永久排除」。
+     * 此刻这一项的「前置组是否仍然全满足」「没有被永久排除」且「实际联系度仍满足
+     * 时代三入口门槛」。
      *
      * <p>阶段 3 的提交复核要用它：异步计算可能跨几十 tick，而在这段时间里
-     * 数据包重载（{@code /reload}）可能让某个前置消失、或让 {@code not} 条件成立。
-     * 那时这一单即使算完了也不该提交 —— 它的存在前提已经不成立。</p>
+     * 数据包重载（{@code /reload}）可能让某个前置消失、或让 {@code not} 条件成立，
+     * 核心实际联系度也可能跌破时代三入口门槛（1.0）。那时这一单即使算完了也不该提交
+     * —— 它的存在前提已经不成立。</p>
      *
-     * <p>实现直接复用 {@link #firstUnmetPrerequisite} 与 {@link #permanentlyBlocked}，
-     * 也就是 {@link QueuePlanner} 求值时用的<b>同一对</b>判定，因此不会出现
-     * 「planner 认为可以、复核认为不行」这种两份真相。</p>
+     * <p>实现直接复用 {@link #firstUnmetPrerequisite}、{@link #permanentlyBlocked}
+     * 与 {@link #actualContactTooLow}，也就是 {@link QueuePlanner} 求值时用的<b>同一组</b>
+     * 判定，因此不会出现「planner 认为可以、复核认为不行」这种两份真相。</p>
      *
-     * @return 前置仍全满足且未被永久排除为 {@code true}
+     * @return 前置仍全满足、未被永久排除且联系度门槛仍满足为 {@code true}
      */
     public boolean prerequisitesStillSatisfied(String nodeId) {
         if (nodeId == null) {
@@ -744,7 +763,10 @@ public final class CoreQueueContext implements QueueContext {
         if (permanentlyBlocked(nodeId)) {
             return false;
         }
-        return firstUnmetPrerequisite(nodeId) == null;
+        if (firstUnmetPrerequisite(nodeId) != null) {
+            return false;
+        }
+        return !actualContactTooLow(nodeId);
     }
 
     // =====================================================================================
@@ -783,10 +805,13 @@ public final class CoreQueueContext implements QueueContext {
      *
      * <p>时代参数必须与 {@code PowerCoreBlockEntity} 用同一套推算，
      * 否则「自动研究认为可买」与「队列认为前置未满足」会给出两个答案。
-     * 这里直接复用核心的公开推算结果（它已经是唯一实现）。</p>
+     * 这里直接复用核心的公开推算结果（它已经是唯一实现）；实际联系度同样读取
+     * 核心当前实时 {@link PowerCoreBlockEntity#getContact()}，使时代三入口门槛与
+     * 手动购买、自动研究消费同一事实。</p>
      */
     private UpgradePlayerState stateForEvaluator() {
-        return UpgradePlayerState.of(this.levels, this.core.currentEraRank());
+        return UpgradePlayerState.of(
+                this.levels, this.core.currentEraRank(), this.core.getContact());
     }
 
     /**

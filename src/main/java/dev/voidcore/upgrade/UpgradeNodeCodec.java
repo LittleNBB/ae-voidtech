@@ -95,7 +95,7 @@ public final class UpgradeNodeCodec {
             Prereqs.CODEC.optionalFieldOf("prerequisites", Prereqs.EMPTY).forGetter(Prereqs::of),
             // 每级成本（docs/design/UPGRADE_COST_DESIGN.md §1.1）：缺省空表 = 纯前置条件节点，等价于免费。
             // 只解析 ResourceLocation，不查注册表，所以裸 JsonOps 下也能工作。
-            dev.voidcore.logic.CostEntry.CODEC.listOf()
+            CostSpecJsonCodec.CODEC.listOf()
                     .optionalFieldOf("costs", List.of()).forGetter(UpgradeNode::costs),
             // Phase 3：max_level 已退役。节点一次可买，"等级上限"这个概念不存在了。
             // 这里**不再声明**该字段：旧 JSON 里多出的 "max_level" 会被 DFU 忽略
@@ -155,8 +155,8 @@ public final class UpgradeNodeCodec {
                     }
                     writeNullableUtf(buf, node.eraEntry());
                     buf.writeUtf(node.note());
-                    // M2-043：成本随节点下发，两处线格式共用 CostEntry.writeList
-                    dev.voidcore.logic.CostEntry.writeList(buf, node.costs());
+                    // M2-043：成本随节点下发，两处线格式共用 CostSpec.writeList
+                    dev.voidcore.upgrade.net.CostSpecRegistryBufCodec.writeList(buf, node.costs());
                     // Step 2：效果随节点下发。**写在 costs 之后**，与 UpgradeTreeSyncPayload
                     // 的 NODE_CODEC 保持严格相同的顺序 —— 这两处不一致会直接导致
                     // 「服务端算对了、客户端显示了别的」，且只在真实联机时才暴露。
@@ -200,8 +200,8 @@ public final class UpgradeNodeCodec {
                     String eraEntry = readNullableUtf(buf);
                     String note = buf.readUtf();
                     // M2-043：成本随节点下发，与写入侧顺序严格一致
-                    List<dev.voidcore.logic.CostEntry> costs =
-                            dev.voidcore.logic.CostEntry.readList(buf);
+                    List<dev.voidcore.logic.CostSpec> costs =
+                            dev.voidcore.upgrade.net.CostSpecRegistryBufCodec.readList(buf);
                     // Step 2：效果（顺序与 encode 严格一致）
                     List<dev.voidcore.modifier.NodeEffect> effects =
                             dev.voidcore.upgrade.net.NodeEffectWire.readList(buf);
@@ -224,7 +224,7 @@ public final class UpgradeNodeCodec {
                                       UpgradeNode.Role role,
                                       UpgradeNode.Pacing pacing,
                                       Prereqs prereqs,
-                                      List<dev.voidcore.logic.CostEntry> costs,
+                                      List<dev.voidcore.logic.CostSpec> costs,
                                       boolean enabled,
                                       Optional<Integer> era,
                                       Optional<String> eraEntry,
