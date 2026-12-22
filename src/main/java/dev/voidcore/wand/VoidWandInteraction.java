@@ -538,12 +538,12 @@ public final class VoidWandInteraction {
 
         @Override
         public boolean restoreTerrain(Object pos, boolean toAir) {
-            return VoidTerrain.restore(this.serverPlayer().serverLevel(), (BlockPos) pos, toAir);
+            return VoidTerrain.restoreForWand(this.serverPlayer().serverLevel(), (BlockPos) pos, toAir);
         }
 
         @Override
         public boolean convertTerrain(Object pos) {
-            return VoidTerrain.convert(this.serverPlayer().serverLevel(), (BlockPos) pos);
+            return VoidTerrain.convertForWand(this.serverPlayer().serverLevel(), (BlockPos) pos);
         }
 
         @Override

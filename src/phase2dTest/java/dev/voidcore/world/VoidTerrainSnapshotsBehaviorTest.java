@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -19,6 +20,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.StairBlock;
@@ -38,9 +40,15 @@ import org.junit.jupiter.api.Test;
  * 非空气写入 dirty 一次、删除已有记录 dirty 一次与重复删除零次、独立位置、
  * vanilla 方块 NBT 往返及缺记录 AIR（且先于 holderLookup）。</p>
  *
- * <p>注意区分证据类型：本文件是<b>行为测试</b>，只证明 {@link VoidTerrainSnapshots} 本身。
- * {@code VoidTerrain} 中「世界 setBlock 失败不记账 / 不删除」的成功门禁与
- * {@code reinstateVoid} 纯方块写入路径属于<b>静态检查</b>证据，不在本测试内执行。</p>
+ * <p>本文件同时覆盖 {@link VoidTerrain} 的窄写入令牌（精确世界实例/不可变位置/预期新状态、
+ * 一次消费、消费后留栈至 finally、嵌套独立与异常关闭）及写入成功门禁提交帮助方法
+ * {@code commitWriteSnapshot}/{@code commitRestoreSnapshot} 的失败不记账/不删除、dirty 一致性。
+ * 令牌测试通过既有 phase2d 夹具的真实 {@code Level} 子类执行包内 {@code Level} 重载；
+ * 真实服务端 {@code ServerLevel.setBlock}、Mixin 注入与最终世界守卫仍不属于本测试的可执行范围，
+ * 由后继唯一构建/运行窗口取证。</p>
+ *
+ * <p>产品状态说明：所有者 e2005 已确认自然转化与生物位置静止为现行 CONFIRMED 目标；本文件只验证
+ * 令牌与快照记账，不代表自然/生物路径已实现。当前谓词与自然路径的精确修订待架构 142 附录。</p>
  */
 class VoidTerrainSnapshotsBehaviorTest {
 
@@ -302,5 +310,153 @@ class VoidTerrainSnapshotsBehaviorTest {
         records.put(Long.toString(pos.asLong()), broken);
 
         assertNull(VoidTerrainSnapshots.read(records, pos, () -> blocks));
+    }
+
+    @Test
+    @DisplayName("令牌精确匹配世界实例、不可变位置与新状态，只消费栈顶一次")
+    void internalWriteTokenBindsExactWorldPositionStateAndConsumesOnce() throws Exception {
+        Level levelA = newFakeLevel();
+        Level levelB = newFakeLevel();
+        BlockPos pos = new BlockPos(4, 64, -7);
+        BlockState expected = Blocks.STONE.defaultBlockState();
+        BlockState other = Blocks.DIRT.defaultBlockState();
+
+        try (VoidTerrain.InternalWrite token = VoidTerrain.beginInternalWrite(
+                levelA, pos, expected, VoidTerrain.WritePurpose.WAND)) {
+            assertEquals(VoidTerrain.WritePurpose.WAND, token.purpose());
+            assertFalse(token.consumed());
+            assertFalse(VoidTerrain.consumeInternalWrite(levelB, pos, expected), "不同世界实例不得匹配");
+            assertFalse(VoidTerrain.consumeInternalWrite(levelA, pos.above(), expected), "不同位置不得匹配");
+            assertFalse(VoidTerrain.consumeInternalWrite(levelA, pos, other), "不同新状态不得匹配");
+            assertFalse(token.consumed(), "不匹配不得标记已消费");
+            assertTrue(VoidTerrain.consumeInternalWrite(levelA, new BlockPos(pos), expected));
+            assertTrue(token.consumed());
+            assertFalse(VoidTerrain.consumeInternalWrite(levelA, pos, expected), "一次消费后不得再次消费");
+        }
+        assertFalse(VoidTerrain.consumeInternalWrite(levelA, pos, expected), "关闭后令牌应已出栈");
+    }
+
+    @Test
+    @DisplayName("令牌保存不可变位置副本，可变 BlockPos 后续变化不影响匹配")
+    void internalWriteTokenStoresImmutablePositionCopy() throws Exception {
+        Level level = newFakeLevel();
+        BlockState expected = Blocks.COBBLESTONE.defaultBlockState();
+        BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos(1, 2, 3);
+
+        try (VoidTerrain.InternalWrite token = VoidTerrain.beginInternalWrite(
+                level, mutable, expected, VoidTerrain.WritePurpose.EROSION_EXPANSION)) {
+            mutable.set(9, 9, 9);
+            assertFalse(VoidTerrain.consumeInternalWrite(level, mutable, expected), "变化后的可变位置不匹配");
+            assertTrue(VoidTerrain.consumeInternalWrite(level, new BlockPos(1, 2, 3), expected));
+            assertTrue(token.consumed());
+        }
+    }
+
+    @Test
+    @DisplayName("嵌套令牌各自独立，内层消费后留栈至关闭，关闭幂等且不泄漏")
+    void nestedInternalWriteTokensAreIndependentAndCloseIdempotently() throws Exception {
+        Level level = newFakeLevel();
+        BlockPos pos = new BlockPos(8, 70, 8);
+        BlockState outerState = Blocks.STONE.defaultBlockState();
+        BlockState innerState = Blocks.OAK_PLANKS.defaultBlockState();
+
+        try (VoidTerrain.InternalWrite outer = VoidTerrain.beginInternalWrite(
+                level, pos, outerState, VoidTerrain.WritePurpose.EROSION_RETRACTION)) {
+            try (VoidTerrain.InternalWrite inner = VoidTerrain.beginInternalWrite(
+                    level, pos, innerState, VoidTerrain.WritePurpose.EROSION_RECOVERY)) {
+                assertEquals(VoidTerrain.WritePurpose.EROSION_RETRACTION, outer.purpose());
+                assertEquals(VoidTerrain.WritePurpose.EROSION_RECOVERY, inner.purpose());
+                assertFalse(VoidTerrain.consumeInternalWrite(level, pos, outerState), "内层在栈顶时外层不可消费");
+                assertTrue(VoidTerrain.consumeInternalWrite(level, pos, innerState));
+                assertFalse(VoidTerrain.consumeInternalWrite(level, pos, outerState), "内层未关闭前外层仍不可消费");
+                inner.close();
+                inner.close();
+                assertTrue(VoidTerrain.consumeInternalWrite(level, pos, outerState), "内层关闭后外层可独立消费");
+                assertFalse(VoidTerrain.consumeInternalWrite(level, pos, outerState));
+            }
+        }
+        assertFalse(VoidTerrain.consumeInternalWrite(level, pos, outerState), "全部关闭后栈应清空");
+    }
+
+    @Test
+    @DisplayName("异常路径由 finally 关闭令牌，不遗留可消费栈项")
+    void internalWriteTokenClosesOnExceptionalExit() throws Exception {
+        Level level = newFakeLevel();
+        BlockPos pos = new BlockPos(-3, 40, 12);
+        BlockState expected = Blocks.DIRT.defaultBlockState();
+
+        try {
+            try (VoidTerrain.InternalWrite ignored = VoidTerrain.beginInternalWrite(
+                    level, pos, expected, VoidTerrain.WritePurpose.WAND)) {
+                throw new IllegalStateException("simulated write failure");
+            }
+        } catch (IllegalStateException expectedFailure) {
+            assertEquals("simulated write failure", expectedFailure.getMessage());
+        }
+        assertFalse(VoidTerrain.consumeInternalWrite(level, pos, expected));
+    }
+
+    @Test
+    @DisplayName("写入失败不提交快照或 dirty，模拟 HEAD 消费后令牌仍保持一次性")
+    void failedWriteLeavesSnapshotAndDirtyUntouched() throws Exception {
+        Level level = newFakeLevel();
+        BlockPos pos = new BlockPos(2, 64, 2);
+        BlockState original = Blocks.STONE.defaultBlockState();
+        BlockState target = Blocks.DIRT.defaultBlockState();
+        CompoundTag records = new CompoundTag();
+        AtomicInteger dirty = new AtomicInteger();
+        AtomicInteger recordLookups = new AtomicInteger();
+
+        try (VoidTerrain.InternalWrite token = VoidTerrain.beginInternalWrite(
+                level, pos, target, VoidTerrain.WritePurpose.WAND)) {
+            assertTrue(VoidTerrain.consumeInternalWrite(level, pos, target), "守卫在 HEAD 先消费精确令牌");
+            assertTrue(token.consumed());
+            // 模拟随后真实世界写入被拒绝/失败：令牌已消费并在 finally 关闭，不进入快照提交。
+        }
+        assertFalse(VoidTerrain.consumeInternalWrite(level, pos, target), "失败写入同样消耗一次性令牌");
+        assertFalse(VoidTerrain.commitWriteSnapshot(false, () -> {
+            recordLookups.incrementAndGet();
+            return records;
+        }, pos, original, true, dirty::incrementAndGet));
+        assertEquals(0, recordLookups.get(), "失败时不得读取/创建区块附件");
+        assertEquals(0, dirty.get());
+        assertTrue(records.isEmpty());
+    }
+
+    @Test
+    @DisplayName("世界写入成功后提交写快照与移除快照才更新附件和 dirty，失败时保留原快照")
+    void snapshotCommitGateUpdatesOnlyAfterSuccessfulWrite() {
+        CompoundTag records = new CompoundTag();
+        AtomicInteger dirty = new AtomicInteger();
+        BlockPos pos = new BlockPos(6, 64, 6);
+        BlockState original = Blocks.GRASS_BLOCK.defaultBlockState();
+
+        assertTrue(VoidTerrain.commitWriteSnapshot(true, () -> records, pos, original, true,
+                dirty::incrementAndGet));
+        assertEquals(1, dirty.get());
+        assertTrue(VoidTerrainSnapshots.isErosion(records, pos));
+        assertEquals(original, VoidTerrainSnapshots.read(records, pos, () -> blocks));
+
+        assertFalse(VoidTerrain.commitWriteSnapshot(false, () -> records, pos, original, true,
+                dirty::incrementAndGet));
+        assertEquals(1, dirty.get());
+        assertTrue(VoidTerrainSnapshots.isErosion(records, pos), "失败写入不得覆盖或清除既有快照");
+
+        assertFalse(VoidTerrain.commitRestoreSnapshot(false, records, pos, dirty::incrementAndGet));
+        assertEquals(1, dirty.get());
+        assertTrue(VoidTerrainSnapshots.isErosion(records, pos), "还原失败不得移除快照");
+
+        assertTrue(VoidTerrain.commitRestoreSnapshot(true, records, pos, dirty::incrementAndGet));
+        assertEquals(2, dirty.get());
+        assertFalse(records.contains(Long.toString(pos.asLong())));
+        assertTrue(VoidTerrain.commitRestoreSnapshot(true, null, pos, dirty::incrementAndGet));
+        assertEquals(2, dirty.get(), "无附件记录时还原成功不触发 dirty");
+    }
+
+    private static Level newFakeLevel() throws Exception {
+        Class<?> fixtures = Class.forName("dev.voidcore.phase2d.MinecraftTestFixtures");
+        Method newFakeLevel = fixtures.getDeclaredMethod("newFakeLevel");
+        newFakeLevel.setAccessible(true);
+        return (Level) newFakeLevel.invoke(null);
     }
 }
