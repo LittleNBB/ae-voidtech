@@ -39,8 +39,8 @@ import org.junit.jupiter.api.Test;
  * vanilla 方块 NBT 往返及缺记录 AIR（且先于 holderLookup）。</p>
  *
  * <p>注意区分证据类型：本文件是<b>行为测试</b>，只证明 {@link VoidTerrainSnapshots} 本身。
- * {@code VoidTerrain} 中「世界 setBlock 失败不记账 / 不删除」的成功门禁与
- * {@code reinstateVoid} 纯方块写入路径属于<b>静态检查</b>证据，不在本测试内执行。</p>
+ * {@code VoidTerrain} 中「世界 setBlock 失败不记账 / 不删除」的成功门禁属于<b>静态检查</b>证据，
+ * 不在本测试内执行。</p>
  */
 class VoidTerrainSnapshotsBehaviorTest {
 

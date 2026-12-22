@@ -117,7 +117,7 @@ public final class VoidErosionRules {
      *   <li>新领域扩张到这里时，格子还是虚空（旧领域尚未还原）→ 新领域
      *       {@code convert} 被「已是虚空就跳过」拦下，<b>不获得归属</b>；</li>
      *   <li>旧领域随后把这些格还原 → 新领域的球里出现一片<b>永久空洞</b>，
-     *       而新领域既没有归属也不会去补（巡检只管自己拥有的格）。</li>
+     *       而新领域既没有归属也不会去补（维持期不再补回）。</li>
      * </ol>
      *
      * <p>所以「收回中就不算占位」是错的，会把两个领域的归属切成互不相交但空间重叠的
@@ -133,7 +133,7 @@ public final class VoidErosionRules {
      * <p><b>已经是 {@code void_space} 的格必须跳过</b>：{@code VoidTerrain.convert}
      * 会把「当前状态」（也就是虚空块本身）写进 {@code VOID_TERRAIN} 快照，
      * 覆盖掉真正的原方块，那一格此后<b>永久不可还原</b>。这是整个特性里唯一
-     * 会造成不可逆世界损坏的路径，所以判定放在最前面，且扩张与巡检共用。</p>
+     * 会造成不可逆世界损坏的路径，所以判定放在最前面，扩张期必须遵守。</p>
      *
      * @param alreadyVoidSpace 目标格当前是否已是虚空块
      * @param ownedByThisField 目标格是否已归本领域所有
@@ -190,21 +190,6 @@ public final class VoidErosionRules {
             return RestoreDecision.ABANDON;
         }
         return restored ? RestoreDecision.DONE : RestoreDecision.RETRY;
-    }
-
-    /**
-     * 维持期巡检：这一格是否需要<b>补回虚空</b>。
-     *
-     * <p>只针对「本领域拥有、但已不是虚空」的格（被玩家填回、被爆炸替换、被水冲走）。
-     * 补回必须走 {@code VoidTerrain.reinstateVoid}（只写方块、<b>不碰快照</b>），
-     * <b>不能</b>走 {@link #shouldSkipConvert} 那条扩张期的判定 —— 后者对自己拥有的格
-     * 一律跳过，借用它会让巡检变成纯空转。</p>
-     *
-     * @param ownedByThisField 该格是否归本领域
-     * @param alreadyVoidSpace 该格当前是否仍是虚空块
-     */
-    public static boolean needsReinstate(boolean ownedByThisField, boolean alreadyVoidSpace) {
-        return ownedByThisField && !alreadyVoidSpace;
     }
 
     /**

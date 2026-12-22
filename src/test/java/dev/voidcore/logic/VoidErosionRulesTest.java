@@ -168,25 +168,4 @@ class VoidErosionRulesTest {
         assertFalse(VoidErosionRules.reservesSpace(VoidErosionFieldState.Stage.FINISHED),
                 "只有已收完（即将出队）的领域不再占位");
     }
-
-    @Test
-    @DisplayName("维持期补回：只补自己的格，且必须走「不改快照」的路径")
-    void maintainReinstateRules() {
-        // 自己拥有的格、已不是虚空 → 要补回虚空
-        assertTrue(VoidErosionRules.needsReinstate(true, false),
-                "自家格被人填掉了：必须补回，否则领域内会出现缺口");
-        // 已经是虚空 → 不需要（而且绝不能 convert，否则快照被覆盖成虚空）
-        assertFalse(VoidErosionRules.needsReinstate(true, true));
-        // 不是自己的格 → 一律不碰（抢过来就是覆盖别人的快照）
-        assertFalse(VoidErosionRules.needsReinstate(false, false));
-        assertFalse(VoidErosionRules.needsReinstate(false, true));
-
-        // 补回路径与 convert 路径必须是两条不同的判定：
-        // 扩张期对自己拥有的格会跳过（已转化过），维持期则正是要补。
-        assertTrue(VoidErosionRules.shouldSkipConvert(false, true),
-                "扩张期：已归本领域的格跳过 convert");
-        assertTrue(VoidErosionRules.needsReinstate(true, false),
-                "维持期：同一个已归本领域的格、若已不是虚空，则必须补回 —— "
-                        + "这两条判定不能互相代替");
-    }
 }

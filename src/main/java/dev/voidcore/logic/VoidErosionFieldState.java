@@ -66,13 +66,6 @@ public final class VoidErosionFieldState {
         FINISHED
     }
 
-    /** 一次 presence 巡检的切片（扁平下标区间 {@code [from, to)}）。 */
-    public record Slice(int from, int to) {
-        public int size() {
-            return this.to - this.from;
-        }
-    }
-
     private final VoidSphereGeometry geometry;
 
     private final long startedAt;
@@ -100,9 +93,6 @@ public final class VoidErosionFieldState {
     /** 本领域亲手转化的格（包围盒扁平位，见 {@link VoidSphereGeometry#ownershipIndex}）。 */
     private final java.util.BitSet ownership;
     private final java.util.BitSet released = new java.util.BitSet();
-
-    /** 维持期 presence 巡检的扁平游标。 */
-    private int reconcileCursor;
 
     /** 本领域累计转化的格数（诊断/日志用）。 */
     private int converted;
@@ -271,7 +261,6 @@ public final class VoidErosionFieldState {
         if (layerDone && this.expandCursor.finished()) {
             // 全部层展开完：进入维持期并保持半径（不再「展开完就从 ACTIVE 移除」）。
             this.stage = Stage.MAINTAINING;
-            this.reconcileCursor = 0;
         }
         return layerDone;
     }
@@ -355,7 +344,6 @@ public final class VoidErosionFieldState {
         while (this.retractCursor.layer() >= reached) {
             this.retractCursor.advance(this.retractCursor.remainingInLayer());
         }
-        this.reconcileCursor = 0;
         return true;
     }
 
@@ -446,31 +434,6 @@ public final class VoidErosionFieldState {
     /** 本领域累计还原的格数。 */
     public int restored() {
         return this.restored;
-    }
-
-    // =====================================================================
-    // presence 巡检（预算随半径缩放）
-    // =====================================================================
-
-    /**
-     * 下一个 presence 巡检切片（按扁平下标轮扫，每 tick 只扫 {@code budget} 格）。
-     *
-     * <p><b>不做全服/全球扫描</b>：范围就是本领域自己的球内格数，游标跨 tick 推进。
-     * 预算由几何按半径缩放（{@link VoidSphereGeometry#reconcileBudget()}），
-     * 使一轮恒约 128 tick（6.4 秒），与半径无关。</p>
-     */
-    public Slice nextReconcileSlice(int budget) {
-        int total = this.geometry.cellCount();
-        int width = Math.max(1, budget);
-        int from = Math.min(this.reconcileCursor, total);
-        int to = Math.min(total, from + width);
-        return new Slice(from, to);
-    }
-
-    /** 推进巡检游标；走到末尾自动回到 0（下一轮从头开始）。 */
-    public void advanceReconcile(int to) {
-        int total = this.geometry.cellCount();
-        this.reconcileCursor = to >= total ? 0 : Math.max(0, to);
     }
 
     public int estimatedTicks() {

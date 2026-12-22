@@ -302,7 +302,7 @@ class VoidErosionFieldStateTest {
     }
 
     // =====================================================================
-    // C10 付费 / 不可重启 / 巡检游标
+    // C10 付费 / 不可重启
     // =====================================================================
 
     @Test
@@ -357,50 +357,6 @@ class VoidErosionFieldStateTest {
         assertEquals(4, state.currentExpandLayer(), "已做完 0..3 共 4 层");
         assertTrue(state.beginRetract(START + 10));
         assertEquals(3, state.currentRetractLayer(), "收回从已展开的最外层起");
-    }
-
-    @Test
-    @DisplayName("C10e presence 巡检游标：按扁平区间推进，末尾回到 0 重新一轮")
-    void reconcileCursorWraps() {
-        VoidSphereGeometry geometry = level1();
-        VoidErosionFieldState state = maintaining(geometry);
-        int budget = geometry.reconcileBudget();
-        int total = geometry.cellCount();
-
-        int covered = 0;
-        int previousTo = 0;
-        int guard = 0;
-        while (covered < total && guard++ < 10_000) {
-            VoidErosionFieldState.Slice slice = state.nextReconcileSlice(budget);
-            assertEquals(previousTo, slice.from(), "切片必须首尾相接");
-            assertTrue(slice.size() > 0 && slice.size() <= budget, "切片长度应在 1..budget");
-            covered += slice.size();
-            previousTo = slice.to();
-            state.advanceReconcile(slice.to());
-        }
-        assertEquals(total, covered, "一轮巡检正好覆盖球内全部格");
-        assertEquals(0, state.nextReconcileSlice(budget).from(), "一轮走完回到 0");
-    }
-
-    @Test
-    @DisplayName("巡检预算随半径缩放：一轮恒约 128 tick（与半径无关，五档全成立）")
-    void reconcileBudgetScalesWithRadius() {
-        // 公式 clamp(ceil(totalBlocks / 128), 192, 2048)：
-        //   20377/128 = 160  → 夹到下限 192（小半径一轮略快于 128 tick）
-        //   38641/128 = 302
-        //   65117/128 = 509
-        //  101769/128 = 796
-        //  150165/128 = 1174 → 半径 32 需要超过旧的 1024 上限（已提到 2048）
-        int[] expected = {192, 302, 509, 796, 1174};
-        for (int level = 1; level <= 5; level++) {
-            VoidSphereGeometry geometry = VoidSphereGeometry.ofLevel(level);
-            int budget = geometry.reconcileBudget();
-            assertEquals(expected[level - 1], budget, "第 " + level + " 档巡检预算");
-            // 真正的契约是「一轮约 128 tick」，不需要逐个预算数字都精确。
-            int ticks = (geometry.cellCount() + budget - 1) / budget;
-            assertTrue(ticks >= 106 && ticks <= 130,
-                    "第 " + level + " 档一轮巡检 " + ticks + " tick，应在 ~128 附近");
-        }
     }
 
     // =====================================================================
