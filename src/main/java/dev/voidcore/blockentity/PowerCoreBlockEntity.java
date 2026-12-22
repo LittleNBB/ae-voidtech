@@ -1232,6 +1232,11 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity implements Paym
         return this.structureState.sphereRotation();
     }
 
+    /** 已完成排期结构扫描序号；只读转发 {@link CoreStructureState#completedScanSerial()}。 */
+    public long structureCompletedScanSerial() {
+        return this.structureState.completedScanSerial();
+    }
+
     /**
      * 每 20 tick 的孤儿诊断。
      *

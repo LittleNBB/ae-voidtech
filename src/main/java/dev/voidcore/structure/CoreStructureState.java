@@ -24,6 +24,8 @@ public final class CoreStructureState {
     private long voidApertureOpenedAt = -1L;
     private long nextStructureScanTick = Long.MIN_VALUE;
     private int structureScanPhase = Integer.MIN_VALUE;
+    /** 已完成排期结构扫描的次数；仅在每次实际完成扫描后严格递增，不落盘。 */
+    private long completedScanSerial;
     private final StructureInspector inspector;
 
     record SphereResult(StructureCheck check, Rotation rotation) {
@@ -84,6 +86,7 @@ public final class CoreStructureState {
             this.weavingRingCheck = StructureCheck.of(FormationState.LOCKED);
             this.sphereRotation = Rotation.NONE;
             this.matterPortPosition = null;
+            this.completedScanSerial++;
             return;
         }
 
@@ -94,6 +97,7 @@ public final class CoreStructureState {
             this.ringCheck = StructureCheck.of(FormationState.NEEDS_SPHERE);
             this.weavingRingCheck = StructureCheck.of(FormationState.NEEDS_SPHERE);
             this.matterPortPosition = null;
+            this.completedScanSerial++;
             return;
         }
         this.ringCheck = this.inspector.inspectRing(level, corePos, this.sphereRotation);
@@ -101,6 +105,7 @@ public final class CoreStructureState {
                 ? this.inspector.findMatterPort(level, corePos, this.sphereRotation)
                 : null;
         this.weavingRingCheck = this.inspector.inspectWeavingRing(level, corePos, this.sphereRotation);
+        this.completedScanSerial++;
     }
 
     private void verifyLoadedChunks(ServerLevel level, BlockPos corePos) {
@@ -148,4 +153,6 @@ public final class CoreStructureState {
     public Rotation sphereRotation() { return this.sphereRotation; }
     public long voidApertureOpenedAt() { return this.voidApertureOpenedAt; }
     public boolean apertureFormed() { return this.voidApertureOpenedAt >= 0L; }
+    /** 实际完成的排期结构扫描次数（含 LOCKED 分支）；每次完成严格 +1。 */
+    public long completedScanSerial() { return this.completedScanSerial; }
 }
