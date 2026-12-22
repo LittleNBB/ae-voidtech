@@ -66,15 +66,24 @@ public record MatterInputConfiguration(
                 : ChannelSettings.defaults();
     }
 
-    public record ChannelSettings(boolean whitelistEnabled, List<ResourceLocation> whitelist, int manualLimit) {
+    public enum LimitState {
+        UNSET,
+        AUTO,
+        OFF,
+        FIXED
+    }
+
+    public record ChannelSettings(boolean whitelistEnabled, List<ResourceLocation> whitelist,
+                                  LimitState limitState, int fixedLimit) {
+        public ChannelSettings(boolean whitelistEnabled, List<ResourceLocation> whitelist, int manualLimit) {
+            this(whitelistEnabled, whitelist, stateFromManualLimit(manualLimit), Math.max(1, manualLimit));
+        }
+
         public ChannelSettings {
             LinkedHashSet<ResourceLocation> cleaned = new LinkedHashSet<>();
             if (whitelist != null) {
                 for (ResourceLocation id : whitelist) {
-                    if (id != null) {
-                        if (id.toString().length() > MAX_WHITELIST_ID_LENGTH) {
-                            continue;
-                        }
+                    if (id != null && id.toString().length() <= MAX_WHITELIST_ID_LENGTH) {
                         cleaned.add(id);
                         if (cleaned.size() == MAX_WHITELIST_ENTRIES) {
                             break;
@@ -83,11 +92,23 @@ public record MatterInputConfiguration(
                 }
             }
             whitelist = List.copyOf(cleaned);
-            manualLimit = manualLimit == -1 ? -1 : Math.max(0, manualLimit);
+            limitState = Objects.requireNonNullElse(limitState, LimitState.UNSET);
+            fixedLimit = Math.max(1, fixedLimit);
+            if (limitState != LimitState.FIXED) {
+                fixedLimit = 1;
+            }
         }
 
         public static ChannelSettings defaults() {
-            return new ChannelSettings(false, List.of(), -1);
+            return new ChannelSettings(false, List.of(), LimitState.UNSET, 1);
+        }
+
+        public int manualLimit() {
+            return switch (this.limitState) {
+                case UNSET, AUTO -> -1;
+                case OFF -> 0;
+                case FIXED -> this.fixedLimit;
+            };
         }
 
         public boolean allows(ResourceLocation id) {
@@ -95,7 +116,7 @@ public record MatterInputConfiguration(
         }
 
         private boolean isDefault() {
-            return !this.whitelistEnabled && this.whitelist.isEmpty() && this.manualLimit == -1;
+            return !this.whitelistEnabled && this.whitelist.isEmpty() && this.limitState == LimitState.UNSET;
         }
 
         private CompoundTag toTag() {
@@ -106,7 +127,11 @@ public record MatterInputConfiguration(
                 ids.add(StringTag.valueOf(id.toString()));
             }
             tag.put("list", ids);
-            tag.putInt("limit", this.manualLimit);
+            tag.putInt("limit", manualLimit());
+            tag.putString("limitState", this.limitState.name());
+            if (this.limitState == LimitState.FIXED) {
+                tag.putInt("fixedLimit", this.fixedLimit);
+            }
             return tag;
         }
 
@@ -120,7 +145,7 @@ public record MatterInputConfiguration(
                         continue;
                     }
                     ResourceLocation id = value.isEmpty() ? null : ResourceLocation.tryParse(value);
-                    if (id != null && id.toString().length() <= MAX_WHITELIST_ID_LENGTH) {
+                    if (id != null) {
                         ids.add(id);
                         if (ids.size() == MAX_WHITELIST_ENTRIES) {
                             break;
@@ -128,10 +153,49 @@ public record MatterInputConfiguration(
                     }
                 }
             }
-            return new ChannelSettings(
-                    tag.getBoolean("enabled"),
-                    List.copyOf(ids),
-                    tag.contains("limit", Tag.TAG_INT) ? tag.getInt("limit") : -1);
+            LimitState state;
+            int fixedLimit = 1;
+            if (tag.contains("limitState", Tag.TAG_STRING)) {
+                try {
+                    state = LimitState.valueOf(tag.getString("limitState"));
+                } catch (IllegalArgumentException exception) {
+                    state = legacyState(tag);
+                }
+                if (state == LimitState.FIXED) {
+                    fixedLimit = Math.max(1, tag.contains("fixedLimit", Tag.TAG_INT)
+                            ? tag.getInt("fixedLimit") : tag.getInt("limit"));
+                }
+            } else {
+                state = legacyState(tag);
+                if (state == LimitState.FIXED) {
+                    fixedLimit = tag.getInt("limit");
+                }
+            }
+            return new ChannelSettings(tag.getBoolean("enabled"), List.copyOf(ids), state, fixedLimit);
+        }
+
+        private static LimitState legacyState(CompoundTag tag) {
+            if (!tag.contains("limit", Tag.TAG_INT)) {
+                return LimitState.UNSET;
+            }
+            int limit = tag.getInt("limit");
+            if (limit == -1) {
+                return LimitState.AUTO;
+            }
+            if (limit == 0) {
+                return LimitState.OFF;
+            }
+            return limit > 0 ? LimitState.FIXED : LimitState.OFF;
+        }
+
+        private static LimitState stateFromManualLimit(int manualLimit) {
+            if (manualLimit == -1) {
+                return LimitState.AUTO;
+            }
+            if (manualLimit == 0) {
+                return LimitState.OFF;
+            }
+            return manualLimit > 0 ? LimitState.FIXED : LimitState.OFF;
         }
     }
 }

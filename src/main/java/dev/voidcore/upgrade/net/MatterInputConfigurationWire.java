@@ -32,9 +32,14 @@ final class MatterInputConfigurationWire {
 
     private static MatterInputConfiguration.ChannelSettings decodeChannel(ByteBuf buffer) {
         boolean enabled = buffer.readBoolean();
-        int limit = ByteBufCodecs.VAR_INT.decode(buffer);
-        if (limit < -1) {
-            throw new DecoderException("Matter input manual limit must be -1 or non-negative");
+        int stateIndex = ByteBufCodecs.VAR_INT.decode(buffer);
+        MatterInputConfiguration.LimitState[] states = MatterInputConfiguration.LimitState.values();
+        if (stateIndex < 0 || stateIndex >= states.length) {
+            throw new DecoderException("Matter input limit state is invalid");
+        }
+        int fixedLimit = ByteBufCodecs.VAR_INT.decode(buffer);
+        if (fixedLimit < 1) {
+            throw new DecoderException("Matter input fixed limit must be positive");
         }
         int size = ByteBufCodecs.VAR_INT.decode(buffer);
         if (size < 0 || size > MatterInputConfiguration.MAX_WHITELIST_ENTRIES) {
@@ -48,16 +53,17 @@ final class MatterInputConfigurationWire {
             }
             whitelist.add(id);
         }
-        return new MatterInputConfiguration.ChannelSettings(enabled, whitelist, limit);
+        return new MatterInputConfiguration.ChannelSettings(enabled, whitelist, states[stateIndex], fixedLimit);
     }
 
     private static void encodeChannel(ByteBuf buffer, MatterInputConfiguration.ChannelSettings settings) {
         if (settings.whitelist().size() > MatterInputConfiguration.MAX_WHITELIST_ENTRIES
-                || settings.manualLimit() < -1) {
+                || settings.limitState() == null || settings.fixedLimit() < 1) {
             throw new IllegalArgumentException("Matter input configuration is out of range");
         }
         buffer.writeBoolean(settings.whitelistEnabled());
-        ByteBufCodecs.VAR_INT.encode(buffer, settings.manualLimit());
+        ByteBufCodecs.VAR_INT.encode(buffer, settings.limitState().ordinal());
+        ByteBufCodecs.VAR_INT.encode(buffer, settings.fixedLimit());
         ByteBufCodecs.VAR_INT.encode(buffer, settings.whitelist().size());
         for (ResourceLocation id : settings.whitelist()) {
             if (id.toString().length() > MatterInputConfiguration.MAX_WHITELIST_ID_LENGTH) {

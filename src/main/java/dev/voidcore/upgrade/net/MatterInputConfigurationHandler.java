@@ -62,7 +62,8 @@ public final class MatterInputConfigurationHandler {
     private static boolean validChannel(
             dev.voidcore.blockentity.MatterInputConfiguration.ChannelSettings settings) {
         return settings != null
-                && settings.manualLimit() >= -1
+                && settings.limitState() != null
+                && settings.fixedLimit() >= 1
                 && settings.whitelist().size()
                 <= dev.voidcore.blockentity.MatterInputConfiguration.MAX_WHITELIST_ENTRIES;
     }

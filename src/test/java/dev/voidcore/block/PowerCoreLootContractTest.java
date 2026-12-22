@@ -112,6 +112,28 @@ class PowerCoreLootContractTest {
         assertTrue(core.contains("NBT_CORE_ID_STATUS"));
     }
 
+    @Test
+    @DisplayName("升级等级存档与物品恢复共用同一解码入口")
+    void upgradeLevelsUseSharedPersistenceCodec() throws IOException {
+        String levels = Files.readString(Path.of("src", "main", "java", "dev", "voidcore",
+                "logic", "UpgradeLevels.java"));
+        String core = Files.readString(CORE_BE);
+        String block = Files.readString(Path.of("src", "main", "java", "dev", "voidcore", "block",
+                "PowerCoreBlock.java"));
+
+        assertTrue(levels.contains("root.put(UpgradeLevelData.NBT_NEW, inner)"));
+        assertTrue(levels.contains("return load(wrapper)"),
+                "物品字段必须复用 BE 存档解码，以保持 upg2 优先和旧 int[] 迁移");
+        assertTrue(core.contains("this.levels = UpgradeLevels.load(tag)"));
+        assertTrue(core.contains("this.levels = UpgradeLevels.loadFromItem(levelsNew, legacyLevels)"));
+        assertTrue(core.contains("this.legacyLevels = legacyLevels.clone()"),
+                "恢复物品等级时仍需复制旧数组，避免共享可变数组");
+        assertTrue(block.contains("stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY)"));
+        assertTrue(block.contains("CompoundTag tag = data.copyTag()"));
+        assertTrue(block.contains("tag.getCompound(" + "\"upg2\""));
+        assertTrue(block.contains("tag.getIntArray(" + "\"upg\""));
+    }
+
     // ---------------------------------------------------------------- 4. 原有契约没被破坏
 
     @Test

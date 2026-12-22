@@ -19,6 +19,7 @@ import dev.voidcore.logic.CrystalReturn;
 import dev.voidcore.logic.ChannelQuotaAllocator;
 import dev.voidcore.logic.FeRouting;
 import dev.voidcore.logic.CoreMath;
+import dev.voidcore.logic.PaymentCorePort;
 import dev.voidcore.logic.Payments;
 import dev.voidcore.logic.QuantumLinkState;
 import dev.voidcore.logic.Upgrade;
@@ -86,7 +87,7 @@ import org.jetbrains.annotations.Nullable;
  * <p><b>客户端不跑公式</b>：{@link #serverTick} 第一行就挡掉客户端；GUI 只读 ContainerData
  * （S6 由 C 环第二轮接线）。</p>
  */
-public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
+public class PowerCoreBlockEntity extends AENetworkedBlockEntity implements PaymentCorePort {
 
     // ---- NBT 键（PLAN §7.2，键名固定，M2 迁移依赖它）--------------------------------------
     private static final String NBT_CONTACT = "contact";
@@ -436,7 +437,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * {@code getRequestedJobs()} 找到我们 —— 那是「恢复确实有机会生效」的前提。</p>
      */
     public boolean isCraftingServiceRegistered() {
-        appeng.api.networking.IGrid grid = getMainNode().getGrid();
+        appeng.api.networking.IGrid grid = getGrid();
         if (grid == null) {
             return false;
         }
@@ -631,11 +632,15 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     private FluidInputHandler fluidHandler;
 
     /**
-     * 化学品输入槽（M2-001-C2 / §2.4 第 3 层）。类型是**中立端口** {@link ChemicalInputPort}，
-     * 真实实现住在 {@code compat.mekanism} 包里，且只有装了 Mekanism 才会被赋值 ——
-     * 主代码因此永远不引用 Mekanism 的类（AD-7 类隔离红线）。
+     * 化学品处理器与端口的唯一状态槽（M2-001-C2 / §2.4 第 3 层）。
+     *
+     * <p>能力处理器由 {@code compat.mekanism.MekanismCapabilityRegistrar} 在首次通过门禁查询时
+     * 懒创建，并以 {@link Object} 缓存在槽里；中立端口 {@link ChemicalInputPort} 视图直接从该
+     * 权威引用派生，不再另存一份。若调用方独立注入端口，独立端口保持优先。主代码因此不出现
+     * Mekanism 类型（AD-7 类隔离红线），也无需两份可能漂移的引用字段。</p>
      */
-    private ChemicalInputPort chemicalPort;
+    private final ChemicalHandlerSlot<ChemicalInputPort> chemicalHandlerSlot =
+            new ChemicalHandlerSlot<>(ChemicalInputPort.class);
 
     public PowerCoreBlockEntity(BlockPos pos, BlockState state) {
         // 注意：ModBlockEntities 用的是 2 参构造引用 PowerCoreBlockEntity::new —— 这个签名不要改。
@@ -1247,7 +1252,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 会让玩家去做一次并不必要的高风险人工确认。</p>
      */
     private void tickOrphanDiagnosis() {
-        boolean gridOk = getMainNode().getGrid() != null;
+        boolean gridOk = getGrid() != null;
         boolean serviceOk = gridOk && isCraftingServiceRegistered();
         boolean recoveryOk = this.craftTickets.isRecoveryCompleted();
         boolean preconditionsMet = gridOk && serviceOk && recoveryOk;
@@ -2528,7 +2533,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * 只是单位从 mB 换成 Mekanism 的化学品单位（同样是 100 = 1 个物品当量）。
      *
      * <p>两道门禁缺一不可：① {@code chemical_input} 已解锁；② 运行期真的装了 Mekanism
-     * （否则 {@link #chemicalPort} 永远是 {@code null}，连实现类都不会被加载）。</p>
+     * （否则化学品端口永远是 {@code null}，连实现类都不会被加载）。</p>
      *
      * @param budget 本 tick 分给化学品槽的吞吐额度（当量个数，已扣掉物品 + 流体用量）
      * @return 实际吞噬的当量个数（{@code 0 <= 返回值 <= max(0, budget)}）
@@ -2540,7 +2545,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         if (!matterChemicalInputOpen(eraRank)) {
             return 0;
         }
-        ChemicalInputPort port = chemicalInputPort();
+        ChemicalInputPort port = getChemicalPort();
         if (port == null) {
             return 0;   // 没装 Mekanism（或端口未建）：什么也不做
         }
@@ -2632,20 +2637,11 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
                 ? handler.amountMb() / MB_PER_ITEM : 0L;
     }
 
-    private ChemicalInputPort chemicalInputPort() {
-        ChemicalInputPort port = this.chemicalPort;
-        if (port == null && this.chemicalHandlerCache instanceof ChemicalInputPort cached) {
-            this.chemicalPort = cached;
-            port = cached;
-        }
-        return port;
-    }
-
     private long chemicalSlotDemand(int eraRank) {
         if (!matterChemicalInputOpen(eraRank)) {
             return 0L;
         }
-        ChemicalInputPort port = chemicalInputPort();
+        ChemicalInputPort port = getChemicalPort();
         if (port == null || !matterWhitelistAllows(ChannelQuotaAllocator.Channel.CHEMICAL,
                 port.chemicalId(), eraRank)
                 || (port.radioactive() && !matterNuclearWasteInputOpen(eraRank))) {
@@ -2658,7 +2654,7 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         if (!matterAeExtractOpen(eraRank)) {
             return null;
         }
-        IGrid grid = getMainNode().getGrid();
+        IGrid grid = getGrid();
         if (grid == null) {
             return null;
         }
@@ -3487,20 +3483,18 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
         }
 
         if (levelsNew != null || legacyLevels != null) {
-            CompoundTag wrapper = new CompoundTag();
-            if (levelsNew != null) {
-                wrapper.put(dev.voidcore.logic.UpgradeLevelData.NBT_NEW, levelsNew);
-            }
             if (legacyLevels != null) {
                 this.legacyLevels = legacyLevels.clone();
-                wrapper.putIntArray(NBT_LEVELS_LEGACY, this.legacyLevels);
             }
-            this.levels = UpgradeLevels.load(wrapper);
+            this.levels = UpgradeLevels.loadFromItem(levelsNew, legacyLevels);
             changed = true;
         }
 
-        if (matterInputConfig != null) {
-            this.matterInputConfiguration = MatterInputConfiguration.fromTag(matterInputConfig);
+        MatterInputConfiguration restoredMatterInputConfiguration = matterInputConfig == null
+                ? MatterInputConfiguration.defaults()
+                : MatterInputConfiguration.fromTag(matterInputConfig);
+        if (!restoredMatterInputConfiguration.equals(this.matterInputConfiguration)) {
+            this.matterInputConfiguration = restoredMatterInputConfiguration;
             changed = true;
         }
 
@@ -3683,61 +3677,55 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
     }
 
     /**
-     * 化学品输入端口（{@code null} = 没装 Mekanism）。
+     * 化学品输入端口视图（{@code null} = 尚无端口）。
      *
      * <p>主代码**只认这个中立接口**：返回值的真实类型是
      * {@code compat.mekanism.MekanismChemicalHandler}，但那是运行期才可能存在的类，
-     * 所以这里绝不把它写进签名（AD-7 类隔离）。端口由 {@code MekanismCompat} 在能力注册
-     * 通过反射/门面钩子挂上，见 {@link #setChemicalPort(ChemicalInputPort)}。</p>
+     * 所以这里绝不把它写进签名（AD-7 类隔离）。能力处理器由
+     * {@code compat.mekanism.MekanismCapabilityRegistrar} 在确认 Mekanism 已加载后懒创建，
+     * 见 {@link #setChemicalHandler(Object)}；独立注入见 {@link #setChemicalPort(ChemicalInputPort)}。</p>
      */
     @Nullable
     public ChemicalInputPort getChemicalPort() {
-        return this.chemicalPort;
+        return this.chemicalHandlerSlot.port();
     }
 
     /**
-     * 挂上化学品端口（只由 {@code dev.voidcore.compat.mekanism.MekanismCompat} 在确认
-     * Mekanism 已加载后调用）。
+     * 独立注入化学品端口（通常只由能力兼容层或测试接缝调用）。
      *
-     * <p>接受 {@code null} 是刻意的：Mekanism 被移除/降级后调用方可以顺手把端口清掉，
-     * 这时 {@link #consumeFromChemical} 会因为端口为 {@code null} 而自然停摆。</p>
+     * <p>独立注入的端口优先于能力处理器派生的视图。传入 {@code null} 表示彻底断开化学品：
+     * 同时清掉独立端口与能力处理器缓存，之后不会再从旧缓存复活旧端口。</p>
+     *
+     * <p>传入与已缓存能力处理器<b>同一实例</b>时，只保留缓存这一份权威引用，
+     * 由 {@link #getChemicalPort()} 派生视图，不重复保存。</p>
      */
     public void setChemicalPort(@Nullable ChemicalInputPort port) {
-        this.chemicalPort = port;
+        this.chemicalHandlerSlot.setPort(port);
     }
 
     /**
-     * 化学品槽的**能力实例缓存**（M2-001-C2）。
-     *
-     * <p>类型是 {@link Object} 而不是 {@code IChemicalHandler}：主代码绝不能出现 Mekanism 类型。
-     * 真正的强类型实例由 {@code compat.mekanism.MekanismCapabilityRegistrar} 创建后塞进来，
-     * 之后每次 provider 被调用都复用它 —— 否则每次重查都会 new 一个空槽，
-     * 灌进去的化学品立刻丢失，表现就是「管道灌不进去」。</p>
-     */
-    @Nullable
-    private Object chemicalHandlerCache;
-
-    /**
-     * 取化学品能力实例（{@code null} = 还没建 / 没装 Mekanism）。
+     * 取化学品能力处理器（{@code null} = 还没建 / 没装 Mekanism）。
      *
      * <p><b>这个方法的调用者只能是 {@code compat.mekanism} 包里的代码。</b>
      * 返回 {@link Object} 是刻意的：把返回值强类型化成 {@code IChemicalHandler} 会把 Mekanism
      * 的类型写进<b>本类（主代码）</b>的常量池，没装 Mekanism 时会 NoClassDefFoundError。
-     * 真实实例由 {@link #setChemicalHandler(Object)} 从兼容包里挂进来。</p>
+     * 真实实例由 {@link #setChemicalHandler(Object)} 从兼容包里挂进来，并作为唯一权威引用；
+     * 状态细节见 {@link ChemicalHandlerSlot}。</p>
      */
     @Nullable
     public Object getChemicalHandler() {
-        return this.chemicalHandlerCache;
+        return this.chemicalHandlerSlot.handler();
     }
 
     /**
-     * 挂上化学品能力实例（只由 {@code compat.mekanism.MekanismCapabilityRegistrar} 调用）。
+     * 挂上化学品能力处理器（只由 {@code compat.mekanism.MekanismCapabilityRegistrar} 调用）。
      *
      * <p>缓存而不是每次新建：capability provider 每 tick 可能被多个邻居调用，
-     * 每次 new 一个空槽就等于把玩家刚灌进去的化学品丢掉（表现是「管道灌不进去」）。</p>
+     * 每次 new 一个空槽就等于把玩家刚灌进去的化学品丢掉（表现是「管道灌不进去」）。
+     * 换入新处理器会立即替换旧缓存；若独立端口已注入，仍保持其优先级。</p>
      */
     public void setChemicalHandler(@Nullable Object handler) {
-        this.chemicalHandlerCache = handler;
+        this.chemicalHandlerSlot.setHandler(handler);
     }
 
     /**
@@ -3756,6 +3744,66 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
             return 0L;
         }
         return (long) Math.floor(batch) * ChemicalInputPort.UNITS_PER_ITEM;
+    }
+
+    /**
+     * 化学品能力处理器与中立端口视图的唯一权威缓存。
+     *
+     * <p>主代码不出现 Mekanism 类型：处理器以 {@link Object} 持有，只在兼容层创建；本类仅通过
+     * 传入的端口接口类型 {@code portType} 判断它是否可直接派生中立视图。若同一实例同时被
+     * 设置为端口，不再另存一份端口引用。独立注入的端口（与缓存处理器不是同一实例）
+     * 保持优先；清空端口时一并清空处理器缓存，确保旧引用不会从另一条路径复活。</p>
+     *
+     * <p>本类是包内可见的纯 JDK 最小测试接缝：{@link PowerCoreBlockEntity} 继承 MC 类，
+     * 而项目 test 源集保持零 MC 依赖，无法直接构造 BE；公开的四个访问方法都委托到本类，
+     * 因此行为测试可以直接验证真实的缓存、替换、清空、注入优先与去重逻辑。</p>
+     *
+     * @param <P> 中立端口视图接口类型
+     */
+    static final class ChemicalHandlerSlot<P> {
+        private final Class<P> portType;
+        @Nullable
+        private Object handler;
+        @Nullable
+        private Object independentPort;
+
+        ChemicalHandlerSlot(Class<P> portType) {
+            this.portType = portType;
+        }
+
+        @Nullable
+        Object handler() {
+            return this.handler;
+        }
+
+        @Nullable
+        P port() {
+            if (this.independentPort != null) {
+                return this.portType.isInstance(this.independentPort)
+                        ? this.portType.cast(this.independentPort) : null;
+            }
+            return this.portType.isInstance(this.handler) ? this.portType.cast(this.handler) : null;
+        }
+
+        void setPort(@Nullable Object port) {
+            if (port == null) {
+                this.independentPort = null;
+                this.handler = null;
+                return;
+            }
+            if (port == this.handler) {
+                this.independentPort = null;
+                return;
+            }
+            this.independentPort = port;
+        }
+
+        void setHandler(@Nullable Object handler) {
+            this.handler = handler;
+            if (handler != null && handler == this.independentPort) {
+                this.independentPort = null;
+            }
+        }
     }
 
     /** 某一项输入资源类型在当前存档里是否已解锁（GUI / 能力 provider 共用）。 */
@@ -3879,8 +3927,20 @@ public class PowerCoreBlockEntity extends AENetworkedBlockEntity {
      * <p>AD-0：判 {@code getGrid() != null} 而非 {@code isActive()}。后者要求网络里已有电，
      * 发电设备在空网里永远等不到 → GUI 会显示“离线”假象。</p>
      */
+    @Override
     public boolean isOnline() {
-        return getMainNode().getGrid() != null;
+        return getGrid() != null;
+    }
+
+    /**
+     * 支付端口读取的当前 ME 网格；未接网 / 节点尚未创建时返回 {@code null}。
+     *
+     * <p>只是 {@code getMainNode().getGrid()} 的直接转发，不缓存也不改变连接状态。</p>
+     */
+    @Override
+    @Nullable
+    public IGrid getGrid() {
+        return getMainNode().getGrid();
     }
 
     /** 模式名（日志用）：{@code ae} / {@code fe} / {@code offline}。 */

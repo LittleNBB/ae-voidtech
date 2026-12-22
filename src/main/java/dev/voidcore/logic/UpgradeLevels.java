@@ -141,6 +141,21 @@ public final class UpgradeLevels {
         return empty();
     }
 
+    /**
+     * 从核心物品携带的等级字段恢复。物品只传递 {@code upg2} 内层 tag 与旧 {@code upg} 数组，
+     * 这里将它们交给与 BE 存档相同的解码路径，保持新格式优先和旧格式迁移规则一致。
+     */
+    public static UpgradeLevels loadFromItem(CompoundTag levelsNew, int[] legacyLevels) {
+        CompoundTag wrapper = new CompoundTag();
+        if (levelsNew != null) {
+            wrapper.put(UpgradeLevelData.NBT_NEW, levelsNew);
+        }
+        if (legacyLevels != null) {
+            wrapper.putIntArray(UpgradeLevelData.NBT_LEGACY, legacyLevels);
+        }
+        return load(wrapper);
+    }
+
     /** 读新格式的内层 tag；非法键/非正等级由 {@link UpgradeLevelData#fromRawMap} 统一过滤。 */
     private static UpgradeLevels fromTag(CompoundTag inner) {
         Map<String, Integer> raw = new LinkedHashMap<>();

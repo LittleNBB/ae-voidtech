@@ -15,7 +15,7 @@ public record MatterInputConfigurationRequestPayload(int containerId,
 
     public static final Type<MatterInputConfigurationRequestPayload> TYPE =
             new Type<>(VoidCore.id("matter_input_configuration_request"));
-    public static final String PROTOCOL_VERSION = "1";
+    public static final String PROTOCOL_VERSION = "2";
     public static final StreamCodec<ByteBuf, MatterInputConfigurationRequestPayload> STREAM_CODEC =
             new StreamCodec<>() {
                 @Override

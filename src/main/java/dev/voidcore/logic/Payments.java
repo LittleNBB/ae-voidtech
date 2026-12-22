@@ -6,7 +6,6 @@ import appeng.api.networking.security.IActionSource;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.storage.MEStorage;
 import dev.voidcore.VoidCore;
-import dev.voidcore.blockentity.PowerCoreBlockEntity;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -62,10 +61,10 @@ public final class Payments {
      *   <li>背包通道：整单够付才扣。</li>
      * </ol>
      *
-     * @param core 发电核心（提供 {@code getMainNode().getGrid()}）；{@code null} 表示只走背包
+     * @param core 核心端口（提供在线状态与 ME 网格）；{@code null} 表示只走背包
      * @return {@code true} = 全部材料已支付（或创造模式）；{@code false} = 两通道都付不起，**一格都没扣**
      */
-    public static boolean pay(Player player, PowerCoreBlockEntity core, UpgradeCost cost) {
+    public static boolean pay(Player player, PaymentCorePort core, UpgradeCost cost) {
         if (player == null || cost == null) {
             return false;
         }
@@ -96,7 +95,7 @@ public final class Payments {
      * 因此可以被 {@code QueueContext#canAffordNow} 每轮安全调用。</p>
      */
     @Nullable
-    public static PaymentPlan.Result planForMe(Player player, PowerCoreBlockEntity core, UpgradeCost cost) {
+    public static PaymentPlan.Result planForMe(Player player, PaymentCorePort core, UpgradeCost cost) {
         if (player == null || core == null || cost == null) {
             return null;
         }
@@ -149,9 +148,9 @@ public final class Payments {
      *       退回玩家背包，背包也塞不下就掉在地上。</li>
      * </ol>
      *
-     * @param core 核心（提供网格）；离网或没有网格时返回 {@code false}
+     * @param core 核心端口（提供网格）；离网或没有网格时返回 {@code false}
      */
-    public static boolean payFromMe(Player player, PowerCoreBlockEntity core, UpgradeCost cost) {
+    public static boolean payFromMe(Player player, PaymentCorePort core, UpgradeCost cost) {
         if (player == null || core == null || cost == null) {
             return false;
         }
@@ -165,7 +164,7 @@ public final class Payments {
         if (!core.isOnline()) {
             return false;   // 未接网（或节点未激活）→ 交给背包分支
         }
-        IGrid grid = core.getMainNode().getGrid();
+        IGrid grid = core.getGrid();
         if (grid == null) {
             return false;
         }
@@ -217,7 +216,7 @@ public final class Payments {
      * <p><b>为什么不能简单用「背包 + 网络总量够」来回答</b>：{@link #pay} 的两条通道
      * 都是<b>整单</b>成功的（ME 一条、背包一条），不存在「ME 出一半、背包出一半」。</p>
      */
-    public static boolean canPayFromMe(Player player, PowerCoreBlockEntity core, UpgradeCost cost) {
+    public static boolean canPayFromMe(Player player, PaymentCorePort core, UpgradeCost cost) {
         if (player == null || core == null || cost == null) {
             return false;
         }
@@ -235,11 +234,11 @@ public final class Payments {
      * {@link #canPayFromMe} 与 {@link #planForMe} 不会对「能不能扣」给出两个答案。</p>
      */
     @Nullable
-    private static MEStorage meStorageOf(Player player, PowerCoreBlockEntity core) {
+    private static MEStorage meStorageOf(Player player, PaymentCorePort core) {
         if (!core.isOnline()) {
             return null;
         }
-        IGrid grid = core.getMainNode().getGrid();
+        IGrid grid = core.getGrid();
         if (grid == null) {
             return null;
         }
