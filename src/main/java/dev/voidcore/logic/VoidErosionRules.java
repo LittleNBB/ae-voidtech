@@ -1,23 +1,16 @@
 package dev.voidcore.logic;
 
 /**
- * 虚空侵蚀领域的<b>消费与碰撞规则</b>（纯 JDK，零 Minecraft 依赖，可单测）。
+ * 虚空侵蚀领域的<b>规则与碰撞判定</b>（纯 JDK，零 Minecraft 依赖，可单测）。
  *
- * <h2>维持费用（用户明确口径，不折算、不加配置）</h2>
+ * <h2>支付归属</h2>
  *
- * <p><b>每 tick 消耗 1 颗虚空结晶</b>（{@code voidcore:void_core}），覆盖
- * {@code EXPANDING} 与 {@code MAINTAINING} 的<b>每一个服务器 tick</b>。
- * 这里刻意<b>没有</b>「每 N tick 一颗」「每秒一颗」之类的倍率或间隔常量 ——
- * 用户口径就是 1 tick 1 颗，任何 interval 字段都会让实现偏离这个口径。</p>
+ * <p>本类<b>不承载支付模型</b>：生产侧创建、维持与手杖共享的结晶支付统一由
+ * {@code VoidArmorWirelessLink.consumeVoidCrystal} 承担；「同一 gameTime 只付一次」
+ * 的去重时钟由 {@code VoidErosionFieldState.needsPayment/markPaid} 持有。</p>
  *
- * <p>创造模式免耗遵循 {@code VoidWandItem} 的既有惯例：创造玩家不扣物品，但
- * 「这一 tick 已付费」的判定照走，所以创造模式下领域不会因为缺晶自动收回。</p>
- *
- * <h2>为什么付费逻辑要能被单测</h2>
- *
- * <p>「每 tick 恰好一颗」是这套玩法唯一的成本边界，写错一格（0.5 秒一颗、或同一 tick 扣两次）
- * 只有靠玩家算账才会发现。所以把「找结晶 / 扣一颗 / 创造免耗」压成
- * {@link #pay(Purse)}，让 JUnit 直接钉死：空包付不出、一包只扣一颗、创造不扣。</p>
+ * <p>本类只保留纯规则判定（重叠、手杖动作、边界、可恢复性、效果抑制、半径转发等），
+ * 不引入 Minecraft 依赖。</p>
  */
 public final class VoidErosionRules {
     public static final float FIELD_DAMAGE = 4.0F;
@@ -36,9 +29,6 @@ public final class VoidErosionRules {
     public static boolean recoverable(boolean fieldSnapshot, boolean stillStandable, boolean owned) {
         return fieldSnapshot && stillStandable && !owned;
     }
-
-    /** 每 tick 消耗的虚空结晶数量。<b>口径固定为 1，不提供配置项。</b> */
-    public static final int CRYSTALS_PER_TICK = 1;
 
     // =====================================================================
     // 半径推导（侵蚀模块可堆叠，用户已裁决：基础 16，每多 1 个 +4，上限 4 个）
@@ -92,58 +82,7 @@ public final class VoidErosionRules {
         return effectiveRadius + 1;
     }
 
-    /**
-     * 结晶钱包的最小抽象：只暴露「槽位数 / 这槽是不是结晶 / 这槽扣一颗 / 是否创造」。
-     *
-     * <p>Minecraft 侧由玩家背包实现；测试侧用一个几个 {@code int} 的假钱包实现。
-     * 这样「怎么算结晶」与「创造是否免耗」只有一处真相（{@code VoidWandItem} 同款判定），
-     * 不必在测试里模拟整个 {@code Inventory}。</p>
-     */
-    public interface Purse {
-
-        /** 创造模式：不扣物品。 */
-        boolean creative();
-
-        /** 槽位总数。 */
-        int slotCount();
-
-        /** 该槽是否是虚空结晶。 */
-        boolean isCrystal(int slot);
-
-        /** 该槽的现存数量。 */
-        int count(int slot);
-
-        /** 从该槽扣掉 {@code amount} 颗。 */
-        void consume(int slot, int amount);
-    }
-
     private VoidErosionRules() {
-    }
-
-    /**
-     * 扣一 tick 的维持费用。
-     *
-     * @return 是否付得起（{@code true} 表示这一 tick 可以继续维持）
-     */
-    public static boolean pay(Purse purse) {
-        if (purse == null) {
-            return false;
-        }
-        if (purse.creative()) {
-            return true;
-        }
-        for (int slot = 0; slot < purse.slotCount(); slot++) {
-            if (purse.isCrystal(slot) && purse.count(slot) > 0) {
-                purse.consume(slot, CRYSTALS_PER_TICK);
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** 付不起时是否必须转入收回（把「缺晶」与「主动收回」收敛成同一条路径）。 */
-    public static boolean mustRetractOnPaymentFailure() {
-        return true;
     }
 
     public static boolean spheresOverlap(long dx, long dy, long dz, int radiusA, int radiusB) {
