@@ -45,8 +45,14 @@ import net.neoforged.neoforge.event.server.ServerStoppedEvent;
  * 基岩在下（{@code pos.below(2)}）、六种材料实体在中间格（{@code pos.below()}）、
  * 黑曜石悬在正上方（{@code pos}）；玩家<strong>左键黑曜石</strong>触发。</p>
  *
+ * <p><b>材料完整性守卫</b>：六种必需材料在 {@link Materials} 首次使用时一次性解析；
+ * 任一必需项解析失败时，{@link #onLeftClickBlock} 在入口直接返回（解析阶段已记录一次
+ * 清晰日志，逐次点击不重复刷屏），不扫描掉落、不移除黑曜石、不消耗材料、不产出结晶，
+ * 也不取消左键挖掘事件。</p>
+ *
  * <p>判定顺序（全部在服务端；逐条失败即返回）：</p>
  * <ol>
+ *   <li>六种必需材料全部解析成功（不足六种 → 记录日志后静默放行）；</li>
  *   <li>左键的方块是 {@code minecraft:obsidian}（→ 否则静默放行，让原版挖掘继续）；</li>
  *   <li>黑曜石下方第二格是 {@code minecraft:bedrock}（三层结构不成立 → 静默放行）；</li>
  *   <li>中间格 {@code pos.below()} 内 6 种掉落物各 ≥1（缺料 → 只提示、不取消、不消耗）；</li>
@@ -69,10 +75,24 @@ public final class GenesisHandler {
     /** 冷却表最大容量，超过就整体清空（防止玩家长时间在线攒内存）。 */
     private static final int MAX_TRACKED_PLAYERS = 512;
 
+    /** 创生合成所需材料种数：六种各至少 1 个，缺一不可。 */
+    private static final int REQUIRED_MATERIAL_COUNT = 6;
+
     private static final GenesisAttemptCache LAST_ATTEMPTS =
             new GenesisAttemptCache(COOLDOWN_TICKS, MAX_TRACKED_PLAYERS);
 
     private GenesisHandler() {
+    }
+
+    /**
+     * 入口完整性判定：解析后的必需材料表必须恰好包含六种材料。
+     *
+     * <p>AE2 是硬依赖，正常注册表下六项均存在；若因物品缺失、id 变更或注册表异常导致
+     * {@link Materials} 过滤掉任意一项，本方法返回 {@code false}，由
+     * {@link #onLeftClickBlock} 在任何结构判定、冷却、掉落扫描与结算副作用之前直接返回。</p>
+     */
+    static boolean hasAllRequiredMaterials(List<Item> items) {
+        return items.size() == REQUIRED_MATERIAL_COUNT;
     }
 
     /**
@@ -86,21 +106,35 @@ public final class GenesisHandler {
         private static final List<Item> ITEMS = create();
 
         private static List<Item> create() {
-            List<Item> items = new ArrayList<>(6);
-            for (Item item : List.of(
+            List<String> ids = List.of(
+                    "ae2:charged_certus_quartz_crystal",
+                    "ae2:fluix_crystal",
+                    "minecraft:copper_ingot",
+                    "minecraft:iron_ingot",
+                    "minecraft:flint",
+                    "minecraft:diamond");
+            List<Item> candidates = List.of(
                     lookup("ae2:charged_certus_quartz_crystal"),
                     lookup("ae2:fluix_crystal"),
                     Items.COPPER_INGOT,
                     Items.IRON_INGOT,
                     Items.FLINT,
-                    Items.DIAMOND)) {
+                    Items.DIAMOND);
+            List<Item> items = new ArrayList<>(REQUIRED_MATERIAL_COUNT);
+            List<String> missing = new ArrayList<>();
+            for (int i = 0; i < candidates.size(); i++) {
+                Item item = candidates.get(i);
                 if (item != Items.AIR) {
                     items.add(item);
+                } else {
+                    missing.add(ids.get(i));
                 }
             }
-            if (items.size() < 6) {
-                VoidCore.LOGGER.warn("Genesis ritual has only {} of 6 materials resolvable "
-                        + "(AE2 items missing?) — ritual needs all of them", items.size());
+            // 只在首次解析时记录一次清晰日志；入口守卫逐次点击静默返回，避免刷屏。
+            if (!hasAllRequiredMaterials(items)) {
+                VoidCore.LOGGER.warn("Genesis ritual disabled: only {} of {} required materials "
+                        + "resolvable (missing: {}) — left-clicking obsidian will be ignored",
+                        items.size(), REQUIRED_MATERIAL_COUNT, missing);
             }
             return List.copyOf(items);
         }
@@ -131,6 +165,13 @@ public final class GenesisHandler {
 
         Player player = event.getEntity();
         if (player.isSpectator()) {
+            return;
+        }
+
+        // ---- 入口完整性守卫：六种必需材料任一解析失败时整套合成停用 ----
+        // 解析结果与清晰日志由 Materials.create 一次性给出；这里只静默返回，
+        // 保证黑曜石、已有掉落材料、事件取消状态和产物数量都不被触碰。
+        if (!hasAllRequiredMaterials(Materials.ITEMS)) {
             return;
         }
 
