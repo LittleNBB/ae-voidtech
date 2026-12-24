@@ -31,13 +31,14 @@ public abstract class LevelTicksScheduledTickCaptureMixin {
                     target = "Ljava/util/function/BiConsumer;accept(Ljava/lang/Object;Ljava/lang/Object;)V"),
             require = 1)
     private void voidcore$captureScheduledTick(BiConsumer<BlockPos, Object> consumer,
-            BlockPos pos, Object type, Operation<Void> original) {
+            Object pos, Object type, Operation<Void> original) {
+        BlockPos blockPos = (BlockPos) pos;
         ScheduledTick<?> tick = alreadyRunThisTick.isEmpty()
                 ? null
                 : alreadyRunThisTick.get(alreadyRunThisTick.size() - 1);
         ScheduledTick<?> previous = VoidErosionScheduledTickContext.set(tick);
         try {
-            original.call(consumer, pos, type);
+            original.call(consumer, blockPos, type);
         } finally {
             VoidErosionScheduledTickContext.restore(previous);
         }
