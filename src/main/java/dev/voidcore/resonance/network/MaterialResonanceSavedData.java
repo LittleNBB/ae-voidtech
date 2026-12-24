@@ -219,6 +219,11 @@ public final class MaterialResonanceSavedData extends SavedData {
         return rings.values().stream().map(RingRecord::snapshot).toList();
     }
 
+    /** 持久数据当前是否可写；未知 schema、损坏或关系校验失败时保留 raw 数据并返回 false。 */
+    public boolean isWritable() {
+        return !this.readOnlyRawData;
+    }
+
     public RingSnapshot setRingResonance(UUID ringId, RingResonance resonance) {
         requireWritable();
         Objects.requireNonNull(ringId, "ringId");

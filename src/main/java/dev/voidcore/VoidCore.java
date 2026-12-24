@@ -13,6 +13,7 @@ import dev.voidcore.registry.ModCreativeTabs;
 import dev.voidcore.registry.ModDataComponents;
 import dev.voidcore.registry.ModItems;
 import dev.voidcore.registry.ModMenus;
+import dev.voidcore.resonance.network.MaterialResonanceGridService;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.event.AddReloadListenerEvent;
@@ -195,6 +196,9 @@ public final class VoidCore {
         // 客户端队列视图的清空**不在这里**：ClientPlayerNetworkEvent 是客户端专用类，
         // 在 VoidCore（两端都加载）里 import 它会让专用服务器 NoClassDefFoundError。
         // 它挂在 ClientSetup 上（Dist.CLIENT）。
+
+        // WS01：加载期注册物质共振协调服务（每网格一个实例，与 AE2 InitGridServices 同阶段）。
+        MaterialResonanceGridService.register();
 
         LOGGER.info("{} loaded (modId={})", MOD_NAME, MODID);
     }
