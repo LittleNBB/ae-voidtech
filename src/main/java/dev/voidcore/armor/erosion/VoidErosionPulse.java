@@ -9,9 +9,14 @@ import dev.voidcore.logic.VoidErosionRules;
 import dev.voidcore.logic.VoidSphereGeometry;
 import dev.voidcore.logic.VoidErosionRules.RestoreDecision;
 import dev.voidcore.world.VoidTerrain;
+import java.util.ArrayDeque;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import javax.annotation.Nullable;
@@ -21,6 +26,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ChunkPos;
@@ -34,6 +40,7 @@ public final class VoidErosionPulse {
     private final BlockPos center;
     private final VoidErosionFieldState state;
     private final Map<Integer, Vec3> contained = new HashMap<>();
+    private final Map<Mob, Vec3> stasisAnchors = new IdentityHashMap<>();
     private final Set<ChunkPos> heldChunks = new HashSet<>();
     private final Set<BlockPos> pending = new HashSet<>();
     private boolean ownerDetached;
@@ -63,12 +70,128 @@ public final class VoidErosionPulse {
         if (!state.beginRetract(gameTime)) return false;
         retractCause = cause;
         contained.clear();
+        // stasisAnchors intentionally remain until the field finishes (including RETRACTING).
         return true;
+    }
+
+    public void captureStasis(Mob mob) {
+        if (state.finished() || mob == null || !mob.isAlive() || mob.isRemoved()) return;
+        if (!withinRange(mob.blockPosition())) return;
+        stasisAnchors.putIfAbsent(mob, mob.position());
+    }
+
+    public void captureLoaded(ServerLevel level) {
+        Objects.requireNonNull(level, "level");
+        AABB bounds = new AABB(center).inflate(state.geometry().parameterRadius());
+        for (Entity entity : level.getEntities((Entity) null, bounds,
+                e -> e instanceof Mob && e.isAlive() && !e.isRemoved())) {
+            if (entity instanceof Mob mob) captureStasis(mob);
+        }
+    }
+
+    public boolean holdsStasis(Mob mob) {
+        return !state.finished() && mob != null && stasisAnchors.containsKey(mob);
+    }
+
+    /**
+     * Checks the live passenger tree rooted at {@code entity} for an anchored live Mob in
+     * {@code level}. This includes the entity itself and all carriers/ancestors queried as roots;
+     * it reads the current passenger relation so dismounting the last anchored passenger
+     * releases the vehicle naturally.
+     */
+    boolean holdsStasisInPassengerTree(@Nullable Entity entity, ServerLevel level) {
+        if (state.finished() || entity == null) return false;
+        Set<Entity> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        ArrayDeque<Entity> pending = new ArrayDeque<>();
+        pending.add(entity);
+        while (!pending.isEmpty()) {
+            Entity current = pending.removeFirst();
+            if (!visited.add(current)) continue;
+            if (current instanceof Mob mob && mob.isAlive() && !mob.isRemoved()
+                    && mob.level() == level && stasisAnchors.containsKey(mob)) {
+                return true;
+            }
+            for (Entity passenger : current.getPassengers()) pending.addLast(passenger);
+        }
+        return false;
+    }
+
+    public void holdStasis(ServerLevel level) {
+        if (state.finished() || stasisAnchors.isEmpty()) return;
+        Iterator<Map.Entry<Mob, Vec3>> iterator = stasisAnchors.entrySet().iterator();
+        while (iterator.hasNext()) {
+            Map.Entry<Mob, Vec3> entry = iterator.next();
+            Mob mob = entry.getKey();
+            if (mob == null || !mob.isAlive() || mob.isRemoved()
+                    || mob.level() != level || !mob.isAddedToLevel()) {
+                iterator.remove();
+                continue;
+            }
+            mob.setDeltaMovement(Vec3.ZERO);
+            mob.hurtMarked = true;
+            Set<Entity> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+            visited.add(mob);
+            for (Entity vehicle = mob.getVehicle(); vehicle != null && visited.add(vehicle);
+                    vehicle = vehicle.getVehicle()) {
+                vehicle.setDeltaMovement(Vec3.ZERO);
+                vehicle.hurtMarked = true;
+            }
+        }
+    }
+
+    public void clearStasis() {
+        stasisAnchors.clear();
+    }
+
+    public void forgetStasis(Mob mob) {
+        if (mob != null) stasisAnchors.remove(mob);
     }
 
     public boolean covers(BlockPos pos) {
         return VoidErosionExposure.covers(state.activeLayers(), pos.getX() - center.getX(),
                 pos.getY() - center.getY(), pos.getZ() - center.getZ());
+    }
+
+    /** 完整保留球体的点范围：先 long 差与轴向排除，再复用几何严格边界。 */
+    public boolean withinRange(BlockPos pos) {
+        Objects.requireNonNull(pos, "pos");
+        long dx = (long) pos.getX() - center.getX();
+        long dy = (long) pos.getY() - center.getY();
+        long dz = (long) pos.getZ() - center.getZ();
+        return insideRange(dx, dy, dz);
+    }
+
+    /** 闭区间盒范围：取盒内距 center 最近的整数坐标，等价于盒内存在受保护格。 */
+    public boolean withinRange(BlockPos minInclusive, BlockPos maxInclusive) {
+        Objects.requireNonNull(minInclusive, "minInclusive");
+        Objects.requireNonNull(maxInclusive, "maxInclusive");
+        if (minInclusive.getX() > maxInclusive.getX()
+                || minInclusive.getY() > maxInclusive.getY()
+                || minInclusive.getZ() > maxInclusive.getZ()) {
+            return false;
+        }
+        long dx = nearestOffset(center.getX(), minInclusive.getX(), maxInclusive.getX());
+        long dy = nearestOffset(center.getY(), minInclusive.getY(), maxInclusive.getY());
+        long dz = nearestOffset(center.getZ(), minInclusive.getZ(), maxInclusive.getZ());
+        return insideRange(dx, dy, dz);
+    }
+
+    private boolean insideRange(long dx, long dy, long dz) {
+        int parameterRadius = state.geometry().parameterRadius();
+        if (Math.abs(dx) >= parameterRadius || Math.abs(dy) >= parameterRadius
+                || Math.abs(dz) >= parameterRadius) {
+            return false;
+        }
+        return state.geometry().inside((int) dx, (int) dy, (int) dz);
+    }
+
+    private static long nearestOffset(int center, int minInclusive, int maxInclusive) {
+        long c = center;
+        long min = minInclusive;
+        long max = maxInclusive;
+        if (c < min) return min - c;
+        if (c > max) return c - max;
+        return 0L;
     }
 
     public boolean convertedAt(BlockPos pos) {
@@ -81,8 +204,8 @@ public final class VoidErosionPulse {
         int dz = pos.getZ() - center.getZ();
         if (!state.convertedAt(dx, dy, dz)) return false;
         boolean restored = switch (VoidErosionRules.wandAction(state.owns(dx, dy, dz), VoidSpaceBlock.isVoid(level.getBlockState(pos)))) {
-            case RESTORE_FIELD -> VoidTerrain.restoreErosion(level, pos) == RestoreDecision.DONE;
-            case RESTORE_EXISTING -> VoidTerrain.restore(level, pos, false);
+            case RESTORE_FIELD -> VoidTerrain.restoreErosionForWand(level, pos) == RestoreDecision.DONE;
+            case RESTORE_EXISTING -> VoidTerrain.restoreForWand(level, pos, false);
             case RELEASE_SURFACE -> true;
         };
         if (!restored) return false;
@@ -151,7 +274,7 @@ public final class VoidErosionPulse {
         int dy = pos.getY() - center.getY();
         int dz = pos.getZ() - center.getZ();
         if (!state.owns(dx, dy, dz)) return true;
-        return state.recordRestore(dx, dy, dz, VoidTerrain.restoreErosion(level, pos));
+        return state.recordRestore(dx, dy, dz, VoidTerrain.restoreErosionForRetract(level, pos));
     }
 
     public int close(ServerLevel level) {
@@ -159,6 +282,7 @@ public final class VoidErosionPulse {
         while (!state.allRetractStepsDone()) retract(level);
         pending.removeIf(pos -> restore(level, pos));
         releaseChunks(level);
+        clearStasis();
         return state.ownedCount() + state.abandoned();
     }
 
@@ -179,7 +303,8 @@ public final class VoidErosionPulse {
     private void applyEffects(ServerLevel level) {
         contained.entrySet().removeIf(entry -> {
             Entity entity = level.getEntity(entry.getKey());
-            if (entity == null || !entity.isAlive() || immune(entity)) return true;
+            if (entity == null || !entity.isAlive() || immune(entity) || entity instanceof Mob
+                    || holdsStasisInPassengerTree(entity, level)) return true;
             Vec3 previous = entry.getValue();
             if (entity.position().distanceToSqr(previous) > 0.0001D || !covers(entity.blockPosition())) {
                 entity.teleportTo(previous.x, previous.y, previous.z);
@@ -191,7 +316,9 @@ public final class VoidErosionPulse {
         AABB bounds = new AABB(center).inflate(extent - 1);
         for (Entity entity : level.getEntities((Entity) null, bounds, Entity::isAlive)) {
             if (!covers(entity.blockPosition()) || immune(entity)) continue;
-            contained.putIfAbsent(entity.getId(), entity.position());
+            if (!(entity instanceof Mob) && !holdsStasisInPassengerTree(entity, level)) {
+                contained.putIfAbsent(entity.getId(), entity.position());
+            }
             VoidSpaceBlock.applyErosion(level, entity, VoidErosionRules.FIELD_DAMAGE);
         }
     }
