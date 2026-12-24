@@ -54,6 +54,18 @@ class MatterInputConfigurationWireRejectionTest {
     }
 
     @Test
+    @DisplayName("负的白名单数量触发解码拒绝")
+    void rejectsNegativeWhitelistSize() {
+        assertDecoderRejects(buffer -> {
+            buffer.writeBoolean(false);
+            ByteBufCodecs.VAR_INT.encode(
+                    buffer, MatterInputConfiguration.LimitState.UNSET.ordinal());
+            ByteBufCodecs.VAR_INT.encode(buffer, 1);
+            ByteBufCodecs.VAR_INT.encode(buffer, -1);
+        });
+    }
+
+    @Test
     @DisplayName("超过上限的白名单资源 ID 触发解码拒绝")
     void rejectsOversizedWhitelistId() {
         int prefixLength = "minecraft:".length();
