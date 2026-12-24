@@ -111,16 +111,17 @@ class FactorRegistrySpecTest {
         }
 
         @Test
-        @DisplayName("max_void_energy 的数值保持不变（256 / MULTIPLY / [0, 1e9]）")
+        @DisplayName("max_void_energy 符合首轮基线：默认 36864 / MULTIPLY / [0, 1e9] / void_energy")
         void maxVoidEnergyKeepsOriginalNumbers() {
             FactorDef def = FactorRegistry.get(FactorRegistry.OUTPUT_MAX_VOID_ENERGY);
             assertNotNull(def);
-            assertEquals(256.0D, def.defaultValue(), 1.0E-12D,
-                    "改名不得顺带改数值：默认值仍是 256");
-            assertEquals(MergeRule.MULTIPLY, def.defaultRule());
-            assertEquals(0.0D, def.min(), 1.0E-12D);
-            assertEquals(1.0E9D, def.max(), 1.0E-12D);
-            assertEquals("void_energy", def.unit());
+            assertEquals(36864.0D, def.defaultValue(), 1.0E-12D,
+                    "23904cb 首轮基线：output.max_void_energy 默认值为 36864"
+                            + "（旧 COMMON maxAePerTick=256 已退役，仅保留给 fromLegacy/纯测试）");
+            assertEquals(MergeRule.MULTIPLY, def.defaultRule(), "defaultRule 必须保持 MULTIPLY");
+            assertEquals(0.0D, def.min(), 1.0E-12D, "范围下界保持 0");
+            assertEquals(1.0E9D, def.max(), 1.0E-12D, "范围上界保持 1e9");
+            assertEquals("void_energy", def.unit(), "unit 必须保持 void_energy");
         }
     }
 

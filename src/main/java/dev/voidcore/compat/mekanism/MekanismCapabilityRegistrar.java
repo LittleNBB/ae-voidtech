@@ -14,11 +14,11 @@ import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
  * 而注册 lambda 必然要写 {@code Capabilities.CHEMICAL}（Mekanism 的类型），
  * 两者放在同一个类里就无法避免「类加载即解析」。</p>
  *
- * <p><b>先绑定端口、再注册能力</b>：{@link MekanismChemicalHandler} 是每个核心一份的有状态槽，
- * 而 capability provider 只拿到 {@code be}。所以 provider 在返回 handler 时顺手调
- * {@link PowerCoreBlockEntity#setChemicalPort}，把「中立端口」挂到 BE 上，
- * 这样主代码的 tick 结算（{@code consumeFromChemical}）只需要认
- * {@link dev.voidcore.blockentity.ChemicalInputPort}，永远不碰 Mekanism。</p>
+ * <p><b>能力处理器懒创建、缓存即权威引用</b>：{@link MekanismChemicalHandler} 是每个核心一份的
+ * 有状态槽，而 capability provider 只拿到 {@code be}。首次通过门禁查询时创建处理器并缓存在
+ * BE 上；{@link PowerCoreBlockEntity#getChemicalPort()} 直接从该权威引用派生
+ * {@link dev.voidcore.blockentity.ChemicalInputPort} 视图，不再另存一份端口，
+ * 因此主代码的 tick 结算只认中立端口，永远不碰 Mekanism，也不会因清空端口后旧缓存回写而复活。</p>
  */
 final class MekanismCapabilityRegistrar {
 
@@ -42,10 +42,8 @@ final class MekanismCapabilityRegistrar {
                     if (!be.matterChemicalInputOpen()) {
                         return null;
                     }
-                    MekanismChemicalHandler handler = handlerOf(be);
-                    // 把中立端口挂回 BE：主代码的 tick 结算只认这个接口（零 Mekanism import）。
-                    be.setChemicalPort(handler);
-                    return handler;
+                    // 处理器缓存是唯一权威引用；中立端口视图由 BE 从它派生（零 Mekanism import）。
+                    return handlerOf(be);
                 });
     }
 

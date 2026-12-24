@@ -5,7 +5,6 @@ import dev.voidcore.VoidCoreConfig;
 import dev.voidcore.armor.net.VoidArmorNetHandler;
 import dev.voidcore.armor.VoidArmorItem;
 import dev.voidcore.armor.VoidArmorModule;
-import dev.voidcore.armor.state.VoidArmorRuntime;
 import dev.voidcore.logic.PortalPerspective;
 import dev.voidcore.logic.VoidPortalRules;
 import java.util.HashMap;
@@ -58,13 +57,15 @@ import net.minecraft.world.phys.Vec3;
  * <p>穿门在 {@code PlayerTickEvent.Post} 里判定 —— <b>必须</b>在移动之后，
  * 否则检测到的是上一 tick 的位置。触发后：</p>
  * <ol>
- *   <li>先记冷却（{@link VoidArmorRuntime.PlayerState#markPortalTriggered}），
+ *   <li>实际传送、速度与摔落距离落定后写入冷却（{@link VoidPortalTraversalState#markPortalTriggered}），
  *       否则玩家落点仍在另一端的触发盒里时会当 tick 被传回去，形成死循环；</li>
  *   <li>速度按入口到出口的视线旋转变换后保留 —— 只有位移没有速度会让「冲进去」变成「停在门口」；</li>
  *   <li>视角切成出口朝向，玩家出来就面向门外，而不是背对着墙。</li>
  * </ol>
  *
- * <p>两端各自只允许从外侧穿入，出门落在对端的外侧。</p>
+ * <p>连续位置采样与穿门冷却存放在按玩家 UUID 拥有的 {@link VoidPortalTraversalState} 中；
+ * 采样与冷却判定读取同一份状态，实际传送、速度与摔落距离落定后才写入冷却。
+ * 门对移除/重建不会提前清除仍在计时的冷却。两端各自只允许从外侧穿入，出门落在对端的外侧。</p>
  */
 public final class VoidPortalService {
 
@@ -95,6 +96,14 @@ public final class VoidPortalService {
      */
     private static final Map<UUID, java.util.List<Vec3>> ANCHORS = new HashMap<>();
 
+    /**
+     * 每玩家的传送门遍历状态（连续位置采样与穿门冷却）。服务端主线程独占。
+     *
+     * <p>按玩家 UUID 隔离；门对移除/重建不会提前清除仍在计时的冷却，
+     * 只在死亡、断线、Clone、换维度或服务器停止清理时显式移除。</p>
+     */
+    private static final Map<UUID, VoidPortalTraversalState> TRAVERSAL = new HashMap<>();
+
     // =========================================================================
     // 对外查询
     // =========================================================================
@@ -118,6 +127,27 @@ public final class VoidPortalService {
     /** 服务器停止时整体清空（存档侧不动：已固定的门下次启动会重新载入）。 */
     public static void clearRuntime() {
         LIVE.clear();
+        ANCHORS.clear();
+        TRAVERSAL.clear();
+    }
+
+    /** 清除该玩家尚未组成门对的临时落点。 */
+    public static void clearAnchorsFor(@Nullable UUID owner) {
+        if (owner != null) {
+            ANCHORS.remove(owner);
+        }
+    }
+
+    /** 清除该玩家的传送门遍历状态（连续采样与穿门冷却）。 */
+    public static void clearTraversalFor(@Nullable UUID owner) {
+        if (owner != null) {
+            TRAVERSAL.remove(owner);
+        }
+    }
+
+    /** 取（必要时创建）该玩家的遍历状态；采样与冷却必须读取同一个实例。 */
+    private static VoidPortalTraversalState traversalFor(UUID owner) {
+        return TRAVERSAL.computeIfAbsent(owner, key -> new VoidPortalTraversalState());
     }
 
     // =========================================================================
@@ -171,7 +201,7 @@ public final class VoidPortalService {
         }
 
         // ② 出口：服务端自己打一条射线，绝不用客户端给的坐标。
-        int maxDistance = VoidCoreConfig.PORTAL_MAX_DISTANCE.getAsInt();
+        int maxDistance = VoidCoreConfig.currentParams().portalMaxDistance;
         Vec3 eye = player.getEyePosition();
         // 距离上限按两扇门的底点计算；射线从眼睛出发，命中面到出口底点最多还差一格。
         double rayLength = maxDistance + eye.distanceTo(entryBase) + 1.0D;
@@ -469,21 +499,22 @@ public final class VoidPortalService {
             return;
         }
 
-        VoidArmorRuntime.PlayerState state = VoidArmorRuntime.of(player);
+        VoidPortalTraversalState traversal = traversalFor(player.getUUID());
         Vec3 current = player.position();
-        Vec3 previous = state.samplePortalPosition(pair, current, now);
-        if (previous == null || !VoidPortalRules.canTriggerAgain(now, state.lastPortalTriggerTick())) {
+        Vec3 previous = traversal.samplePortalPosition(pair, current, now);
+        if (previous == null || !traversal.canTriggerAgain(now)) {
             return;
         }
         Boolean entryIsA = pair.passageAt(previous, current);
         if (entryIsA == null) {
             return;
         }
-        travel(player, pair, entryIsA);
+        travel(player, pair, entryIsA, traversal);
     }
 
     /** 真正执行一次穿越：位置 + 速度 + 视角一起处理。 */
-    private static void travel(ServerPlayer player, VoidPortalPair pair, boolean fromA) {
+    private static void travel(ServerPlayer player, VoidPortalPair pair, boolean fromA,
+                               VoidPortalTraversalState traversal) {
         VoidPortalPair.Side from = fromA ? pair.a() : pair.b();
         VoidPortalPair.Side to = fromA ? pair.b() : pair.a();
         ServerLevel level = player.serverLevel();
@@ -515,7 +546,9 @@ public final class VoidPortalService {
         player.teleportTo(level, destination.x, destination.y, destination.z, exitYaw, player.getXRot());
         player.setDeltaMovement(rotated);
         player.resetFallDistance();
-        VoidArmorRuntime.of(player).markPortalTriggered(level.getGameTime());
+        // 实际穿门的冷却写入必须位于传送、速度与摔落距离落定之后；
+        // traversal 与 tickPlayer 采样读取的是同一玩家 UUID 的同一状态实例。
+        traversal.markPortalTriggered(level.getGameTime());
 
         level.playSound(null, destination.x, destination.y, destination.z,
                 SoundEvents.ENDERMAN_TELEPORT, SoundSource.PLAYERS, 0.8F, 1.0F);
@@ -541,6 +574,7 @@ public final class VoidPortalService {
         VoidPortalPair removed = LIVE.remove(owner);
         // 半截的落点记录一并清掉：玩家拆除门说明他改变了主意，
         // 留着那一个点会让下次蹲下按 V 时「莫名其妙直接架门」（服务端以为已有两点）。
+        // 注意：不清理 TRAVERSAL —— 移除/重建门对不得提前清除仍在计时的玩家冷却。
         ANCHORS.remove(owner);
         if (server != null) {
             VoidPortalSavedData data = VoidPortalSavedData.get(server);
@@ -580,6 +614,8 @@ public final class VoidPortalService {
      */
     public static void reloadFromSave(@Nullable net.minecraft.server.MinecraftServer server) {
         LIVE.clear();
+        // 玩家遍历状态是纯内存的，重启后从初值开始；固定门对继续由存档与本方法恢复。
+        TRAVERSAL.clear();
         if (server == null) {
             return;
         }

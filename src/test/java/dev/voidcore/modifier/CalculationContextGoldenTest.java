@@ -224,6 +224,35 @@ class CalculationContextGoldenTest {
         }
     }
 
+    @Test
+    @DisplayName("fromLegacy 显式映射输出 Params：自定义 baseAe/maxAe 逐位生效，不被因子默认覆盖")
+    void fromLegacyHonoursCustomOutputParams() {
+        VoidCoreConfig.Params custom = VoidCoreConfig.Params.derive(new VoidCoreConfig.Params(), p -> {
+            p.baseAePerTick = 7.5D;
+            p.maxAePerTick = 1234.5D;
+        });
+        VoidCoreConfig.Params zero = VoidCoreConfig.Params.derive(new VoidCoreConfig.Params(), p -> {
+            p.baseAePerTick = 0.0D;
+            p.maxAePerTick = 0.0D;
+        });
+
+        for (VoidCoreConfig.Params p : List.of(custom, zero)) {
+            CalculationContext ctx =
+                    CalculationContext.fromLegacy(p, 0.0D, 0.0D, -1L, 0.0D, 0, 0);
+
+            assertBitIdentical(p.baseAePerTick, ctx.outputBaseAe(),
+                    "P_base 应取 baseAePerTick（params=" + p + "）");
+            assertBitIdentical(p.maxAePerTick, ctx.outputMaxVoidEnergy(),
+                    "V_max 应取 maxAePerTick（params=" + p + "）");
+            // C=0 ⇒ F(0,k)=0 ⇒ P_AE = P_base
+            assertBitIdentical(p.baseAePerTick, ctx.aePerTick(0.0D),
+                    "aePerTick(0) 应等于 baseAePerTick（params=" + p + "）");
+            // C=1 ⇒ F(1,k)=1（与 k 无关），其余倍率默认 1 ⇒ P_AE = P_base + V_max
+            assertBitIdentical(p.baseAePerTick + p.maxAePerTick, ctx.aePerTick(1.0D),
+                    "aePerTick(1) 应等于 baseAePerTick + maxAePerTick（params=" + p + "）");
+        }
+    }
+
     // =====================================================================================
     // 4. 联系度上限的组合式与派生值
     // =====================================================================================

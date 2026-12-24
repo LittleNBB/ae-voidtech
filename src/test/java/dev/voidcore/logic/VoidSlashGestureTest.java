@@ -206,6 +206,15 @@ class VoidSlashGestureTest {
         assertFalse(new VoidSlashGesture.Aim(0, 0, Float.POSITIVE_INFINITY).valid());
     }
 
+    @Test
+    void aimValidityKeepsInclusiveDocumentedBounds() {
+        assertTrue(new VoidSlashGesture.Aim(-180, -90, -180).valid());
+        assertTrue(new VoidSlashGesture.Aim(180, 90, 180).valid());
+        assertFalse(new VoidSlashGesture.Aim(0, -91, 0).valid());
+        assertFalse(new VoidSlashGesture.Aim(181, 0, 0).valid());
+        assertFalse(new VoidSlashGesture.Aim(0, 0, -181).valid());
+    }
+
     private static double cosine(VoidSlashGesture.Aim aim, double yaw, double pitch) {
         double first = Math.toRadians(aim.pitch());
         double second = Math.toRadians(pitch);

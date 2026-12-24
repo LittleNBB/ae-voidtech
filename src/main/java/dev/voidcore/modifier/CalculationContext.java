@@ -296,7 +296,7 @@ public record CalculationContext(
     // =====================================================================================
 
     /**
-     * 由 {@code VoidCoreConfig.Params} 构建上下文，<b>因子取默认值</b>。
+     * 由 {@code VoidCoreConfig.Params} 构建上下文（过渡入口，显式映射同名输出字段）。
      *
      * <p><b>这是迁移期的过渡入口</b>，不参与生产路径。生产路径走
      * {@link ModifierCollector#collect}（它会把节点等级折算成因子贡献）。</p>
@@ -304,8 +304,10 @@ public record CalculationContext(
      * <p>保留它是因为：(a) 大量既有单元测试直接构造 Params 断言联系度曲线；
      * (b) 模块/调试场景可能需要一个「无任何升级」的基线上下文。</p>
      *
-     * <p><b>输出侧语义</b>：{@code outputMaxVoidEnergy} 取 {@code maxAePerTick}、
-     * {@code outputBaseAe} 取 {@code baseAePerTick}、{@code outputContactCurveK} 取
+     * <p><b>输出侧语义</b>：{@code outputBaseAe} 直接取 {@code baseAePerTick}、
+     * {@code outputMaxVoidEnergy} 直接取 {@code maxAePerTick}（Params 的显式映射，
+     * 不再被 {@link FactorRegistry} 默认值覆盖）；{@code B_C}/{@code B_o} 保持 0；
+     * {@code outputEfficiency} 取因子默认值 1.0、{@code outputContactCurveK} 取
      * 因子的默认值 2.0（<b>不是</b> {@code contactCurveExp}——两者含义不同，
      * 不能互相映射，见 `docs/design/FACTOR_SPEC.md` ADR-F3 与 §2.1）。</p>
      */
@@ -314,8 +316,6 @@ public record CalculationContext(
                                                 long decayStartTick, double decayFromContact,
                                                 int bandwidthLevel, int outputLevel) {
         java.util.Objects.requireNonNull(p, "p");
-        FactorDef baseAe = FactorRegistry.get(FactorRegistry.OUTPUT_BASE_AE);
-        FactorDef maxVoid = FactorRegistry.get(FactorRegistry.OUTPUT_MAX_VOID_ENERGY);
         FactorDef curveK = FactorRegistry.get(FactorRegistry.OUTPUT_CONTACT_CURVE_K);
         return new CalculationContext(
                 // ② CONTACT_TARGET
@@ -341,9 +341,10 @@ public record CalculationContext(
                         + p.bandwidthPerLevel * Math.max(0, bandwidthLevel))
                         * ModifierCollector.BASE_INTERVAL_TICKS,
                 ModifierCollector.BASE_INTERVAL_TICKS,
-                // ④ OUTPUT —— 因子取默认值；V_max/P_base 沿用旧配置同名概念
-                defaultOf(baseAe, p.baseAePerTick),
-                defaultOf(maxVoid, p.maxAePerTick),
+                // ④ OUTPUT —— P_base/V_max 直接取 Params 同名输入（不被因子默认覆盖）；
+                //    B_C/B_o 保持 0，η 与曲线 K 取因子默认值
+                p.baseAePerTick,
+                p.maxAePerTick,
                 0.0D,                       // B_C 默认 0
                 0.0D,                       // B_o 默认 0（旧 outputLevel 不经此路径）
                 defaultOf(FactorRegistry.get(FactorRegistry.OUTPUT_EFFICIENCY), 1.0D),

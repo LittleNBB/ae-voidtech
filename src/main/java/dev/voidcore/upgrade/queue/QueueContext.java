@@ -1,5 +1,7 @@
 package dev.voidcore.upgrade.queue;
 
+import dev.voidcore.structure.FormationState;
+
 import java.util.List;
 
 import org.jetbrains.annotations.Nullable;
@@ -40,12 +42,13 @@ import org.jetbrains.annotations.Nullable;
  * 一个被禁用/缺失/换主人的项，会<b>只</b>被问到前几个方法。所以实现方不必让每个方法都极快，
  * 但要知道：正常路径（{@code VALID} 节点）上会被问到的顺序是
  * {@code nodeStateOf → ownerChanged → permanentlyBlocked → firstUnmetPrerequisite
- * → canAffordNow → missingFor}。</p>
- * <p>{@code missingFor} 排在最后是刻意的：它是最贵的一次查询（要展开成本表、逐项模拟抽取），
- * 而只有「其它检查全过、但库存不够」这一种情况才真的需要它。</p>
+ * → actualContactTooLow → missingMatterPort → canAffordNow → missingFor → autoCraftStructureState}。</p>
+ * <p>只有资格检查通过且库存不足时才查询缺口与结构缓存。缺口查询需要展开成本表并逐项模拟抽取，
+ * 结构缓存随后决定该缺料项是否进入合成规则。</p>
  *
  * <h2>{@code @Nullable} 的约定</h2>
- * <p>两个方法可能返回 {@code null}（{@link #firstUnmetPrerequisite}、{@link #activeCraft}）
+ * <p>三个方法可能返回 {@code null}（{@link #firstUnmetPrerequisite}、{@link #activeCraft}、
+ * {@link #autoCraftStructureState}）
  * 或接受 {@code null}（{@link QueueBlockReason.OwnerChanged} 的字段）。凡是可能为 {@code null}
  * 的返回值都标了 {@link Nullable}；其余方法返回值非 {@code null}，实现方<b>不得</b>返回 {@code null}
  * —— 一个 {@code null} 的 {@code List} 会让 {@code stream()} 在 tick 里抛 NPE，
@@ -53,12 +56,16 @@ import org.jetbrains.annotations.Nullable;
  */
 public interface QueueContext {
 
+    /** 中央球体的当前缓存事实，只有 FORMED 允许缺料合成，缺失事实同样等待。 */
+    @Nullable
+    FormationState autoCraftStructureState();
+
     /**
      * 此刻是否全局暂停，以及为什么。
      *
      * <p>它是整轮求值的<b>第一个问题</b>：返回非 {@link PauseCause#NONE} 时，
      * {@link QueuePlanner} 立刻整队返回 {@link QueueAction.Paused}，<b>不再问其它任何方法</b>。
-     * 所以实现方可以在这里做相对重的检测（结构扫描等），不必担心每 tick 被问几十次。</p>
+     * 当前生产实现检查快照、网络与付款主体；中央球体事实由逐项缺料路径读取。</p>
      *
      * <p><b>绝不要返回 {@code null}</b>：用 {@link PauseCause#NONE} 表示「没暂停」。</p>
      *
@@ -165,6 +172,20 @@ public interface QueueContext {
      */
     @Nullable
     String firstUnmetPrerequisite(String nodeId);
+
+    /**
+     * 这个节点是否仅因<b>实际联系度</b>未达到时代三入口门槛而暂不可购买。
+     *
+     * <p>只描述 evaluator 的 {@code UpgradeUnlockEvaluator.BlockReason.ActualContactTooLow}：
+     * 节点为时代三入口且核心实际联系度不是有限值 {@code >= 1.0D}，而其它既有门禁
+     * （存在/隔离/enabled/已购/时代/not/前置）都已通过。它是可自愈的等待条件
+     * （联系度回升即恢复），不是永久阻塞；实现方应直接识别 evaluator 的原因，
+     * 不要自己另写一套阈值比较，以免与规则层漂移。</p>
+     *
+     * @param nodeId 节点 id，非 {@code null}
+     * @return 仅因时代三入口实际联系度门槛阻挡时为 {@code true}
+     */
+    boolean actualContactTooLow(String nodeId);
 
     /**
      * 这个节点是否<b>仅因缺物质转化端口</b>而无法研究。

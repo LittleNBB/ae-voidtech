@@ -1,11 +1,13 @@
 package dev.voidcore.menu;
 
+import dev.voidcore.VoidCore;
 import dev.voidcore.blockentity.VoidComponentWorkbenchBlockEntity;
 import dev.voidcore.registry.ModMenus;
 import dev.voidcore.workbench.VoidWorkbenchAdapters;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.SimpleContainer;
@@ -15,6 +17,9 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.items.ItemStackHandler;
 import net.neoforged.neoforge.items.SlotItemHandler;
@@ -35,7 +40,17 @@ import org.jetbrains.annotations.Nullable;
  * <p>已装模块是渲染出来的列表而不是槽位（下标不固定、每种数量可变），
  * 所以点它要发一个意图。{@code clickMenuButton} 是原版已有的通道，
  * 服务端在这里按<b>下标取 typeId</b>再拆，不信客户端传来的任何内容。</p>
+ *
+ * <h2>为什么断线归还也挂在这个类上</h2>
+ *
+ * <p>原版 {@code ServerPlayer.disconnect()} 只把 {@code disconnected} 置真，
+ * 不会调用 {@code doCloseContainer()}，所以只覆写 {@link #removed(Player)}
+ * 覆盖不到断线。{@code PlayerLoggedOutEvent} 在 {@code PlayerList.remove()}
+ * 里、玩家数据保存之前触发；在这个时机清空菜单的临时输入槽，归还到背包的
+ * 物品仍会被写进玩家存档。清理 owner 与容器 owner 放在同一个类里，
+ * 避免第二个模块对同一份输入槽重复归还或漏归还。</p>
  */
+@EventBusSubscriber(modid = VoidCore.MODID)
 public final class VoidComponentWorkbenchMenu extends AbstractContainerMenu {
 
     private static final int DEVICE_SLOT = 0;
@@ -110,6 +125,61 @@ public final class VoidComponentWorkbenchMenu extends AbstractContainerMenu {
         super.broadcastChanges();
     }
 
+    /**
+     * 菜单关闭或服务端移除玩家时，归还还没装进设备的临时输入模块。
+     *
+     * <p>{@code super.removed(player)} 先处理光标栈（原版在玩家断线/死亡时
+     * 会把光标物品直接掉落在玩家位置），然后才清理本菜单自己的输入容器。
+     * 两个容器互相独立，不会争抢同一份物品。</p>
+     *
+     * <p>用 {@code try/finally} 是为了保证即使原版或其他 mod 的光标处理抛出
+     * 异常，玩家暂存在输入槽里的模块仍然会被归还；{@link #returnPendingInput(Player)}
+     * 本身先清空来源再交付，重复调用不会复制物品。</p>
+     *
+     * <p>客户端关闭界面同样会调用 {@code removed(player)}，但那是本地镜像；
+     * 这里只在 {@link ServerPlayer} 上执行真正的归还。</p>
+     */
+    @Override
+    public void removed(Player player) {
+        try {
+            super.removed(player);
+        } finally {
+            if (player instanceof ServerPlayer) {
+                returnPendingInput(player);
+            }
+        }
+    }
+
+    /**
+     * 断线兜底：原版断线不会走 {@code doCloseContainer()}，需要主动清理一次。
+     *
+     * <p>{@code PlayerLoggedOutEvent} 由 {@code PlayerList.remove()} 在
+     * {@code save()} 之前触发，此时归还到背包的物品仍会被写进玩家存档；
+     * 如果菜单已经正常关闭过，输入槽早已为空，这里不会重复归还。</p>
+     */
+    @SubscribeEvent
+    public static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player
+                && player.containerMenu instanceof VoidComponentWorkbenchMenu menu) {
+            menu.removed(player);
+        }
+    }
+
+    /**
+     * 把输入槽里剩下的未安装模块还给玩家：背包优先，背包放不下才掉落在玩家位置。
+     *
+     * <p>先 {@code removeItemNoUpdate} 把来源清空，再交给
+     * {@link #giveToPlayer(Player, ItemStack)}。已成功安装的模块在
+     * {@link #installFromInput()} 里已经逐颗从同一容器扣除，不会出现在这里；
+     * 重复调用（正常关闭 + 断线兜底）第二次看到的只是空容器，因此不会复制。</p>
+     */
+    private void returnPendingInput(Player player) {
+        ItemStack pending = this.inputContainer.removeItemNoUpdate(INPUT_CONTAINER_SLOT);
+        if (!pending.isEmpty()) {
+            giveToPlayer(player, pending);
+        }
+    }
+
     private void installFromInput() {
         ItemStack pending = this.inputContainer.getItem(0);
         while (!pending.isEmpty() && this.workbench != null
@@ -154,15 +224,18 @@ public final class VoidComponentWorkbenchMenu extends AbstractContainerMenu {
         return true;
     }
 
-    /** 按物品自己的堆叠上限拆开再给 —— 插件物品不可堆叠，数量超 1 的栈必须拆。 */
+    /**
+     * 把要归还的模块交给玩家：背包优先，背包放不下时掉落在玩家位置。
+     *
+     * <p>整栈直接委托目标版本原版 {@link Inventory#placeItemBackInInventory(ItemStack)}：
+     * 它内部按剩余量循环（先找可叠加槽、再找空槽、按最大堆叠拆分），只有确实
+     * 没有任何空间时才调用 {@code player.drop(stack, false)}。</p>
+     *
+     * <p>卸载与关闭/断线归还共用本方法，堆叠拆分、剩余物品掉落及槽位同步
+     * 统一采用原版实现。</p>
+     */
     private void giveToPlayer(Player player, ItemStack stack) {
-        int max = Math.max(1, stack.getMaxStackSize());
-        while (!stack.isEmpty()) {
-            ItemStack chunk = stack.split(Math.min(max, stack.getCount()));
-            if (!player.getInventory().add(chunk)) {
-                player.drop(chunk, false);
-            }
-        }
+        player.getInventory().placeItemBackInInventory(stack);
     }
 
     private void playSound(float pitch) {

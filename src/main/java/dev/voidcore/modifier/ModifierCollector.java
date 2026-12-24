@@ -172,7 +172,11 @@ public final class ModifierCollector {
      * 也不参与——它们的效果在加载期就已被判为非法，让它们生效等于绕过校验。
      * 这与 {@code UpgradePurchaseGate} 的 fail-closed 口径一致。</p>
      *
-     * <p><b>未知/禁用节点静默跳过</b>：等级表里可能有历史遗留的 id（节点被删了、
+     * <p><b>禁用节点不贡献</b>：{@code enabled=false} 的节点参与拓扑校验，但不进
+     * 购买与效果计算（{@code UpgradeNode} 的语义约定）。即使存档里保留了它们的等级，
+     * 也在收集边界跳过，不改写存档数据。</p>
+     *
+     * <p><b>未知节点静默跳过</b>：等级表里可能有历史遗留的 id（节点被删了、
      * 改名了）。那不该报错——玩家存档里留着一个不存在的节点是正常的，
      * 只是它不产生贡献。真正的数据错误（未知因子、非法 op）已经在加载期
      * 被 {@code UpgradeTreeValidator} 隔离掉了。</p>
@@ -260,8 +264,8 @@ public final class ModifierCollector {
         // 等级表的顺序取决于玩家购买历史，用它会让「同样的存档内容、不同的购买顺序」
         // 产生不同的合并中间态（虽然结果相同，但诊断轨迹会漂移）。
         for (dev.voidcore.upgrade.UpgradeNode node : nodes) {
-            if (node == null || skip.contains(node.id())) {
-                continue;   // 非隔离节点才贡献
+            if (node == null || !node.enabled() || skip.contains(node.id())) {
+                continue;   // 非隔离且启用的节点才贡献
             }
             int level = levelSource.levelOf(node.id());
             if (level <= 0) {

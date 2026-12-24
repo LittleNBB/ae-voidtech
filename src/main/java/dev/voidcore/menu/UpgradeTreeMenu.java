@@ -43,8 +43,8 @@ import net.minecraft.world.phys.Vec3;
  * 0            : 终端是否接网
  * 1            : 核心是否就绪（旧口径，供老屏幕）
  * 2 .. 65      : 节点购买位打包（每槽 32 个节点，共 2048）
- * 66 .. 94     : CoreStatus 读数块（29 槽）
- * 95 .. 102    : 多方块建造读数块（8 槽）
+ * 66 .. 97     : CoreStatus 读数块（32 槽）
+ * 98 .. 105    : 多方块建造读数块（8 槽）
  * </pre>
  * <p>三个下标都是<b>推导值</b>：{@link #DATA_LEVEL_0} + {@link #LEVEL_CAPACITY} 得状态块起点，
  * 再加 {@link CoreStatus#DATA_COUNT} 得建造块起点。所以状态块长度变化时建造块自动平移，
@@ -88,7 +88,7 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
     /** 建造读数块的槽数（固定 8：目标/状态/已完成/总数/期望状态 id/x/y/z）。 */
     public static final int CONSTRUCTION_DATA_COUNT = 8;
 
-    /** 数据槽总数 = 2 + 64 + 29 + 8 = 103。 */
+    /** 数据槽总数 = 2 + 64 + 32 + 8 = 106。 */
     public static final int DATA_COUNT = DATA_CONSTRUCTION + CONSTRUCTION_DATA_COUNT;
 
     // ---- 建造按钮 id（`clickMenuButton` 的 id 就是这三个）-----------------------------------
@@ -202,6 +202,9 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
     /** 上次更新时绑定核心是否可用；{@code null} = 还没更过（首次不算变化）。 */
     @Nullable
     private Boolean lastCoreUsable;
+
+    /** 本次终端会话中已提示过的未知存档升级。 */
+    private final java.util.Set<String> reportedUnknownUpgrades = new java.util.HashSet<>();
 
     /**
      * 最近一次收到的材料预演报告（<b>仅客户端</b>有值）。
@@ -359,6 +362,29 @@ public class UpgradeTreeMenu extends AbstractContainerMenu {
         super.broadcastChanges();
         // 先让客户端拿到本 tick 的数据槽，再补一次队列同步（见方法注释）。
         notifyCoreTransition();
+        reportUnknownUpgrades();
+    }
+
+    private void reportUnknownUpgrades() {
+        var snapshot = dev.voidcore.upgrade.UpgradeTreeHolder.current();
+        PowerCoreBlockEntity live = this.resolver == null ? this.core : this.liveCore;
+        if (this.owner == null || live == null || snapshot == null
+                || !dev.voidcore.upgrade.UpgradeTreeHolder.isAvailable()) {
+            return;
+        }
+        java.util.List<String> unknown = new java.util.ArrayList<>();
+        for (var id : live.getLevels().asMap().keySet()) {
+            String nodeId = dev.voidcore.VoidCore.MODID.equals(id.getNamespace())
+                    ? id.getPath() : id.toString();
+            if (snapshot.getNode(nodeId).isEmpty()
+                    && this.reportedUnknownUpgrades.add(id.toString())) {
+                unknown.add(id.toString());
+            }
+        }
+        if (!unknown.isEmpty()) {
+            this.owner.displayClientMessage(net.minecraft.network.chat.Component.translatable(
+                    "voidcore.msg.upgrade.unknown_saved", String.join(", ", unknown)), false);
+        }
     }
 
     /** 解析一次活核心，再让读数块采样 —— 位打包回调与读数都读同一个 {@link #liveCore}。 */

@@ -18,10 +18,11 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
-import dev.voidcore.logic.CostEntry;
+import dev.voidcore.logic.CostSpec;
 import dev.voidcore.modifier.FactorRegistry;
 import dev.voidcore.modifier.Stage;
 import dev.voidcore.upgrade.UpgradeNode;
+import dev.voidcore.upgrade.UpgradeUnlockEvaluator;
 import dev.voidcore.upgrade.client.TreeNodeState.NodeState;
 import dev.voidcore.upgrade.client.UpgradeEffectPreview;
 
@@ -127,7 +128,8 @@ final class UpgradeNodeDetails {
     static Detail describe(UpgradeNode node,
                            int era,
                            ToIntFunction<String> levelOf,
-                           Function<String, UpgradeNode> lookup) {
+                           Function<String, UpgradeNode> lookup,
+                           boolean eraThreeContactAdmitted) {
         Objects.requireNonNull(node, "node");
         ToIntFunction<String> levels = levelOf == null ? id -> 0 : levelOf;
 
@@ -186,6 +188,12 @@ final class UpgradeNodeDetails {
                         .append(prerequisiteName(prerequisite));
                 rows.add(new Row(text, done ? Tone.MET : Tone.MISSING, prerequisite == null ? null : candidate));
             }
+        }
+
+        if (UpgradeUnlockEvaluator.requiresEraThreeContact(node)) {
+            Component admission = Component.literal(eraThreeContactAdmitted ? MARK_MET : MARK_MISSING)
+                    .append(Component.translatable("gui.voidcore.tree.ui.contact_admission"));
+            rows.add(new Row(admission, eraThreeContactAdmitted ? Tone.MET : Tone.MISSING, null));
         }
 
         boolean researched = levels.applyAsInt(node.id()) > 0;
@@ -256,10 +264,10 @@ final class UpgradeNodeDetails {
         return base;
     }
 
-    private static Material materialOf(CostEntry cost) {
+    private static Material materialOf(CostSpec cost) {
         int count = cost.count();
         if (cost.isTag()) {
-            ResourceLocation tagId = cost.tag();
+            ResourceLocation tagId = dev.voidcore.upgrade.minecraft.CostSpecMinecraftAdapter.location(cost.tag());
             // The common tags used by the built-in tree have terminal-specific translations.
             String path = tagId.getNamespace() + "." + tagId.getPath().replace('/', '.');
             Component fallback = Component.translatableWithFallback(TAG_NAME_KEY_PREFIX + path, "#" + tagId);
@@ -271,8 +279,8 @@ final class UpgradeNodeDetails {
             return new Material(tagSampleIcon(cost), caption, tip);
         }
 
-        ResourceLocation itemId = cost.item();
-        // 类型上 itemId 可空，但 CostEntry 的构造器保证 item / tag 恰好给一个；这里只做诚实兜底。
+        ResourceLocation itemId = dev.voidcore.upgrade.minecraft.CostSpecMinecraftAdapter.location(cost.item());
+        // 类型上 itemId 可空，但 CostSpec 的构造器保证 item / tag 恰好给一个；这里只做诚实兜底。
         String itemText = itemId == null ? "" : itemId.toString();
         ItemStack icon = itemStackOf(itemId);
         // 物品名用栈自身的显示名（已本地化）；物品没注册时退回精确 id，不显示空白。
@@ -288,22 +296,8 @@ final class UpgradeNodeDetails {
      * 数量恒为 1，需求数量在 caption 里。标签为空（未绑定 / 无成员）时返回
      * {@link ItemStack#EMPTY}，由渲染层画空槽，绝不 fallback 成某个具体物品。</p>
      */
-    private static ItemStack tagSampleIcon(CostEntry cost) {
-        TagKey<Item> key = cost.tagKey();
-        if (key == null) {
-            return ItemStack.EMPTY;
-        }
-        var named = BuiltInRegistries.ITEM.getTag(key);
-        if (named.isEmpty()) {
-            return ItemStack.EMPTY;
-        }
-        for (Holder<Item> holder : named.get()) {
-            Item item = holder.value();
-            if (item != null && item != Items.AIR) {
-                return new ItemStack(item);
-            }
-        }
-        return ItemStack.EMPTY;
+    private static ItemStack tagSampleIcon(CostSpec cost) {
+        return dev.voidcore.upgrade.minecraft.CostSpecMinecraftAdapter.icon(cost);
     }
 
     /** 物品 id → 数量 1 的图标栈；未注册 / 空气时给空栈（不抛异常，不伪造图标）。 */

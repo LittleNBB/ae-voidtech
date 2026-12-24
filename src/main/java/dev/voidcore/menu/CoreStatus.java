@@ -7,7 +7,7 @@ import dev.voidcore.logic.CrystalReturn;
 /**
  * 两个界面共用的核心读数块 —— <b>纯 JDK，零 MC 依赖</b>（test 源集没有 MC 类，槽位往返必须能离线验证）。
  *
- * <h2>线格式（固定 29 槽）</h2>
+ * <h2>线格式（固定 32 槽）</h2>
  * <pre>
  *  0 输出模式   1 联系度‰   2 AE/t   3 EMA 实际/t   4 上限/t
  *  5 FE 存量    6 FE 容量
@@ -20,7 +20,10 @@ import dev.voidcore.logic.CrystalReturn;
  * 25            结晶返还百分比（int：0 = 未解锁，1 或 10 = 已解锁）
  * 26            待入库结晶数量 —— 高 32 位
  * 27            待入库结晶数量 —— 低 32 位
- * 28            连接状态（永远最后）
+ * 28            编织联系度加成（double 位编码高 32 位）
+ * 29            编织联系度加成（double 位编码低 32 位）
+ * 30            时代三联系度准入确认（0 = 未确认，1 = 已确认）
+ * 31            连接状态（永远最后）
  * </pre>
  *
  * <p><b>为什么编织环的报告排在量子链接之后</b>：量子链接本来占 17，而 17 是「读数块里
@@ -65,10 +68,11 @@ public record CoreStatus(Connection connection, OutputMode mode, int contactPerm
                          float actualPerTick, float limitPerTick, int storedFe, int capacityFe,
                          FormationReport sphere, FormationReport ring, FormationReport weavingRing,
                          int quantumLinkState, int weavingInvested, int weavingTarget,
-                         int crystalReturnPercent, long pendingCrystals) {
+                         int crystalReturnPercent, long pendingCrystals, double weavingContactBonus,
+                         boolean eraThreeContactAdmitted) {
 
     /** 槽数（客户端与服务端必须同长）。 */
-    public static final int DATA_COUNT = 29;
+    public static final int DATA_COUNT = 32;
 
     /** 连接状态槽 = 最后一位。 */
     public static final int CONNECTION_SLOT = DATA_COUNT - 1;
@@ -107,6 +111,31 @@ public record CoreStatus(Connection connection, OutputMode mode, int contactPerm
 
     /** 待入库结晶数量的低 32 位。 */
     public static final int PENDING_LOW_SLOT = PENDING_HIGH_SLOT + 1;
+
+    /** 编织联系度加成的 double 位编码高 32 位（追加在待入库结晶之后、连接状态之前）。 */
+    public static final int WEAVING_CONTACT_BONUS_HIGH_SLOT = PENDING_LOW_SLOT + 1;
+
+    /** 编织联系度加成的 double 位编码低 32 位。 */
+    public static final int WEAVING_CONTACT_BONUS_LOW_SLOT = WEAVING_CONTACT_BONUS_HIGH_SLOT + 1;
+
+    /** 服务端确认的时代三准入事实。 */
+    public static final int ERA_THREE_CONTACT_ADMITTED_SLOT = WEAVING_CONTACT_BONUS_LOW_SLOT + 1;
+
+    /** 保留旧规范构造，缺失准入事实按未确认处理。 */
+    public CoreStatus(Connection connection, OutputMode mode, int contactPermille, float aePerTick,
+                      float actualPerTick, float limitPerTick, int storedFe, int capacityFe,
+                      FormationReport sphere, FormationReport ring, FormationReport weavingRing,
+                      int quantumLinkState, int weavingInvested, int weavingTarget,
+                      int crystalReturnPercent, long pendingCrystals, double weavingContactBonus) {
+        this(connection, mode, contactPermille, aePerTick, actualPerTick, limitPerTick, storedFe,
+                capacityFe, sphere, ring, weavingRing, quantumLinkState, weavingInvested,
+                weavingTarget, crystalReturnPercent, pendingCrystals, weavingContactBonus, false);
+    }
+
+    /** 无可信读数时，准入事实按未确认处理。 */
+    public boolean eraThreeContactAdmitted() {
+        return this.eraThreeContactAdmitted && this.connection.hasReadings();
+    }
 
     /**
      * 一次结构检查的线格式快照。
@@ -211,7 +240,23 @@ public record CoreStatus(Connection connection, OutputMode mode, int contactPerm
                       FormationReport sphere, FormationReport ring, FormationReport weavingRing,
                       int quantumLinkState) {
         this(connection, mode, contactPermille, aePerTick, actualPerTick, limitPerTick, storedFe,
-                capacityFe, sphere, ring, weavingRing, quantumLinkState, 0, 0, 0, 0L);
+                capacityFe, sphere, ring, weavingRing, quantumLinkState, 0, 0, 0, 0L, 0.0D);
+    }
+
+    /**
+     * 不带 {@code weavingContactBonus} 的便捷重载（旧测试与「未同步」场景）。
+     *
+     * <p>加成量填 {@code 0.0D}，与全 0 数据槽解码结果一致；真实服务端采样走
+     * {@link CoreStatusData#sample} 的规范构造传入服务器权威值。</p>
+     */
+    public CoreStatus(Connection connection, OutputMode mode, int contactPermille, float aePerTick,
+                      float actualPerTick, float limitPerTick, int storedFe, int capacityFe,
+                      FormationReport sphere, FormationReport ring, FormationReport weavingRing,
+                      int quantumLinkState, int weavingInvested, int weavingTarget,
+                      int crystalReturnPercent, long pendingCrystals) {
+        this(connection, mode, contactPermille, aePerTick, actualPerTick, limitPerTick, storedFe,
+                capacityFe, sphere, ring, weavingRing, quantumLinkState, weavingInvested,
+                weavingTarget, crystalReturnPercent, pendingCrystals, 0.0D);
     }
 
     /**
@@ -246,7 +291,16 @@ public record CoreStatus(Connection connection, OutputMode mode, int contactPerm
                 // long 拆两槽是为了保持 int 数据槽协议不变：拼回交给 CrystalReturn.join，
                 // 高低位顺序只在那一个地方定义（本类不自己写移位）。
                 CrystalReturn.join(data.applyAsInt(PENDING_HIGH_SLOT),
-                        data.applyAsInt(PENDING_LOW_SLOT)));
+                        data.applyAsInt(PENDING_LOW_SLOT)),
+                // double 同样用位编码拆两个 int 槽，不做定点缩放。
+                Double.longBitsToDouble(joinInts(data.applyAsInt(WEAVING_CONTACT_BONUS_HIGH_SLOT),
+                        data.applyAsInt(WEAVING_CONTACT_BONUS_LOW_SLOT))),
+                data.applyAsInt(ERA_THREE_CONTACT_ADMITTED_SLOT) == 1);
+    }
+
+    /** 高/低 32 位拼回 long（{@link #dataAt} 的逆运算）。 */
+    private static long joinInts(int high, int low) {
+        return ((long) high << 32) | (low & 0xFFFFFFFFL);
     }
 
     /** 从 {@code base} 起的 5 个槽拼回一份报告（顺序见 {@link FormationReport}）。 */
@@ -271,6 +325,9 @@ public record CoreStatus(Connection connection, OutputMode mode, int contactPerm
             case CRYSTAL_RETURN_SLOT -> this.crystalReturnPercent;
             case PENDING_HIGH_SLOT -> CrystalReturn.highOf(this.pendingCrystals);
             case PENDING_LOW_SLOT -> CrystalReturn.lowOf(this.pendingCrystals);
+            case WEAVING_CONTACT_BONUS_HIGH_SLOT -> (int) (Double.doubleToLongBits(this.weavingContactBonus) >>> 32);
+            case WEAVING_CONTACT_BONUS_LOW_SLOT -> (int) Double.doubleToLongBits(this.weavingContactBonus);
+            case ERA_THREE_CONTACT_ADMITTED_SLOT -> this.eraThreeContactAdmitted ? 1 : 0;
             case CONNECTION_SLOT -> this.connection.ordinal();
             default -> reportDataAt(index);
         };

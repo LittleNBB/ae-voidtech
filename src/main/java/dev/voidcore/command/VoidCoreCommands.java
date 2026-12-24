@@ -85,7 +85,9 @@ public final class VoidCoreCommands {
                                 .requires(VoidCoreCommands::requireOperator)
                                 .then(Commands.argument("nodeId",
                                                 StringArgumentType.word())
-                                        .executes(VoidCoreCommands::removeFromQueue)))
+                                        .executes(VoidCoreCommands::removeFromQueue)
+                                        .then(Commands.literal("cascade")
+                                                .executes(VoidCoreCommands::removeFromQueueCascade))))
                         .then(Commands.literal("clear")
                                 .requires(VoidCoreCommands::requireOperator)
                                 .executes(VoidCoreCommands::clearQueue))
@@ -218,6 +220,33 @@ public final class VoidCoreCommands {
      * <p><b>⚠ 等队列执行器接通后，这里要改成「若该项正在执行则转标记」</b>，
      * 否则玩家能在合成进行到一半时把项删掉，让在途的材料失去归属。</p>
      */
+    private static int removeFromQueueCascade(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        if (!source.hasPermission(Commands.LEVEL_GAMEMASTERS)
+                || !(source.getEntity() instanceof ServerPlayer player)) {
+            return 0;
+        }
+        PowerCoreBlockEntity core = resolveCoreOrComplain(source, player);
+        if (core == null) {
+            return 0;
+        }
+        if (!dev.voidcore.upgrade.server.ServerUpgradeAccess.isAvailable()) {
+            source.sendFailure(Component.translatable("voidcore.msg.upgrade.unavailable"));
+            return 0;
+        }
+        var result = core.removeFromQueueCascadeByPlayer(
+                StringArgumentType.getString(ctx, "nodeId"), player.getUUID());
+        if (result.selectedNodeIds().isEmpty()) {
+            source.sendFailure(Component.translatable("voidcore.msg.upgrade.unavailable"));
+            return 0;
+        }
+        source.sendSuccess(() -> Component.translatable("voidcore.msg.queue.cascade_removed",
+                result.removed(), result.pending()), false);
+        core.markQueueChanged();
+        core.syncQueueToPlayer(player);
+        return 1;
+    }
+
     private static int removeFromQueue(CommandContext<CommandSourceStack> ctx) {
         CommandSourceStack source = ctx.getSource();
         if (!source.hasPermission(Commands.LEVEL_GAMEMASTERS)) {
@@ -549,6 +578,8 @@ public final class VoidCoreCommands {
         return switch (reason) {
             case dev.voidcore.upgrade.queue.QueueBlockReason.MissingMaterials m ->
                     "缺材料 " + describeGaps(m.gaps());
+            case dev.voidcore.upgrade.queue.QueueBlockReason.StructureNotFormed s ->
+                    dev.voidcore.upgrade.net.QueueWireMapper.describeReason(s) + "，缺材料 " + describeGaps(s.gaps());
             case dev.voidcore.upgrade.queue.QueueBlockReason.MissingRecipe r ->
                     "缺 " + r.itemId() + " 且造不出来（去装样板 / 改路线）";
             case dev.voidcore.upgrade.queue.QueueBlockReason.InvalidNode n ->
@@ -559,6 +590,8 @@ public final class VoidCoreCommands {
                     "节点 " + n.nodeId() + " 被禁用（数据包里 enabled=false）";
             case dev.voidcore.upgrade.queue.QueueBlockReason.WaitingPrerequisite p ->
                     "等前置 " + p.nodeId() + "（买下它就能推进）";
+            case dev.voidcore.upgrade.queue.QueueBlockReason.ActualContactTooLow c ->
+                    "节点 " + c.nodeId() + " 需要实际联系度达到 100% 才能进入时代三";
             case dev.voidcore.upgrade.queue.QueueBlockReason.MissingMatterPort m ->
                     "节点 " + m.nodeId() + " 缺物质转化端口"
                             + "（在物质转化环的衬板位安装端口后再研究）";
@@ -599,7 +632,7 @@ public final class VoidCoreCommands {
             case NONE -> "无";
             case NETWORK_DOWN -> "ME 网络断开或所有者不在线（去接线 / 把所有者叫上线）";
             case SNAPSHOT_NOT_READY -> "升级树快照还没就绪（等一两秒或检查数据包）";
-            case STRUCTURE_NOT_FORMED -> "多方块结构未成形（M3 预留，当前不应出现）";
+            case STRUCTURE_NOT_FORMED -> "多方块结构未成形（兼容暂停原因，当前缺料路径逐项等待中央球体）";
         };
     }
 

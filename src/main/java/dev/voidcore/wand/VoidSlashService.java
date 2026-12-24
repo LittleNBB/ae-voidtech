@@ -1,10 +1,9 @@
 package dev.voidcore.wand;
 
-import dev.voidcore.block.VoidSlashBlock;
 import dev.voidcore.compat.ae2.VoidArmorWirelessLink;
-import dev.voidcore.item.VoidWandItem;
 import dev.voidcore.logic.VoidSlashGesture.Aim;
 import dev.voidcore.logic.VoidSlashSweep;
+import dev.voidcore.world.VoidSlashEffect;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -18,36 +17,49 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
 
+/**
+ * 服务端斩击波运行态与发射流程。
+ *
+ * <p>发射路径不再直接向玩家发提示，而是返回 {@link VoidWandInteraction.Sessions.LaunchOutcome}：
+ * 交互层据此区分成功、缺料（唯一需要提示的分支）和原有静默终止条件。
+ * 插件计数统一经 {@link VoidWandComponents} 读取；波扫描的伤害/冻结统一交给
+ * {@link VoidSlashEffect}。</p>
+ */
 public final class VoidSlashService {
     private static final List<Wave> WAVES = new ArrayList<>();
 
     private VoidSlashService() {}
 
     public static boolean canSlash(ItemStack wand) {
-        return VoidWandItem.readPlugins(wand).count(VoidWandPlugin.RANGE) > 0;
+        return VoidWandComponents.hasRangePlugin(wand);
     }
 
-    public static void launch(ServerPlayer player, ItemStack wand, Aim aim) {
-        VoidWandPlugins plugins = VoidWandItem.readPlugins(wand);
+    /**
+     * 尝试发射一次斩击波。
+     *
+     * @return 成功发射、缺料、或原有静默终止（无射程/路径被挡）
+     */
+    public static VoidWandInteraction.Sessions.LaunchOutcome launch(ServerPlayer player, ItemStack wand, Aim aim) {
+        VoidWandPlugins plugins = VoidWandComponents.readPlugins(wand);
         int range = VoidSlashSweep.RANGE_PER_PLUGIN * plugins.count(VoidWandPlugin.RANGE);
         if (range == 0) {
-            return;
+            return VoidWandInteraction.Sessions.LaunchOutcome.SILENT;
         }
         ServerLevel level = player.serverLevel();
         Vec3 origin = player.getEyePosition();
         var path = new VoidSlashPath(origin, aim, VoidSlashSweep.REACH + range);
         path.clip(level, 0, VoidSlashSweep.REACH);
         if (path.stop <= 0) {
-            return;
+            return VoidWandInteraction.Sessions.LaunchOutcome.SILENT;
         }
         if (!VoidArmorWirelessLink.consumeVoidCrystal(player)) {
-            VoidWandItem.needCrystal(player);
-            return;
+            return VoidWandInteraction.Sessions.LaunchOutcome.MISSING_CRYSTAL;
         }
         WAVES.add(new Wave(level.dimension(), player.getUUID(), path,
                 plugins.count(VoidWandPlugin.DAMAGE), plugins.count(VoidWandPlugin.FREEZE) > 0));
         PacketDistributor.sendToPlayersTrackingEntityAndSelf(player,
                 new VoidSlashNetwork.Flight(level.dimension(), origin, aim, path.stop));
+        return VoidWandInteraction.Sessions.LaunchOutcome.LAUNCHED;
     }
 
     static void tickAll(MinecraftServer server) {
@@ -68,7 +80,7 @@ public final class VoidSlashService {
             double to = VoidSlashSweep.front(path.age, path.stop);
             for (Entity entity : level.getEntities(null, path.bounds(from, to))) {
                 if (!owner.equals(entity.getUUID()) && Double.isFinite(path.contact(entity.getBoundingBox(), from, to))) {
-                    VoidSlashBlock.affect(level, entity, damage, freeze);
+                    VoidSlashEffect.affect(level, entity, damage, freeze);
                 }
             }
             path.advance(level);

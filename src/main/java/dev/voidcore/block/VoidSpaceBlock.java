@@ -115,7 +115,7 @@ public class VoidSpaceBlock extends Block {
      * 但散在 6 个地方写两遍就是 6 个会各自漂移的地方。</p>
      *
      * <p>所以收敛成这一个方法。<b>规则：凡是问「这是不是虚空」，一律用它，
-     * 不要自己写 {@code .is(...)}</b>。手杖、还原、巡检、雾判据全部走这里。</p>
+     * 不要自己写 {@code .is(...)}</b>。手杖、还原、雾判据全部走这里。</p>
      */
     public static boolean isVoid(BlockState state) {
         return state.is(dev.voidcore.registry.ModBlocks.VOID_SPACE.get())
@@ -147,7 +147,9 @@ public class VoidSpaceBlock extends Block {
         if (!(level instanceof ServerLevel serverLevel)) {
             return;
         }
-        if (VoidErosionService.affects(serverLevel, entity.blockPosition())) {
+        BlockPos entityPos = entity.blockPosition();
+        if (VoidErosionService.affects(serverLevel, entityPos)
+                || VoidErosionService.suppressesEffect(serverLevel, entityPos)) {
             return;
         }
         applyErosion(serverLevel, entity, HURT_DAMAGE);

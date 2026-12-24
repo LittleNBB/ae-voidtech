@@ -63,6 +63,31 @@ class CoreStatusDataTest {
                 4200, 100000, sphere, ring, weavingRing, quantum);
     }
 
+    @Test
+    void admissionRoundTripMissingInvalidAndRefresh() {
+        assertFalse(CoreStatus.defaults().eraThreeContactAdmitted());
+        assertFalse(new Slots().read().eraThreeContactAdmitted());
+        for (CoreStatus.Connection connection : CoreStatus.Connection.values()) {
+            for (boolean admitted : new boolean[] {false, true}) {
+                CoreStatus source = new CoreStatus(connection, CoreStatus.OutputMode.FE, 1000,
+                        0, 0, 0, 0, 0, CoreStatus.FormationReport.EMPTY,
+                        CoreStatus.FormationReport.EMPTY, CoreStatus.FormationReport.EMPTY,
+                        0, 0, 0, 0, 0L, 0.0D, admitted);
+                Slots slots = new Slots();
+                slots.write(source);
+                assertEquals(admitted ? 1 : 0, slots.values[CoreStatus.ERA_THREE_CONTACT_ADMITTED_SLOT]);
+                assertEquals(source, slots.read());
+                assertEquals(admitted && connection.hasReadings(), slots.read().eraThreeContactAdmitted());
+            }
+        }
+        Slots slots = new Slots();
+        slots.values[CoreStatus.CONNECTION_SLOT] = CoreStatus.Connection.READY.ordinal();
+        for (int value : new int[] {0, 1, 0, -1, 2, Integer.MAX_VALUE}) {
+            slots.values[CoreStatus.ERA_THREE_CONTACT_ADMITTED_SLOT] = value;
+            assertEquals(value == 1, slots.read().eraThreeContactAdmitted());
+        }
+    }
+
     @Nested
     @DisplayName("1. 槽位往返")
     class RoundTrip {
@@ -89,10 +114,10 @@ class CoreStatusDataTest {
         }
 
         @Test
-        @DisplayName("槽数与连接状态槽的位置是硬契约（29 槽 / 最后一位）")
+        @DisplayName("槽数与连接状态槽的位置是硬契约（32 槽 / 最后一位）")
         void slotLayout() {
-            assertEquals(29, CoreStatus.DATA_COUNT, "客户端与服务端必须同长");
-            assertEquals(28, CoreStatus.CONNECTION_SLOT, "连接状态必须是最后一位");
+            assertEquals(32, CoreStatus.DATA_COUNT, "客户端与服务端必须同长");
+            assertEquals(31, CoreStatus.CONNECTION_SLOT, "连接状态必须是最后一位");
             assertEquals(CoreStatus.DATA_COUNT - 1, CoreStatus.CONNECTION_SLOT);
             assertEquals(5, CoreStatus.REPORT_SLOTS, "一份结构报告 = 方块 + xyz + 状态");
             assertEquals(7, CoreStatus.SPHERE_SLOT, "球体报告下标是既有契约，不许漂");
@@ -111,12 +136,23 @@ class CoreStatusDataTest {
             assertEquals(CoreStatus.WEAVING_TARGET_SLOT + 1, CoreStatus.CRYSTAL_RETURN_SLOT);
             assertEquals(CoreStatus.CRYSTAL_RETURN_SLOT + 1, CoreStatus.PENDING_HIGH_SLOT);
             assertEquals(CoreStatus.PENDING_HIGH_SLOT + 1, CoreStatus.PENDING_LOW_SLOT);
+            assertEquals(CoreStatus.PENDING_LOW_SLOT + 1, CoreStatus.WEAVING_CONTACT_BONUS_HIGH_SLOT,
+                    "编织联系度加成追加在待入库结晶之后");
+            assertEquals(CoreStatus.WEAVING_CONTACT_BONUS_HIGH_SLOT + 1,
+                    CoreStatus.WEAVING_CONTACT_BONUS_LOW_SLOT,
+                    "double 位编码必须占相邻高/低两个槽");
             assertEquals(23, CoreStatus.WEAVING_INVESTED_SLOT, "已投入槽下标");
             assertEquals(24, CoreStatus.WEAVING_TARGET_SLOT, "满进度目标槽下标");
             assertEquals(25, CoreStatus.CRYSTAL_RETURN_SLOT, "结晶返还百分比槽下标");
             assertEquals(26, CoreStatus.PENDING_HIGH_SLOT, "待入库结晶高 32 位槽下标");
             assertEquals(27, CoreStatus.PENDING_LOW_SLOT, "待入库结晶低 32 位槽下标");
-            assertEquals(CoreStatus.PENDING_LOW_SLOT + 1, CoreStatus.CONNECTION_SLOT,
+            assertEquals(28, CoreStatus.WEAVING_CONTACT_BONUS_HIGH_SLOT,
+                    "编织联系度加成高 32 位槽下标");
+            assertEquals(29, CoreStatus.WEAVING_CONTACT_BONUS_LOW_SLOT,
+                    "编织联系度加成低 32 位槽下标");
+            assertEquals(CoreStatus.WEAVING_CONTACT_BONUS_LOW_SLOT + 1, CoreStatus.ERA_THREE_CONTACT_ADMITTED_SLOT);
+            assertEquals(30, CoreStatus.ERA_THREE_CONTACT_ADMITTED_SLOT);
+            assertEquals(CoreStatus.ERA_THREE_CONTACT_ADMITTED_SLOT + 1, CoreStatus.CONNECTION_SLOT,
                     "连接状态必须紧跟在最后一个数据槽之后");
             assertEquals(CoreStatus.DATA_COUNT - 1, CoreStatus.CONNECTION_SLOT,
                     "连接状态永远是最后一位");
@@ -180,13 +216,13 @@ class CoreStatusDataTest {
          * 顺带守住「不能只写低 32 位」。</p>
          */
         @Test
-        @DisplayName("四个新读数全非默认时往返一致（含 > 32 位的 pendingCrystals）")
+        @DisplayName("编织/结晶/联系度加成读数全非默认时往返一致（含 > 32 位的 pendingCrystals）")
         void weavingAndCrystalRoundTrip() {
             CoreStatus source = new CoreStatus(CoreStatus.Connection.READY,
                     CoreStatus.OutputMode.AE, 777, 12.5F, 3.25F, 64.0F, 4200, 100000,
                     CoreStatus.FormationReport.EMPTY, CoreStatus.FormationReport.EMPTY,
                     CoreStatus.FormationReport.EMPTY, 4,
-                    640, 1000, 10, 1234567890123L);
+                    640, 1000, 10, 1234567890123L, 2.75D);
             Slots slots = new Slots();
             slots.write(source);
             CoreStatus back = slots.read();
@@ -195,7 +231,25 @@ class CoreStatusDataTest {
             assertEquals(10, back.crystalReturnPercent());
             assertEquals(1234567890123L, back.pendingCrystals(),
                     "待入库结晶必须精确 64 位往返（只读低 32 位会得到 1912276171）");
+            assertEquals(2.75D, back.weavingContactBonus(), 0.0D,
+                    "编织联系度加成必须按 double 位编码原样往返");
             assertEquals(source, back, "整份读数必须等价");
+        }
+
+        @Test
+        @DisplayName("weavingContactBonus 的 double 位编码边界：0 / 0.25 / 10 / 极小值")
+        void weavingContactBonusRoundTrip() {
+            double[] values = {0.0D, 0.25D, 10.0D, 1.0E-12D, -0.0D};
+            for (double bonus : values) {
+                Slots slots = new Slots();
+                slots.write(new CoreStatus(CoreStatus.Connection.READY, CoreStatus.OutputMode.AE,
+                        0, 0.0F, 0.0F, 0.0F, 0, 0,
+                        CoreStatus.FormationReport.EMPTY, CoreStatus.FormationReport.EMPTY,
+                        CoreStatus.FormationReport.EMPTY, 0, 0, 0, 0, 0L, bonus));
+                assertEquals(Double.doubleToLongBits(bonus),
+                        Double.doubleToLongBits(slots.read().weavingContactBonus()),
+                        "weavingContactBonus 必须逐位往返：" + bonus);
+            }
         }
 
         /**
@@ -356,7 +410,7 @@ class CoreStatusDataTest {
         }
 
         @Test
-        @DisplayName("全 0 槽块已占满 29 槽：越界下标读到 0 而不是崩溃")
+        @DisplayName("全 0 槽块已占满 32 槽：越界下标读到 0 而不是崩溃")
         void everyDeclaredSlotIsZeroOrMore() {
             Slots slots = new Slots();
             for (int i = 0; i < CoreStatus.DATA_COUNT; i++) {
@@ -367,13 +421,15 @@ class CoreStatusDataTest {
         }
 
         @Test
-        @DisplayName("全 0 的四个新读数是 0：目标 0 = 未同步（而不是「已满」）")
+        @DisplayName("全 0 的编织/加成读数是 0：目标 0 = 未同步（而不是「已满」）")
         void zeroWeavingReadings() {
             CoreStatus fromZero = new Slots().read();
             assertEquals(0, fromZero.weavingInvested(), "全 0 槽 → 已投入 0");
             assertEquals(0, fromZero.weavingTarget(), "全 0 槽 → 目标 0 = 未同步/离线");
             assertEquals(0, fromZero.crystalReturnPercent(), "全 0 槽 → 未解锁");
             assertEquals(0L, fromZero.pendingCrystals(), "全 0 槽 → 没有待领取结晶");
+            assertEquals(0.0D, fromZero.weavingContactBonus(), 0.0D,
+                    "全 0 槽 → 编织联系度加成 0（未同步）");
             assertFalse(fromZero.weavingComplete(), "目标 0 绝不能算满");
             assertFalse(fromZero.crystalReturnUnlocked(), "0 = 未解锁");
             // defaults() 与「全 0 槽读回」必须仍然等价（客户端 SimpleContainerData 的默认态）。
@@ -651,6 +707,15 @@ class CoreStatusDataTest {
                     "apply 必须遍历 DATA_COUNT —— 少写一位，最后一个槽就永远是 0");
             assertTrue(source.contains("return CoreStatus.DATA_COUNT;"),
                     "getCount 必须返回 DATA_COUNT");
+        }
+
+        @Test
+        @DisplayName("编织联系度加成由服务端核心快照采样进入读数块")
+        void weavingContactBonusIsSampledFromCore() throws Exception {
+            assertTrue(source().contains("UpgradeUnlockEvaluator.eraThreeContactAdmitted(core.getContact())"),
+                    "准入必须采样实际 double 的共享谓词");
+            assertTrue(source().contains("core.weavingContactBonus()"),
+                    "CoreStatusData.sample 必须采样服务端快照的 weavingContactBonus");
         }
     }
 }

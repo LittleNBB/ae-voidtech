@@ -10,11 +10,9 @@ import java.util.function.BooleanSupplier;
 import org.jetbrains.annotations.Nullable;
 
 import appeng.api.config.Actionable;
-import appeng.api.networking.IGrid;
 import appeng.api.networking.security.IActionSource;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.storage.MEStorage;
-import dev.voidcore.blockentity.PowerCoreBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
@@ -51,6 +49,16 @@ import net.neoforged.neoforge.event.EventHooks;
  * 只把<b>缺的</b>格位列进作业表，所以「继续」天然等于「只补缺口」，且进度不会重复计数。</p>
  */
 public final class StructureConstruction {
+
+    /** 建造引擎所需的最窄核心适配面。 */
+    public interface Host {
+        BlockPos corePos();
+        @Nullable ServerLevel serverLevel();
+        int eraRank();
+        @Nullable MEStorage onlineMeStorage();
+        StructureCheck sphereFormation();
+        Rotation sphereRotation();
+    }
 
     /** 建造目标。序数不进线格式（菜单用 1/2 显式编码）。 */
     public enum Target {
@@ -147,7 +155,7 @@ public final class StructureConstruction {
     private static final double SPHERE_RADIUS = 25.5D;
     private static final double SPHERE_RADIUS_SQ = SPHERE_RADIUS * SPHERE_RADIUS;
 
-    private final PowerCoreBlockEntity core;
+    private final Host host;
 
     /** 对外读数；初值 = 未开始。 */
     private Progress progress = new Progress(null, Phase.IDLE, 0, 0, null, null);
@@ -156,8 +164,8 @@ public final class StructureConstruction {
     @Nullable
     private Job job;
 
-    public StructureConstruction(PowerCoreBlockEntity core) {
-        this.core = core;
+    public StructureConstruction(Host host) {
+        this.host = Objects.requireNonNull(host, "host");
     }
 
     // ---- 对外 ---------------------------------------------------------------------------
@@ -215,7 +223,7 @@ public final class StructureConstruction {
      */
     public MaterialPreview preview(ServerPlayer player, Target target) {
         ServerLevel level = serverLevel();
-        BlockPos corePos = this.core.getBlockPos();
+        BlockPos corePos = this.host.corePos();
         // 维度取核心所在维度；核心没有世界时退回 Overworld 只为让记录可构造 ——
         // 那种情况下面 preflight 必然先返回 DENIED，不会有人拿它当真。
         ResourceLocation dimension = level != null
@@ -273,7 +281,7 @@ public final class StructureConstruction {
             return Preflight.blocked(Phase.DENIED, 0, 0, null);
         }
         // 时代门禁：时代Ⅱ 之前连蓝图都不查。
-        if (this.core.currentEraRank() < MIN_ERA_RANK) {
+        if (this.host.eraRank() < MIN_ERA_RANK) {
             return Preflight.blocked(Phase.LOCKED, 0, 0, null);
         }
         if (!isUsableOwner(player)) {
@@ -283,12 +291,12 @@ public final class StructureConstruction {
         if (target.isRing() && !sphereFormed()) {
             return Preflight.blocked(Phase.NEEDS_SPHERE, 0, 0, null);
         }
-        Rotation rotation = this.core.getSphereRotation();
+        Rotation rotation = this.host.sphereRotation();
         if (rotation == null) {
             rotation = Rotation.NONE;
         }
         StructureBlueprint blueprint = blueprintOf(target);
-        BlockPos corePos = this.core.getBlockPos();
+        BlockPos corePos = this.host.corePos();
 
         // 半径内有人时一律不建：球体会把人封在里面（发起者自己在里面也走这条）。
         if (anyPlayerInside(level, Vec3.atCenterOf(corePos))) {
@@ -460,11 +468,11 @@ public final class StructureConstruction {
         }
         // 配向也是环的前提：球体还在、但重新判定出了另一个规范配向（玩家重搭了球体）时，
         // 本作业用的是旧配向，继续放下去只会得到一个错位的环。
-        if (job.target.isRing() && this.core.getSphereRotation() != job.rotation) {
+        if (job.target.isRing() && this.host.sphereRotation() != job.rotation) {
             pause(job, Phase.NEEDS_SPHERE, null);
             return;
         }
-        BlockPos corePos = this.core.getBlockPos();
+        BlockPos corePos = this.host.corePos();
         if (job.target == Target.SPHERE && anyPlayerInside(level, Vec3.atCenterOf(corePos))) {
             pause(job, Phase.PLAYERS_INSIDE, null);
             return;
@@ -565,7 +573,7 @@ public final class StructureConstruction {
     private void finish(Job job, ServerLevel level, BlockPos corePos) {
         // 时代门禁在收尾再查一次：开工时是时代Ⅱ，建造途中存档被换/快照重读回时代Ⅰ 的话，
         // 这台核心的结构就不该再被判成「已建成」。
-        if (this.core.currentEraRank() < MIN_ERA_RANK) {
+        if (this.host.eraRank() < MIN_ERA_RANK) {
             fail(job.target, Phase.LOCKED, job.completed, job.total, null);
             return;
         }
@@ -731,29 +739,19 @@ public final class StructureConstruction {
     /** 本核心所在网络的 ME 存储；未接网返回 {@code null}（走背包通道）。 */
     @Nullable
     private MEStorage meStorage() {
-        if (!this.core.isOnline()) {
-            return null;
-        }
-        IGrid grid = this.core.getMainNode().getGrid();
-        if (grid == null) {
-            return null;
-        }
-        return grid.getStorageService().getInventory();
+        return this.host.onlineMeStorage();
     }
 
     // ---- 工具 ---------------------------------------------------------------------------
 
     @Nullable
     private ServerLevel serverLevel() {
-        if (this.core.isRemoved()) {
-            return null;
-        }
-        return this.core.getLevel() instanceof ServerLevel serverLevel ? serverLevel : null;
+        return this.host.serverLevel();
     }
 
     /** 球体是否已成型（读核心缓存的结构结论，每 20 tick 刷新一次）。 */
     private boolean sphereFormed() {
-        StructureCheck sphere = this.core.getSphereFormation();
+        StructureCheck sphere = this.host.sphereFormation();
         return sphere != null && sphere.formed();
     }
 

@@ -40,7 +40,7 @@ class UpgradeNodeEffectValidationTest {
                 UpgradeNode.Kind.fromId(kind), UpgradeNode.Role.fromId(role),
                 UpgradeNode.Pacing.fromId(pacing),
                 all, List.of(), List.of(), List.of(),
-                List.of(),   // costs 空（test 源集不能构造 CostEntry）
+                List.of(),   // costs 空（test 源集不能构造 CostSpec）
                 1, true, "root".equals(id) ? null : 1, null, "test", source,
                 effects);
     }
@@ -55,6 +55,30 @@ class UpgradeNodeEffectValidationTest {
 
     private static boolean hasWarning(UpgradeTreeValidator.Result r, String code) {
         return r.warnings().stream().anyMatch(i -> code.equals(i.code()));
+    }
+
+    @Test
+    @DisplayName("32 条效果接受，33 条效果整节点隔离")
+    void effectCountBoundaryUsesWholeNodeIsolation() {
+        List<NodeEffect> effects = java.util.Collections.nCopies(32,
+                new NodeEffect("voidcore:throughput.batch_bonus", "add", 1.0));
+        UpgradeNode accepted = node("a", 1, "system", "branch", "numeric_progression",
+                List.of("root"), effects, "builtin");
+        UpgradeTreeValidator.Result valid = validate(List.of(root(), accepted));
+        assertEquals(32, NodeEffect.MAX_EFFECTS);
+        assertTrue(valid.errors().isEmpty(), valid.errors().toString());
+        assertFalse(valid.quarantine().containsKey("a"));
+
+        UpgradeNode excessive = node("a", 1, "system", "branch", "numeric_progression",
+                List.of("root"), java.util.Collections.nCopies(33, effects.getFirst()), "builtin");
+        UpgradeTreeValidator.Result invalid = validate(List.of(root(), excessive));
+        assertTrue(hasError(invalid, "FACTOR_TOO_MANY"));
+        assertEquals(1, invalid.errors().size(), invalid.errors().toString());
+        assertTrue(invalid.quarantine().get("a").startsWith("升级效果非法"));
+        String message = invalid.errors().getFirst().message();
+        assertTrue(message.contains("33") && message.contains("32")
+                && message.contains("节点 a") && message.contains("隔离")
+                && message.contains("一并失效"), message);
     }
 
     // ---- 1. 合法情况 ---------------------------------------------------------------------

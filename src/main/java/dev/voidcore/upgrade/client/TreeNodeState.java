@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.function.ToIntFunction;
 
 import dev.voidcore.upgrade.UpgradeNode;
+import dev.voidcore.upgrade.UpgradeUnlockEvaluator;
 import dev.voidcore.upgrade.UpgradePlayerState;
 
 /**
@@ -101,7 +102,7 @@ public final class TreeNodeState {
      * 判定节点的视觉状态。
      *
      * <p>顺序与 {@code UpgradeUnlockEvaluator} 保持一致：硬门禁（enabled）→ {@code not}
-     * → 满级 → 已解锁 → 时代 → 前置。顺序错了会出现「一个被 {@code not} 排除的节点
+     * → 满级 → 已解锁 → 时代 → 前置 → 实际联系度准入。顺序错了会出现「一个被 {@code not} 排除的节点
      * 显示成可购买」这种自相矛盾的画面（判定器注释里同一条理由）。</p>
      *
      * <p><b>这个顺序是硬约定，不是实现细节</b>：下面 ⑤ 处的注释记录了一次真实事故 ——
@@ -117,6 +118,12 @@ public final class TreeNodeState {
      * @param currentEra 当前时代（客户端近似值，见 {@link #approximateEra}）
      */
     public static NodeState stateOf(UpgradeNode node, ToIntFunction<String> levelOf, int currentEra) {
+        return stateOf(node, levelOf, currentEra, false);
+    }
+
+    /** 使用服务端确认的时代三准入事实。 */
+    public static NodeState stateOf(UpgradeNode node, ToIntFunction<String> levelOf, int currentEra,
+                                    boolean eraThreeContactAdmitted) {
         Objects.requireNonNull(node, "node");
         Objects.requireNonNull(levelOf, "levelOf");
         // ① enabled=false：占位 / 未启用。参与拓扑（所以要画、要能当连线端点），
@@ -146,7 +153,11 @@ public final class TreeNodeState {
         if (!prereqsSatisfied(node, levelOf)) {
             return NodeState.LOCKED;
         }
-        // ⑤ 到这里就是可买的。两个状态只是外观不同：
+        // ⑤ 保留已购与原有门槛优先级，最后检查时代三准入。
+        if (UpgradeUnlockEvaluator.requiresEraThreeContact(node) && !eraThreeContactAdmitted) {
+            return NodeState.LOCKED;
+        }
+        // ⑥ 到这里就是可买的。两个状态只是外观不同：
         //    0 级 = 从没买过（PURCHASABLE，边框高亮）；≥1 级未满 = 买过一些（UNLOCKED，中亮）。
         //
         //    ⚠ 原来这里写的是 `if (level >= 1) return UNLOCKED;` 出现在④**之前**，

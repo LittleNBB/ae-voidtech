@@ -1,14 +1,12 @@
 package dev.voidcore.armor.state;
 
 import dev.voidcore.armor.VoidArmorModule;
-import dev.voidcore.armor.portal.VoidPortalPair;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import javax.annotation.Nullable;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.phys.Vec3;
 
 /**
  * 虚空装甲的<b>运行时状态</b>（不落盘，纯内存）。
@@ -41,10 +39,14 @@ import net.minecraft.world.phys.Vec3;
  *   <li>{@code phaseWanted} —— 玩家自己的意图（按键开关），默认开启。
  *       「模块装了」不等于「玩家想穿墙」，所以意图与能力分开存；</li>
  *   <li>{@code phaseEngaged} —— 服务端<b>实际</b>是否已经让玩家进入相位状态。
- *       这是唯一的权威事实，客户端只能读同步结果；</li>
- *   <li>{@code lastPortalTriggerTick} —— 上次穿门的游戏时刻，用于冷却，
- *       防止在两扇门之间来回弹跳。</li>
+ *       这是唯一的权威事实，客户端只能读同步结果。</li>
+ *   <li>{@code phaseEscapeCursor} —— 退出相位时脱困搜索的续点索引（只存索引、不存坐标）。
+ *       由 {@code setPhaseEngaged} 与 {@code reset} 清零，让被堵住的搜索能跨 tick 分批推进。</li>
  * </ul>
+ *
+ * <p>传送门的连续位置采样、门对采样记录与穿门冷却不属于通用装甲运行态：
+ * 它们由 {@code VoidPortalService} 按玩家 UUID 独立持有，本类不再直接依赖
+ * 传送门业务类型，只保留模块生效集与相位状态。</p>
  */
 public final class VoidArmorRuntime {
 
@@ -57,7 +59,7 @@ public final class VoidArmorRuntime {
     /**
      * 单个玩家的运行时状态。
      *
-     * <p>字段刻意做成私有 + 具名方法：相位/传送两套逻辑都会写它，
+     * <p>字段刻意做成私有 + 具名方法：模块状态机与相位逻辑都会写它，
      * 直接暴露可变字段迟早出现「谁把 phaseEngaged 改成 true 却没人真的关了碰撞」。</p>
      */
     public static final class PlayerState {
@@ -66,10 +68,7 @@ public final class VoidArmorRuntime {
         private final EnumSet<VoidArmorModule> activeModules = EnumSet.noneOf(VoidArmorModule.class);
         private boolean phaseWanted = true;
         private boolean phaseEngaged;
-        private long lastPortalTriggerTick = -1L;
-        @Nullable private VoidPortalPair sampledPair;
-        @Nullable private Vec3 lastPortalPosition;
-        private long sampleTick = Long.MIN_VALUE;
+        private int phaseEscapeCursor;
 
         private PlayerState(UUID playerId) {
             this.playerId = playerId;
@@ -131,38 +130,27 @@ public final class VoidArmorRuntime {
 
         public void setPhaseEngaged(boolean engaged) {
             this.phaseEngaged = engaged;
+            // 任何一次相位状态写入都开启一次新的相位会话：旧脱困游标不得被带入下一轮。
+            this.phaseEscapeCursor = 0;
         }
 
-        /** 只连接同一门对上连续两 tick 的采样。换门、换维度或模块停用后从当前位置重新开始。 */
-        @Nullable
-        public Vec3 samplePortalPosition(VoidPortalPair pair, Vec3 position, long tick) {
-            Vec3 previous = sampledPair == pair && tick == sampleTick + 1 ? lastPortalPosition : null;
-            sampledPair = pair;
-            lastPortalPosition = position;
-            sampleTick = tick;
-            return previous;
+        /** 退出相位时脱困搜索的续点索引（候选表位置，不是世界坐标）。 */
+        public int phaseEscapeCursor() {
+            return this.phaseEscapeCursor;
         }
 
-        /** 上次穿门的时刻，-1 表示从未触发。 */
-        public long lastPortalTriggerTick() {
-            return this.lastPortalTriggerTick;
+        public void setPhaseEscapeCursor(int cursor) {
+            this.phaseEscapeCursor = cursor;
         }
 
-        public void markPortalTriggered(long gameTime) {
-            this.lastPortalTriggerTick = gameTime;
-        }
-
-        /** 清空一切「玩家侧」状态：模块生效集、相位意图复位、相位退出、穿门冷却。 */
+        /** 清空一切「玩家侧」状态：模块生效集、相位意图复位、相位退出。 */
         public void reset() {
             this.activeModules.clear();
             // 意图复位成默认值 true：玩家退出再进来时，模块还在就该自动可用，
             // 而不是带着上一次会话里关掉的状态回来（那属于「隐形持久化」，很难排查）。
             this.phaseWanted = true;
             this.phaseEngaged = false;
-            this.lastPortalTriggerTick = -1L;
-            this.sampledPair = null;
-            this.lastPortalPosition = null;
-            this.sampleTick = Long.MIN_VALUE;
+            this.phaseEscapeCursor = 0;
         }
 
         @Override

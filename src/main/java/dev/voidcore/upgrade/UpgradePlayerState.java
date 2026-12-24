@@ -10,7 +10,7 @@ import java.util.Objects;
  *
  * <p>对应 {@code docs/design/RULE_COMPONENTS_DESIGN.md} §3.2：判定器的输入是
  * 「规则快照 + 玩家状态 + 目标节点」，而玩家状态在这个接口里被压到最小 ——
- * 「某节点几级」和「当前处于哪个时代」，仅此两项。</p>
+ * 「某节点几级」「当前处于哪个时代」以及可选的「实际联系度」。</p>
  *
  * <p><b>为什么是接口而不是一个 record：</b>同一份状态在不同场景有不同来源 ——
  * 服务端从方块实体里的 {@code UpgradeLevels} 读、单测里从一张 Map 造、将来可能还有
@@ -19,7 +19,7 @@ import java.util.Objects;
  *
  * <p><b>零 Minecraft 依赖，这是硬要求</b>：{@code docs/design/RULE_COMPONENTS_DESIGN.md} §7 规定
  * 「规则层 ← 只依赖 状态层」，且状态层<b>不依赖任何东西</b>；§9 验收标准 3 要求
- * 校验与判定能离线跑。本接口因此只出现 {@link String} / {@code int} / {@link Map}。</p>
+ * 校验与判定能离线跑。本接口因此只出现 {@link String} / {@code int} / {@code double} / {@link Map}。</p>
  *
  * <p><b>与既有类的关系（不要改它们）</b>：</p>
  * <ul>
@@ -38,7 +38,8 @@ import java.util.Objects;
  * <p><b>线程模型：</b>实现必须是不可变或至少是「构造后只读」的。判定器会被 GUI 刷新、
  * 网络包处理与 tick 逻辑反复调用（§4.4 要求判定结果缓存、不每帧重算），
  * 一个可变的状态对象会让「判定结果与状态版本对不上」变成一个偶发 bug。
- * 需要可变状态的场景请在调用前用 {@link #of(Map, int)} 拍一份快照。</p>
+ * 需要可变状态的场景请在调用前用 {@link #of(Map, int)} 或
+ * {@link #of(Map, int, double)} 拍一份快照。</p>
  */
 public interface UpgradePlayerState {
 
@@ -74,6 +75,17 @@ public interface UpgradePlayerState {
      * 让判定器自己从等级表推导会把一条业务规则藏进读取路径。</p>
      */
     int era();
+
+    /**
+     * 核心<b>实际联系度</b>（运行事实）。
+     *
+     * <p><b>默认实现表达「缺少该运行事实」</b>：返回 {@link Double#NaN}。
+     * 只有确实持有该事实的实现（例如 {@link #of(Map, int, double)}）才返回有限值；
+     * 判定器把任何非有限值都视为未达到时代三入口门槛，而不是自行猜测补 0 或补 1。</p>
+     */
+    default double actualContact() {
+        return Double.NaN;
+    }
 
     /**
      * 空状态：所有节点 0 级、**时代 0**。
@@ -137,9 +149,26 @@ public interface UpgradePlayerState {
      *
      * @param levels 原始映射（{@code null} 视为空表）
      * @param era    当前时代；{@code <= 0} 归一化为 0（「未进入任何时代」）
-     * @return 不可变的状态视图
+     * @return 不可变的状态视图；缺少实际联系度运行事实（{@link #actualContact()} 为 NaN）
      */
     static UpgradePlayerState of(Map<String, Integer> levels, int era) {
+        return of(levels, era, Double.NaN);
+    }
+
+    /**
+     * 从「节点 id → 等级」映射、时代与<b>实际联系度</b>构造不可变实现。
+     *
+     * <p>实际联系度是「此刻核心的真实联系度」这一运行事实：非有限值（NaN / ±Infinity）
+     * 统一规范化为 {@link Double#NaN}，既避免 Infinity 被误当成「远超门槛」，也让不同
+     * 非有限值具有同一 equals/hashCode 口径。有限值原样保存（包括 0、负值或大于 1 的值）——
+     * 是否达到门槛由 {@link UpgradeUnlockEvaluator} 单点裁定，不在状态层夹取。</p>
+     *
+     * @param levels        原始映射（{@code null} 视为空表）
+     * @param era           当前时代；{@code <= 0} 归一化为 0（「未进入任何时代」）
+     * @param actualContact 实际联系度；非有限值规范化为 {@link Double#NaN}
+     * @return 不可变的状态视图
+     */
+    static UpgradePlayerState of(Map<String, Integer> levels, int era, double actualContact) {
         Map<String, Integer> clean = new LinkedHashMap<>();
         if (levels != null) {
             for (Map.Entry<String, Integer> entry : levels.entrySet()) {
@@ -151,7 +180,7 @@ public interface UpgradePlayerState {
                 clean.put(id, level);
             }
         }
-        return new ImmutableState(Collections.unmodifiableMap(clean), Math.max(0, era));
+        return new ImmutableState(Collections.unmodifiableMap(clean), Math.max(0, era), actualContact);
     }
 
     /**
@@ -184,7 +213,7 @@ public interface UpgradePlayerState {
     }
 
     /**
-     * {@link #of(Map, int)} 的实现：构造后只读。
+     * {@link #of(Map, int, double)} 的实现：构造后只读。
      *
      * <p>等级表用不可变副本持有（构造期已清洗），因此 {@link #levelOf(String)} 可以
      * 无锁地被多个线程同时调用 —— 这正是判定结果缓存（§4.4）能安全复用的前提：
@@ -194,10 +223,17 @@ public interface UpgradePlayerState {
 
         private final Map<String, Integer> levels;
         private final int era;
+        private final double actualContact;
 
         ImmutableState(Map<String, Integer> levels, int era) {
+            this(levels, era, Double.NaN);
+        }
+
+        ImmutableState(Map<String, Integer> levels, int era, double actualContact) {
             this.levels = Objects.requireNonNull(levels, "levels");
             this.era = era;
+            // 非有限值统一成 NaN：NaN 与 ±Infinity 都表示「没有可用的实际联系度事实」。
+            this.actualContact = Double.isFinite(actualContact) ? actualContact : Double.NaN;
         }
 
         @Override
@@ -214,6 +250,11 @@ public interface UpgradePlayerState {
             return this.era;
         }
 
+        @Override
+        public double actualContact() {
+            return this.actualContact;
+        }
+
         /** 只读视图，供调试与 GUI 展示「我一共买了哪些」；不可变。 */
         public Map<String, Integer> levels() {
             return this.levels;
@@ -227,17 +268,23 @@ public interface UpgradePlayerState {
             if (!(other instanceof ImmutableState that)) {
                 return false;
             }
-            return this.era == that.era && this.levels.equals(that.levels);
+            return this.era == that.era
+                    && Double.compare(this.actualContact, that.actualContact) == 0
+                    && this.levels.equals(that.levels);
         }
 
         @Override
         public int hashCode() {
-            return 31 * this.levels.hashCode() + this.era;
+            int result = this.levels.hashCode();
+            result = 31 * result + this.era;
+            result = 31 * result + Double.hashCode(this.actualContact);
+            return result;
         }
 
         @Override
         public String toString() {
-            return "UpgradePlayerState{era=" + this.era + ", levels=" + this.levels + '}';
+            return "UpgradePlayerState{era=" + this.era + ", levels=" + this.levels
+                    + ", actualContact=" + this.actualContact + '}';
         }
     }
 }

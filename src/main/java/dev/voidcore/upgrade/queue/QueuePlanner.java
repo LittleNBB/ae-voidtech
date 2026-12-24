@@ -1,5 +1,7 @@
 package dev.voidcore.upgrade.queue;
 
+import dev.voidcore.structure.FormationState;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -78,7 +80,8 @@ import org.jetbrains.annotations.Nullable;
  *    a. 已购且不是活动项 → 进 toRemove，outcome 占位 READY/null（不参与动作决策）
  *    b. 是活动项        → CRAFTING / CANCEL_REQUESTED，reason = null，到此为止
  *    c. 其余：nodeState → ownerChanged → permanentlyBlocked
- *            → firstUnmetPrerequisite → canAffordNow → missingFor（命中即停）
+ *            → firstUnmetPrerequisite → actualContactTooLow → missingMatterPort
+ *            → canAffordNow → missingFor → autoCraftStructureState（命中即停）
  *
  * ③ 决策（全部求值完成后）：
  *    toRemove 非空        → Remove(toRemove)      ← 只改本地队列，可先做
@@ -242,7 +245,7 @@ public final class QueuePlanner {
             // 而不是被一律涂成 PAUSED_GLOBAL。
             //
             // 为什么这不是「显示细节」而是正确性：
-            //   · 核心结构失效（STRUCTURE_NOT_FORMED）时，AE2 那边可能仍有一单在跑、
+            //   · 网络或快照暂停时，AE2 那边可能仍有一单在跑、
             //     材料已被扣住、甚至取消请求还在等权威回调。把它显示成「暂停」会让玩家
             //     以为「什么都没发生」，进而重复操作或误判材料去向。
             //   · 玩家在暂停期间发起的取消**不会**被暂停挡住（取消走 UpgradeQueue 容器
@@ -374,7 +377,7 @@ public final class QueuePlanner {
         // 【它不再是「直接 return Wait」】闸门关着时仍要扫一遍缺口，因为
         // 「这一项在等 CPU」与「这一项缺配方」是两种完全不同的处境（前者等一等就好，
         // 后者必须去装样板）。一律返回 Wait 会让面板把它们显示成同一种。
-        boolean cpuCooling = ctx.cpuCoolingDown();
+        Boolean cpuCooling = null;
 
         // ③-5 为缺口下合成单（CPU 空闲时才真的下）。
         //
@@ -388,6 +391,10 @@ public final class QueuePlanner {
             EntryOutcome outcome = outcomes.get(i);
             if (outcome.status() != QueueStatus.BLOCKED_MATERIALS) {
                 continue;
+            }
+            // 本轮首次遇到可进入合成规则的缺料项时，才读取一次 CPU 事实。
+            if (cpuCooling == null) {
+                cpuCooling = ctx.cpuCoolingDown();
             }
             String nodeId = outcome.nodeId();
             // 展示口径：求值阶段已经算好，UI 显示的就是它。
@@ -456,7 +463,7 @@ public final class QueuePlanner {
     }
 
     /**
-     * 对单个队列项做「普通状态推导」：节点形态 → 所有者 → 永久阻塞 → 前置 → 支付能力 → 缺口。
+     * 对单个队列项做「普通状态推导」：节点形态 → 所有者 → 永久阻塞 → 前置 → 实际联系度 → 缺端口 → 支付能力 → 缺口。
      *
      * <p><b>顺序不可调换</b>，理由分散在每一段的注释里。共同的原则是：
      * 越「便宜且越根本」的检查越靠前 —— 一个定义都不存在的节点，去算它的材料缺口是没有意义的
@@ -537,6 +544,17 @@ public final class QueuePlanner {
                     new QueueBlockReason.WaitingPrerequisite(unmet));
         }
 
+        // ---- 实际联系度（时代三入口门槛，排在普通前置之后、支付/缺料/合成之前）----
+        //
+        // 只在 evaluator 明确返回 ActualContactTooLow 时成立（时代三入口且实际联系度
+        // 未达到有限 >= 1.0）。状态与前置未满足同归 WAITING_PREREQUISITE（可自愈的等待，
+        // 不下合成单也不执行），但原因独立成 ActualContactTooLow(nodeId)，避免 UI 把
+        // 「等 100% 联系度」显示成「等某个可购买的升级节点」。
+        if (ctx.actualContactTooLow(nodeId)) {
+            return new EntryOutcome(nodeId, QueueStatus.WAITING_PREREQUISITE,
+                    new QueueBlockReason.ActualContactTooLow(nodeId));
+        }
+
         // ---- 物质转化端口（独立于升级前置，只在该节点本可购买时成立）----
         //
         // 缺端口不是「升级前置未满足」：matter_conversion_port 是方块不是节点（快照里没有定义、
@@ -565,6 +583,11 @@ public final class QueuePlanner {
             // 抛了会让整轮崩在 tick 里，而「材料不足但没有细节」是一个可以接受的降级
             // （该类项在 ③ 里因为 gaps 为空而跳过，最终落到 Wait —— 安全，什么都不做）。
             gaps = List.of();
+        }
+        FormationState structure = ctx.autoCraftStructureState();
+        if (structure != FormationState.FORMED) {
+            return new EntryOutcome(nodeId, QueueStatus.WAITING_STRUCTURE,
+                    new QueueBlockReason.StructureNotFormed(gaps, structure));
         }
         return new EntryOutcome(nodeId, QueueStatus.BLOCKED_MATERIALS,
                 new QueueBlockReason.MissingMaterials(gaps));

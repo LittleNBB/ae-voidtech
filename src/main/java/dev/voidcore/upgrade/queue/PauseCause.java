@@ -5,13 +5,12 @@ package dev.voidcore.upgrade.queue;
  *
  * <h2>为什么暂停要带原因（而不是一个 boolean {@code paused}）</h2>
  * <p>暂停对调度器而言确实只需要一个布尔值 —— {@link QueuePlanner} 第①步只看
- * {@code cause != NONE} 就整队返回。但对<b>玩家</b>而言，三种暂停的含义天差地别：</p>
+ * {@code cause != NONE} 就整队返回。玩家需要看到具体原因：</p>
  * <ul>
  *   <li>{@link #NETWORK_DOWN} → 「去把线接好 / 检查能量」，是可操作的；</li>
  *   <li>{@link #SNAPSHOT_NOT_READY} → 「刚进世界/刚重载，等一两秒」，什么都不用做；</li>
- *   <li>{@link #STRUCTURE_NOT_FORMED} → 「核心周围的结构被拆了」，要去重搭。</li>
  * </ul>
- * <p>若把三者显示成同一句「暂停中」，玩家会去修一个不存在的问题 —— 最典型的错误归因见下。
+ * <p>若把这些原因显示成同一句「暂停中」，玩家会去修一个不存在的问题 —— 最典型的错误归因见下。
  * 这与 {@code UpgradePurchaseGate.Reject} 的设计取向一致：拒绝要分类，因为<b>每种拒绝对应一个不同的玩家动作</b>。</p>
  *
  * <h2>{@link #SNAPSHOT_NOT_READY} 必须与 {@link #NETWORK_DOWN} 分开（本项目已踩过的坑）</h2>
@@ -26,12 +25,9 @@ package dev.voidcore.upgrade.queue;
  * 更糟的是它会污染问题报告 —— 「我一进服就显示网络断开」，我们却要在网络侧找一个不存在的 bug。
  * 因此这两个值必须分开，哪怕它们在调度器眼里是同一个「什么都不做」。</p>
  *
- * <h2>{@link #STRUCTURE_NOT_FORMED} 是给未来预留的槽位（当前永不产生）</h2>
- * <p>多方块结构（M3）还没实现，所以现在没有任何代码会返回这个值。保留它的理由不是「反正要加」，
- * 而是<b>让 {@link QueueContext#globalPause()} 的实现方知道这个值存在</b>：
- * 将来 M3 的检测代码要接进队列时，正确做法是把它填进这个现成的槽，而不是新增一个
- * 「结构暂停」概念并顺手把 {@code PAUSED_GLOBAL} 的文案分支又拆一套。
- * 一个已有槽位与一句空注释相比，前者会被用、后者会被绕过。</p>
+ * <h2>结构暂停值保留兼容性</h2>
+ * <p>{@link #STRUCTURE_NOT_FORMED} 保留既有枚举顺序。当前生产结构规则通过
+ * {@link QueueBlockReason.StructureNotFormed} 表达逐项缺料合成等待。</p>
  *
  * <p><b>零 Minecraft 依赖</b>：本枚举只有名字，没有「怎么检测」的语义 ——
  * 检测需要 AE2 网格与自己那套多方块逻辑，那属于 {@link QueueContext} 的实现方。
@@ -66,11 +62,6 @@ public enum PauseCause {
      */
     SNAPSHOT_NOT_READY,
 
-    /**
-     * 多方块结构未成形（M3 预留）。<b>当前阶段永不产生。</b>
-     *
-     * <p>理由见类注释：留槽位而非留注释，是为了让 M3 的结构检测有明确的落点，
-     * 避免将来出现「结构暂停」与「全局暂停」两个并行概念。</p>
-     */
+    /** 兼容既有暂停值，当前生产结构规则走逐项 StructureNotFormed。 */
     STRUCTURE_NOT_FORMED
 }

@@ -26,6 +26,19 @@ import org.junit.jupiter.api.Test;
  * 看起来完全像业务 bug，不会有人想到是布局算术。</p>
  */
 class QueuePanelGeometryTest {
+    @Test
+    void fourButtonsFitNarrowestPanelAndShareTextBoundary() {
+        int left = 100;
+        int width = 200;
+        int cascade = QueuePanelGeometry.cascadeButtonX(left, width);
+        assertTrue(cascade >= left + QueuePanelGeometry.ROW_PAD);
+        assertTrue(cascade + QueuePanelGeometry.BTN <= QueuePanelGeometry.downButtonX(left, width));
+        assertTrue(QueuePanelGeometry.downButtonX(left, width) + QueuePanelGeometry.BTN
+                <= QueuePanelGeometry.upButtonX(left, width));
+        assertTrue(QueuePanelGeometry.upButtonX(left, width) + QueuePanelGeometry.BTN
+                <= QueuePanelGeometry.removeButtonX(left, width));
+        assertTrue(QueuePanelGeometry.removeButtonX(left, width) + QueuePanelGeometry.BTN <= left + width);
+    }
 
     /** 与 {@code UpgradeTreeScreen} 的 MIN_H 一致：面板最低高度。 */
     private static final int MIN_PANEL_H = 160;

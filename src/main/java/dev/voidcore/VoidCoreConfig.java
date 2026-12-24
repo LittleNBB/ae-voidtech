@@ -1,24 +1,29 @@
 package dev.voidcore;
 
-import dev.voidcore.logic.VoidPortalRules;
 import java.util.function.Consumer;
 
-import net.neoforged.neoforge.common.ModConfigSpec;
-
 /**
- * 配置定义与 {@code CoreMath} 的入参快照。
+ * 纯值配置快照 {@link Params} 与当前发布快照入口。
  *
- * <h2>加一个新数值参数：改三行，不碰任何调用点</h2>
+ * <h2>职责边界</h2>
+ * <ul>
+ *   <li>{@link VoidCoreServerConfig} 定义 14 项 {@code ModConfig.Type.SERVER} 规格，并在
+ *       Loading/Reloading/Unloading 生命周期中通过 {@link ServerConfigPublication} 发布完整快照；</li>
+ *   <li>本类不再持有或读取 {@code ModConfigSpec}。{@link Params} 是不可变纯值对象，
+ *       生产读者在服务端计算边界调用 {@link #currentParams()} 取得最新完整快照；</li>
+ *   <li>未加载或已卸载时 {@link #currentParams()} 返回 {@link Params#defaults()}，
+ *       不会保留上一个世界的值。</li>
+ * </ul>
  *
+ * <h2>加一个数值参数：改三处，不碰任何调用点</h2>
  * <ol>
- *   <li>{@code [section]} 段里加一行 {@code NUM("名字", 默认值, 最小, 最大, "注释"...)}
- *       或 {@code INT(...)}；</li>
- *   <li>{@link Params} 的 {@link Params.Mutable} 里加一个同名字段；</li>
- *   <li>{@link Params} 主类里加一个同名字段（给同一个初值）。</li>
+ *   <li>在 {@link ServerConfigSchema} 里声明键、默认值与范围，并在
+ *       {@link VoidCoreServerConfig} 的 {@code static{}} 里用同一份常量定义 Spec 项；</li>
+ *   <li>在 {@link Params} 与 {@link Params.Mutable} 里加同名字段（默认值引用 schema）；</li>
+ *   <li>在 {@link ServerConfigValues} 里加同名字段并在 {@code toParams()} 里赋值。</li>
  * </ol>
  *
- * <p><b>不需要</b>改：任何构造器、{@code fromConfig}（它按名字自动认领）、
- * 任何调用点、任何测试的位置参数。</p>
+ * <p><b>不需要</b>改任何构造器或调用点。</p>
  *
  * <h2>为什么废弃了「15 个位置参数的 record」</h2>
  *
@@ -36,180 +41,25 @@ public final class VoidCoreConfig {
     private VoidCoreConfig() {
     }
 
-    private static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
-
-    // =====================================================================================
-    // 声明助手
-    // =====================================================================================
-
-    /** 声明一个 double 数值参数。参数名必须与 {@code Params} 的字段名一致。 */
-    private static void NUM(String name, double def, double min, double max, String... comment) {
-        BUILDER.comment(comment);
-        BUILDER.defineInRange(key(name), def, min, max);
-    }
-
-    /** 声明一个 int 数值参数。参数名必须与 {@code Params} 的字段名一致。 */
-    private static void INT(String name, int def, int min, int max, String... comment) {
-        BUILDER.comment(comment);
-        BUILDER.defineInRange(key(name), def, min, max);
-    }
+    private static final ServerConfigPublication PUBLICATION = new ServerConfigPublication();
 
     /**
-     * 参数名 → 配置键。
+     * 当前已发布的 SERVER 配置快照（服务器线程发布后的后续读者使用）。
      *
-     * <p>去掉 {@code contact}/{@code link} 前缀，让 toml 里的键与既有文档/用户习惯一致
-     * （{@code contact.qReference} 而不是 {@code contact.contactQReference}）。
-     * 其它名字原样使用。</p>
+     * <p>未加载/已卸载时返回默认值快照。每次调用读取当前完整快照引用，不在调用方缓存单个字段。</p>
      */
-    private static String key(String name) {
-        if (name.startsWith("contact") && name.length() > "contact".length()
-                && Character.isUpperCase(name.charAt("contact".length()))) {
-            return Character.toLowerCase(name.charAt("contact".length()))
-                    + name.substring("contact".length() + 1);
-        }
-        if (name.startsWith("link") && name.length() > "link".length()
-                && Character.isUpperCase(name.charAt("link".length()))) {
-            return Character.toLowerCase(name.charAt("link".length()))
-                    + name.substring("link".length() + 1);
-        }
-        return name;
+    public static Params currentParams() {
+        return PUBLICATION.current();
     }
 
-    // =====================================================================================
-    // 参数声明 —— 加参数只改这一段
-    // =====================================================================================
+    /** 是否有服务器配置快照已发布（未加载或卸载后为 {@code false}）。 */
+    public static boolean hasPublishedParams() {
+        return PUBLICATION.isPublished();
+    }
 
-    // ---- generation ----------------------------------------------------------------------
-    private static ModConfigSpec.DoubleValue BASE_AE_PER_TICK;
-    private static ModConfigSpec.DoubleValue MAX_AE_PER_TICK;
-    private static ModConfigSpec.DoubleValue CONTACT_CURVE_EXP;
-    private static ModConfigSpec.DoubleValue OUTPUT_BONUS_PER_LEVEL;
-
-    // ---- feeding -------------------------------------------------------------------------
-    private static ModConfigSpec.DoubleValue BANDWIDTH_BASE;
-    private static ModConfigSpec.DoubleValue BANDWIDTH_PER_LEVEL;
-    private static ModConfigSpec.DoubleValue CONTACT_GAIN_PER_UNIT;
-    private static ModConfigSpec.DoubleValue CONTACT_DECAY_PER_TICK;
-    private static ModConfigSpec.IntValue EMA_WINDOW_TICKS;
-
-    // ---- contact -------------------------------------------------------------------------
-    private static ModConfigSpec.DoubleValue CONTACT_Q_REFERENCE;
-    private static ModConfigSpec.DoubleValue CONTACT_LOG_BEND;
-    private static ModConfigSpec.DoubleValue CONTACT_MAX;
-    private static ModConfigSpec.DoubleValue CONTACT_RISE_MIN_PER_TICK;
-    private static ModConfigSpec.IntValue CONTACT_RISE_TICKS_MAX;
-    private static ModConfigSpec.IntValue CONTACT_DECAY_TICKS;
-
-    // ---- weaving -------------------------------------------------------------------------
-    private static ModConfigSpec.IntValue WEAVING_FULL_PROGRESS_COST;
-    private static ModConfigSpec.DoubleValue WEAVING_CONTACT_BONUS;
-
-    // ---- economy -------------------------------------------------------------------------
-    private static ModConfigSpec.DoubleValue FE_PER_AE;
-    private static ModConfigSpec.IntValue FE_BUFFER_CAPACITY;
-
-    // ---- link ----------------------------------------------------------------------------
-    private static ModConfigSpec.DoubleValue LINK_MAX_DISTANCE;
-
-    public static final ModConfigSpec.IntValue PORTAL_MAX_DISTANCE;
-
-    // ---- 开关（不是数值参数，不进 Params）--------------------------------------------------
-    public static final ModConfigSpec.BooleanValue LINK_CROSS_DIMENSION;
-    public static final ModConfigSpec.BooleanValue DEBUG_LOG_ENERGY_PER_SECOND;
-
-    public static final ModConfigSpec SPEC;
-
-    static {
-        BUILDER.comment("Void portals.").push("portal");
-        PORTAL_MAX_DISTANCE = BUILDER.comment("Maximum distance in blocks between the two ends of a portal opened with the crosshair.")
-                .translation("voidcore.configuration.portal.maxDistance")
-                .defineInRange("maxDistance", VoidPortalRules.DEFAULT_MAX_PAIR_DISTANCE, 2, 512);
-        BUILDER.pop();
-
-        BUILDER.comment("Contact / generation curve.").push("generation");
-        BUILDER.comment("Fallback output at contact = 0, in AE/t.", "Default: 1.0");
-        BASE_AE_PER_TICK = BUILDER.defineInRange("baseAePerTick", 1.0D, 0.0D, 10000.0D);
-        BUILDER.comment("Reference output at contact = 1, in AE/t.", "Default: 256.0");
-        MAX_AE_PER_TICK = BUILDER.defineInRange("maxAePerTick", 256.0D, 0.0D, 100000.0D);
-        BUILDER.comment("Curve steepness of pow(contact, exp).", "Default: 2.0");
-        CONTACT_CURVE_EXP = BUILDER.defineInRange("contactCurveExp", 2.0D, 1.0D, 6.0D);
-        BUILDER.comment("Multiplier added per output upgrade level (+50% per level by default).",
-                "Default: 0.5");
-        OUTPUT_BONUS_PER_LEVEL = BUILDER.defineInRange("outputBonusPerLevel", 0.5D, 0.0D, 10.0D);
-        BUILDER.pop();
-
-        BUILDER.comment("Feeding speed model.").push("feeding");
-        BUILDER.comment("Base digestion bandwidth, in items per tick (1.0 = 20 items per second).",
-                "Default: 1.0");
-        BANDWIDTH_BASE = BUILDER.defineInRange("bandwidthBase", 1.0D, 0.0D, 1.0E9D);
-        BUILDER.comment("Bandwidth added per bandwidth upgrade level, in items per tick.",
-                "Default: 1.0");
-        BANDWIDTH_PER_LEVEL = BUILDER.defineInRange("bandwidthPerLevel", 1.0D, 0.0D, 1.0E9D);
-        BUILDER.comment("Legacy knob kept for config compatibility. The log-target contact model",
-                "no longer uses it directly (contact is driven by contact.qReference / logBend).",
-                "Default: 0.0025");
-        CONTACT_GAIN_PER_UNIT = BUILDER.defineInRange("contactGainPerUnit", 0.0025D, 0.0D, 1.0D);
-        BUILDER.comment("Legacy knob kept for config compatibility. See contact.decayTicks instead.",
-                "Default: 2.0E-4");
-        CONTACT_DECAY_PER_TICK = BUILDER.defineInRange("contactDecayPerTick", 0.0002D, 0.0D, 1.0D);
-        BUILDER.comment("Window of the feeding-speed moving average, in ticks (100 = 5 seconds).",
-                "Default: 100");
-        EMA_WINDOW_TICKS = BUILDER.defineInRange("emaWindowTicks", 100, 5, 1200);
-        BUILDER.pop();
-
-        BUILDER.comment("Contact target curve (logarithmic input mapping).").push("contact");
-        BUILDER.comment("Reference throughput, in items per tick. At 64/t the target contact is 25%.",
-                "The target follows ln(1 + kQ) / (4 ln(1 + kQ_reference)).");
-        CONTACT_Q_REFERENCE = BUILDER.defineInRange("qReference", 64.0D, 1.0E-6D, 1.0E9D);
-        BUILDER.comment("Logarithmic curve scale. The default 1.0 gives 4.15% target contact at 1/t.");
-        CONTACT_LOG_BEND = BUILDER.defineInRange("logBend", 1.0D, 1.0E-6D, 1.0E6D);
-        BUILDER.comment("Upper bound of contact from the input mapping alone.",
-                "The era cap (C_cap) is applied on top of this elsewhere.");
-        CONTACT_MAX = BUILDER.defineInRange("contactMax", 1.0D, 0.0D, 1.0D);
-        BUILDER.comment("MINIMUM contact rise per tick. NOT a constant rate: the actual step is",
-                "max(this, gap / riseTicksMax) -- it accelerates for large gaps and is never",
-                "slower than this floor.");
-        CONTACT_RISE_MIN_PER_TICK = BUILDER.defineInRange("riseMinPerTick", 0.005D, 1.0E-6D, 1.0D);
-        BUILDER.comment("Upper bound on how long any rise may take, in ticks (200 = 10s at 20 TPS).",
-                "Any gap is closed within this many ticks, no matter how large.");
-        CONTACT_RISE_TICKS_MAX = BUILDER.defineInRange("riseTicksMax", 200, 1, 20000);
-        BUILDER.comment("How long a full-range contact DROP takes, in ticks (20000 = 1000s).",
-                "Deliberately 100x slower than the rise: brief supply gaps must not crash it.");
-        CONTACT_DECAY_TICKS = BUILDER.defineInRange("decayTicks", 20000, 200, 200000);
-        BUILDER.pop();
-
-        BUILDER.comment("Void weaving ring (second ring).").push("weaving");
-        BUILDER.comment("Void crystals that must be invested to complete the weaving ring's progress.",
-                "Default: 1000");
-        WEAVING_FULL_PROGRESS_COST = BUILDER.defineInRange("fullProgressCost", 1000, 1, 1000000);
-        BUILDER.comment("output.contact_bonus granted at full progress (+25% by default).",
-                "Default: 0.25");
-        WEAVING_CONTACT_BONUS = BUILDER.defineInRange("contactBonus", 0.25D, 0.0D, 10.0D);
-        BUILDER.pop();
-
-        BUILDER.comment("Energy economy.").push("economy");
-        BUILDER.comment("FE produced per AE when the compatibility card is installed.",
-                "Default: 2.0");
-        FE_PER_AE = BUILDER.defineInRange("fePerAe", 2.0D, 0.01D, 100.0D);
-        BUILDER.comment("Internal FE buffer capacity in compatibility-card mode.",
-                "Default: 100000");
-        FE_BUFFER_CAPACITY = BUILDER.defineInRange("feBufferCapacity", 100000, 0, Integer.MAX_VALUE);
-        BUILDER.pop();
-
-        BUILDER.comment("Panel <-> core binding.").push("link");
-        BUILDER.comment("Max distance between panel and core; 0 disables the check.",
-                "Default: 32.0");
-        LINK_MAX_DISTANCE = BUILDER.defineInRange("maxDistance", 32.0D, 0.0D, 512.0D);
-        BUILDER.comment("Whether a panel may bind to a core in another dimension.");
-        LINK_CROSS_DIMENSION = BUILDER.define("crossDimension", true);
-        BUILDER.pop();
-
-        BUILDER.comment("Diagnostics only; leave disabled in normal play.").push("debug");
-        BUILDER.comment("Log the produced AE per second of every core (spammy).");
-        DEBUG_LOG_ENERGY_PER_SECOND = BUILDER.define("logEnergyPerSecond", false);
-        BUILDER.pop();
-
-        SPEC = BUILDER.build();
+    /** 供 {@link VoidCoreServerConfig} 与同包测试使用；生产读者只走 {@link #currentParams()}。 */
+    static ServerConfigPublication publication() {
+        return PUBLICATION;
     }
 
     // =====================================================================================
@@ -217,24 +67,27 @@ public final class VoidCoreConfig {
     // =====================================================================================
 
     /**
-     * {@code CoreMath} 的入参快照。
+     * {@code CoreMath} 与各生产读者的入参快照。
      *
-     * <p><b>加参数</b>：在上面声明一个配置项 + 在 {@link Mutable} 加字段 + 在这里加字段。
-     * 不要为它加构造器，也不要写逐字段复制的代码——{@link #derive} 会处理。</p>
+     * <p><b>纯值</b>：所有字段都是 final 基本类型，不持有 {@code ConfigValue} 或任何 MC 类型。
+     * 14 个 SERVER 字段由 {@link ServerConfigValues#toParams()} 从服务器线程发布的配置值构建；
+     * 8 个旧字段（{@code generation.*} 与四个旧 {@code feeding.bandwidth/contact} 键）已随旧
+     * COMMON 键退役，不再由配置填充，仅保留给 {@code CalculationContext.fromLegacy} 与既有纯
+     * JUnit 回归使用，默认值保持不变。</p>
      */
     public static final class Params {
 
-        // ---- generation ------------------------------------------------------------------
+        // ---- legacy (retired COMMON keys; pure-test / fromLegacy only) -------------------
         public final double baseAePerTick;
         public final double maxAePerTick;
         public final double contactCurveExp;
         public final double outputBonusPerLevel;
-
-        // ---- feeding ---------------------------------------------------------------------
         public final double bandwidthBase;
         public final double bandwidthPerLevel;
         public final double contactGainPerUnit;
         public final double contactDecayPerTick;
+
+        // ---- feeding ---------------------------------------------------------------------
         public final int emaWindowTicks;
 
         // ---- contact ---------------------------------------------------------------------
@@ -270,6 +123,14 @@ public final class VoidCoreConfig {
          */
         public final double weavingContactBonus;
 
+        // ---- portal ----------------------------------------------------------------------
+        /** {@code portal.maxDistance}：准星开门请求的射线与距离上限（锚点开门另用 256）。 */
+        public final int portalMaxDistance;
+
+        // ---- debug -----------------------------------------------------------------------
+        /** {@code debug.logEnergyPerSecond}：每 20 tick 输出核心能源日志的诊断开关。 */
+        public final boolean debugLogEnergyPerSecond;
+
         /** 全部取默认值（纯 JUnit 用，不依赖配置加载）。 */
         public Params() {
             Mutable d = new Mutable();
@@ -293,6 +154,8 @@ public final class VoidCoreConfig {
             linkMaxDistance = d.linkMaxDistance;
             weavingFullProgressCost = d.weavingFullProgressCost;
             weavingContactBonus = d.weavingContactBonus;
+            portalMaxDistance = d.portalMaxDistance;
+            debugLogEnergyPerSecond = d.debugLogEnergyPerSecond;
         }
 
         private Params(Mutable m) {
@@ -316,6 +179,15 @@ public final class VoidCoreConfig {
             linkMaxDistance = m.linkMaxDistance;
             weavingFullProgressCost = m.weavingFullProgressCost;
             weavingContactBonus = m.weavingContactBonus;
+            portalMaxDistance = m.portalMaxDistance;
+            debugLogEnergyPerSecond = m.debugLogEnergyPerSecond;
+        }
+
+        private static final Params DEFAULTS = new Params();
+
+        /** 不可变默认快照（未加载/已卸载时的安全回退，也是纯测试的基准）。 */
+        public static Params defaults() {
+            return DEFAULTS;
         }
 
         /**
@@ -339,57 +211,59 @@ public final class VoidCoreConfig {
             return new Params(m);
         }
 
-        /** 从当前配置读取（只能在配置加载之后调用）。 */
-        public static Params fromConfig() {
-            return new Params(Mutable.fromConfig());
-        }
-
         @Override
         public String toString() {
             return "Params{bw=" + bandwidthBase + "+" + bandwidthPerLevel + "xlvl"
                     + ", qRef=" + contactQReference + ", logBend=" + contactLogBend
                     + ", riseMin=" + contactRiseMinPerTick + ", riseTicks=" + contactRiseTicksMax
-                    + ", decayTicks=" + contactDecayTicks + "}";
+                    + ", decayTicks=" + contactDecayTicks
+                    + ", portalMax=" + portalMaxDistance + "}";
         }
 
         /**
          * 可写副本 —— <b>加新参数时在这里加一个字段</b>，其余什么都不用改。
          *
-         * <p>所有字段都有内联初值，{@link #fromConfig} 再按配置覆盖。初值必须与
-         * {@code BUILDER.defineInRange} 的默认值一致（有测试守护）。</p>
+         * <p>SERVER 字段的初值引用 {@link ServerConfigSchema}，与 Spec 默认值共享同一份
+         * 常量；旧遗留字段保留原有纯测试默认值（不再由配置填充）。</p>
          */
         public static final class Mutable {
-            // ---- generation --------------------------------------------------------------
+            // ---- legacy (retired COMMON keys; pure-test / fromLegacy only) ---------------
             public double baseAePerTick = 1.0D;
             public double maxAePerTick = 256.0D;
             public double contactCurveExp = 2.0D;
             public double outputBonusPerLevel = 0.5D;
-
-            // ---- feeding -----------------------------------------------------------------
             public double bandwidthBase = 1.0D;
             public double bandwidthPerLevel = 1.0D;
             public double contactGainPerUnit = 0.0025D;
             public double contactDecayPerTick = 0.0002D;
-            public int emaWindowTicks = 100;
+
+            // ---- feeding -----------------------------------------------------------------
+            public int emaWindowTicks = ServerConfigSchema.EMA_WINDOW_TICKS.defaultValue();
 
             // ---- contact -----------------------------------------------------------------
-            public double contactQReference = 64.0D;
-            public double contactLogBend = 1.0D;
-            public double contactMax = 1.0D;
-            public double contactRiseMinPerTick = 0.005D;
-            public int contactRiseTicksMax = 200;
-            public int contactDecayTicks = 20000;
+            public double contactQReference = ServerConfigSchema.CONTACT_Q_REFERENCE.defaultValue();
+            public double contactLogBend = ServerConfigSchema.CONTACT_LOG_BEND.defaultValue();
+            public double contactMax = ServerConfigSchema.CONTACT_MAX.defaultValue();
+            public double contactRiseMinPerTick = ServerConfigSchema.CONTACT_RISE_MIN_PER_TICK.defaultValue();
+            public int contactRiseTicksMax = ServerConfigSchema.CONTACT_RISE_TICKS_MAX.defaultValue();
+            public int contactDecayTicks = ServerConfigSchema.CONTACT_DECAY_TICKS.defaultValue();
 
             // ---- economy -----------------------------------------------------------------
-            public double fePerAe = 2.0D;
-            public int feBufferCapacity = 100000;
+            public double fePerAe = ServerConfigSchema.FE_PER_AE.defaultValue();
+            public int feBufferCapacity = ServerConfigSchema.FE_BUFFER_CAPACITY.defaultValue();
 
             // ---- link --------------------------------------------------------------------
-            public double linkMaxDistance = 32.0D;
+            public double linkMaxDistance = ServerConfigSchema.LINK_MAX_DISTANCE.defaultValue();
 
             // ---- weaving -----------------------------------------------------------------
-            public int weavingFullProgressCost = 1000;
-            public double weavingContactBonus = 0.25D;
+            public int weavingFullProgressCost = ServerConfigSchema.WEAVING_FULL_PROGRESS_COST.defaultValue();
+            public double weavingContactBonus = ServerConfigSchema.WEAVING_CONTACT_BONUS.defaultValue();
+
+            // ---- portal ------------------------------------------------------------------
+            public int portalMaxDistance = ServerConfigSchema.PORTAL_MAX_DISTANCE.defaultValue();
+
+            // ---- debug -------------------------------------------------------------------
+            public boolean debugLogEnergyPerSecond = ServerConfigSchema.DEBUG_LOG_ENERGY_PER_SECOND.defaultValue();
 
             private Mutable() {
             }
@@ -417,77 +291,10 @@ public final class VoidCoreConfig {
                 m.linkMaxDistance = src.linkMaxDistance;
                 m.weavingFullProgressCost = src.weavingFullProgressCost;
                 m.weavingContactBonus = src.weavingContactBonus;
-                return m;
-            }
-
-            static Mutable fromConfig() {
-                Mutable m = new Mutable();
-                m.baseAePerTick = BASE_AE_PER_TICK.get();
-                m.maxAePerTick = MAX_AE_PER_TICK.get();
-                m.contactCurveExp = CONTACT_CURVE_EXP.get();
-                m.outputBonusPerLevel = OUTPUT_BONUS_PER_LEVEL.get();
-                m.bandwidthBase = BANDWIDTH_BASE.get();
-                m.bandwidthPerLevel = BANDWIDTH_PER_LEVEL.get();
-                m.contactGainPerUnit = CONTACT_GAIN_PER_UNIT.get();
-                m.contactDecayPerTick = CONTACT_DECAY_PER_TICK.get();
-                m.emaWindowTicks = EMA_WINDOW_TICKS.get();
-                m.contactQReference = CONTACT_Q_REFERENCE.get();
-                m.contactLogBend = CONTACT_LOG_BEND.get();
-                m.contactMax = CONTACT_MAX.get();
-                m.contactRiseMinPerTick = CONTACT_RISE_MIN_PER_TICK.get();
-                m.contactRiseTicksMax = CONTACT_RISE_TICKS_MAX.get();
-                m.contactDecayTicks = CONTACT_DECAY_TICKS.get();
-                m.fePerAe = FE_PER_AE.get();
-                m.feBufferCapacity = FE_BUFFER_CAPACITY.get();
-                m.linkMaxDistance = LINK_MAX_DISTANCE.get();
-                m.weavingFullProgressCost = WEAVING_FULL_PROGRESS_COST.get();
-                m.weavingContactBonus = WEAVING_CONTACT_BONUS.get();
+                m.portalMaxDistance = src.portalMaxDistance;
+                m.debugLogEnergyPerSecond = src.debugLogEnergyPerSecond;
                 return m;
             }
         }
-    }
-
-    /** 便捷：当前配置快照。 */
-    public static Params PARAMS() {
-        return Params.fromConfig();
-    }
-
-    // =====================================================================================
-    // 具名 getter —— 保留给不经过 Params 的调用点
-    // =====================================================================================
-
-    /** {@code economy.fePerAe}。 */
-    public static double fePerAe() {
-        return FE_PER_AE.get();
-    }
-
-    /** {@code economy.feBufferCapacity}。 */
-    public static int feBufferCapacity() {
-        return FE_BUFFER_CAPACITY.get();
-    }
-
-    /** {@code link.maxDistance}。 */
-    public static double linkMaxDistance() {
-        return LINK_MAX_DISTANCE.get();
-    }
-
-    /** {@code feeding.bandwidthBase}。 */
-    public static double bandwidthBase() {
-        return BANDWIDTH_BASE.get();
-    }
-
-    /** {@code feeding.bandwidthPerLevel}。 */
-    public static double bandwidthPerLevel() {
-        return BANDWIDTH_PER_LEVEL.get();
-    }
-
-    /** {@code weaving.fullProgressCost}。 */
-    public static int weavingFullProgressCost() {
-        return WEAVING_FULL_PROGRESS_COST.get();
-    }
-
-    /** {@code weaving.contactBonus}。 */
-    public static double weavingContactBonus() {
-        return WEAVING_CONTACT_BONUS.get();
     }
 }

@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>测试用的快照走生产同一条链路（定义 → {@link UpgradeTreeValidator#validate} → 快照），
  * 因此节点的时代/前置/隔离结论与真实数据一致。{@code costs} 一律传 {@code List.of()} ——
- * test 源集没有 MC classpath，绝不构造 {@code CostEntry}。</p>
+ * test 源集没有 MC classpath，绝不构造 {@code CostSpec}。</p>
  */
 class MatterPortQueueGateTest {
 
@@ -41,7 +41,7 @@ class MatterPortQueueGateTest {
                 UpgradeNode.Kind.SYSTEM, UpgradeNode.Role.BRANCH,
                 UpgradeNode.Pacing.MINOR_UNLOCK,
                 all, List.of(), List.of(), List.of(),
-                List.of(),                       // ← costs：绝不构造 CostEntry
+                List.of(),                       // ← costs：绝不构造 CostSpec
                 1, true, era, eraEntry, "test", "builtin");
     }
 

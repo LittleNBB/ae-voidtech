@@ -188,10 +188,31 @@ class MatterPortResourceContractTest {
         String source = Files.readString(JAVA.resolve("blockentity/PowerCoreBlockEntity.java"));
         assertTrue(source.contains("NodeIds.AE_EXTRACT"),
                 "旧 AE 抽取路线必须保留（仍按 ae_extract 解锁）");
-        assertTrue(mentionsNear(source, "private int extractFromAe", "VOID_CORE"),
-                "extractFromAe 必须仍跳过 VOID_CORE（旧防自吞闸不变）");
-        assertTrue(mentionsNear(source, "private int extractFromAe", "MATTER_CONVERSION_PORT"),
-                "extractFromAe 必须跳过端口物品，防止自动吃掉新端口");
+        String code = withoutComments(source);
+        // 快照 key 必须由 ModItems 默认注册栈构造，与 MeItemRouting 返还入库的口径一致。
+        String snapshot = methodBody(code, "private AeInputSnapshot snapshotAeInput(int eraRank)");
+        assertTrue(snapshot.contains("AEItemKey.of(new ItemStack(ModItems.VOID_CORE.get()))"),
+                "extractFromAe 的排除 key 必须由 ModItems.VOID_CORE 默认栈构造（旧防自吞闸来源不变）");
+        assertTrue(snapshot.contains("AEItemKey.of(new ItemStack(ModItems.MATTER_CONVERSION_PORT.get()))"),
+                "extractFromAe 的排除 key 必须由 ModItems.MATTER_CONVERSION_PORT 默认栈构造（防止自动吃掉新端口）");
+
+        // 命中 key.equals 后必须 continue，且两个守卫都要早于真实抽取，不能只留下字段名。
+        String extract = normalized(methodBody(code,
+                "private int extractFromAe(int remainingBudget, int eraRank, AeInputSnapshot snapshot)"));
+        String crystalGuard = "if (key.equals(snapshot.crystalKey())) { continue; }";
+        String portGuard = "if (key.equals(snapshot.matterPortKey())) { continue; }";
+        assertTrue(extract.contains(crystalGuard),
+                "extractFromAe 必须用 key.equals(snapshot.crystalKey()) 命中后 continue 跳过 VOID_CORE（旧防自吞闸不变）");
+        assertTrue(extract.contains(portGuard),
+                "extractFromAe 必须用 key.equals(snapshot.matterPortKey()) 命中后 continue 跳过端口物品，防止自动吃掉新端口");
+        int crystalGuardAt = extract.indexOf(crystalGuard);
+        int portGuardAt = extract.indexOf(portGuard);
+        int simulateAt = extract.indexOf("storage.extract(");
+        int realExtractAt = extract.indexOf("Actionable.MODULATE");
+        assertTrue(crystalGuardAt >= 0 && portGuardAt >= 0 && simulateAt >= 0 && realExtractAt >= 0
+                        && crystalGuardAt < simulateAt && portGuardAt < simulateAt
+                        && crystalGuardAt < realExtractAt && portGuardAt < realExtractAt,
+                "crystalKey/matterPortKey 的 continue 守卫必须位于 storage.extract 探测与 Actionable.MODULATE 真实抽取之前");
         assertTrue(source.contains("matterPortResearchAllowed"),
                 "手动购买 tryUpgrade 与自动研究必须共用同一端口门槛");
         String queue = Files.readString(JAVA.resolve("upgrade/queue/CoreQueueContext.java"));
@@ -205,13 +226,85 @@ class MatterPortResourceContractTest {
         }
     }
 
-    private static boolean mentionsNear(String haystack, String signature, String needle) {
-        int at = haystack.indexOf(signature);
-        if (at < 0) {
-            return false;
+    /** 去掉源码注释（保留字符串与字符字面量），避免注释中的字面量造成假通过。 */
+    private static String withoutComments(String source) {
+        StringBuilder out = new StringBuilder(source.length());
+        int i = 0;
+        while (i < source.length()) {
+            char c = source.charAt(i);
+            char next = i + 1 < source.length() ? source.charAt(i + 1) : '\0';
+            if (c == '/' && next == '/') {
+                i += 2;
+                while (i < source.length() && source.charAt(i) != '\n') {
+                    i++;
+                }
+            } else if (c == '/' && next == '*') {
+                i += 2;
+                while (i < source.length()
+                        && !(source.charAt(i) == '*' && i + 1 < source.length()
+                        && source.charAt(i + 1) == '/')) {
+                    if (source.charAt(i) == '\n') {
+                        out.append('\n');
+                    }
+                    i++;
+                }
+                i = Math.min(source.length(), i + 2);
+            } else if (c == '"' || c == '\'') {
+                char quote = c;
+                out.append(c);
+                i++;
+                while (i < source.length()) {
+                    char d = source.charAt(i);
+                    out.append(d);
+                    i++;
+                    if (d == '\\' && i < source.length()) {
+                        out.append(source.charAt(i));
+                        i++;
+                    } else if (d == quote) {
+                        break;
+                    }
+                }
+            } else {
+                out.append(c);
+                i++;
+            }
         }
-        int end = Math.min(haystack.length(), at + 3000);
-        return haystack.substring(at, end).contains(needle);
+        return out.toString();
+    }
+
+    /** 按花括号配平截取真实方法体（不含两端花括号），避免固定字符窗口漏检。 */
+    private static String methodBody(String code, String signature) {
+        int at = code.indexOf(signature);
+        assertTrue(at >= 0, "找不到方法定义：" + signature);
+        int open = code.indexOf('{', at + signature.length());
+        assertTrue(open >= 0, "方法缺少方法体：" + signature);
+        int depth = 0;
+        for (int i = open; i < code.length(); i++) {
+            char c = code.charAt(i);
+            if (c == '"' || c == '\'') {
+                char quote = c;
+                for (i++; i < code.length(); i++) {
+                    char d = code.charAt(i);
+                    if (d == '\\') {
+                        i++;
+                    } else if (d == quote) {
+                        break;
+                    }
+                }
+                continue;
+            }
+            if (c == '{') {
+                depth++;
+            } else if (c == '}' && --depth == 0) {
+                return code.substring(open + 1, i);
+            }
+        }
+        throw new AssertionError("方法体大括号未闭合：" + signature);
+    }
+
+    /** 折叠空白，便于对多行调用做拒绝分支与先后顺序断言。 */
+    private static String normalized(String text) {
+        return text.replaceAll("\\s+", " ").trim();
     }
 
     private static void check(List<String> missing, Path path) {

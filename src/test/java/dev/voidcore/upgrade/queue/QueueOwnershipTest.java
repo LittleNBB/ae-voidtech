@@ -1,5 +1,7 @@
 package dev.voidcore.upgrade.queue;
 
+import dev.voidcore.structure.FormationState;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -215,6 +217,12 @@ class QueueOwnershipTest {
      */
     private static final class OwnerContext implements QueueContext {
         UUID currentOwner;
+        FormationState structureState = FormationState.FORMED;
+
+        @Override
+        public FormationState autoCraftStructureState() {
+            return structureState;
+        }
 
         OwnerContext(UUID currentOwner) {
             this.currentOwner = currentOwner;
@@ -260,6 +268,11 @@ class QueueOwnershipTest {
         @Override
         public String firstUnmetPrerequisite(String nodeId) {
             return null;
+        }
+
+        @Override
+        public boolean actualContactTooLow(String nodeId) {
+            return false;
         }
 
         @Override

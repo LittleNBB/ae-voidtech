@@ -22,8 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p><b>⚠ test 源集零 Minecraft classpath</b>（见 {@code build.gradle:34} 的硬约束）。
  * 所以构造节点时 {@code costs} <b>一律传 {@code List.of()}</b>：
- * {@code CostEntry} 持有 {@code ResourceLocation} / {@code TagKey} / {@code ItemStack}，
- * 真正构造它会在编译期报「找不到符号」。本文件不出现任何 {@code CostEntry} 调用，
+ * {@code CostSpec} 持有 {@code ResourceLocation} / {@code TagKey} / {@code ItemStack}，
+ * 真正构造它会在编译期报「找不到符号」。本文件不出现任何 {@code CostSpec} 调用，
  * 也不让含成本项的节点参与 {@code equals} / {@code hashCode} 比较。</p>
  */
 class UpgradePurchaseGateTest {
@@ -43,7 +43,7 @@ class UpgradePurchaseGateTest {
                 UpgradeNode.Kind.SYSTEM, UpgradeNode.Role.BRANCH,
                 UpgradeNode.Pacing.MINOR_UNLOCK,
                 all, List.of(), List.of(), List.of(),
-                List.of(),           // ← costs：绝不构造 CostEntry（test 源集没有 MC classpath）
+                List.of(),           // ← costs：绝不构造 CostSpec（test 源集没有 MC classpath）
                 maxLevel, enabled, era, eraEntry, "test", "builtin");
     }
 

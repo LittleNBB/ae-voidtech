@@ -17,6 +17,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -217,6 +218,7 @@ final class ConstructionPanel {
     private Button whitelistButton;
     private Button addIdButton;
     private Button applyLimitButton;
+    private Button limitStateButton;
     private EditBox idInput;
     private EditBox limitInput;
     private List<Button> removeIdButtons = List.of();
@@ -314,6 +316,8 @@ final class ConstructionPanel {
                 Component.translatable("gui.voidcore.construction.settings.add"), b -> addWhitelistId());
         this.applyLimitButton = new PixelButton(0, 0, BUTTON_W, BUTTON_H, this.font,
                 Component.translatable("gui.voidcore.construction.settings.apply"), b -> applyManualLimit());
+        this.limitStateButton = new PixelButton(0, 0, BUTTON_W, BUTTON_H, this.font,
+                Component.empty(), b -> cycleLimitState());
         this.idInput = new EditBox(this.font, 0, 0, 120, 14,
                 Component.translatable("gui.voidcore.construction.settings.id"));
         this.idInput.setMaxLength(MatterInputConfiguration.MAX_WHITELIST_ID_LENGTH);
@@ -324,7 +328,7 @@ final class ConstructionPanel {
         this.limitInput.setMaxLength(11);
         this.limitInput.setHint(Component.translatable("gui.voidcore.construction.settings.limit_hint"));
         this.removeIdButtons = java.util.stream.IntStream.range(0, 8)
-                .mapToObj(index -> new PixelButton(0, 0, 42, BUTTON_H, this.font,
+                .<Button>mapToObj(index -> new PixelButton(0, 0, 42, BUTTON_H, this.font,
                         Component.translatable("gui.voidcore.construction.settings.remove"),
                         button -> removeWhitelistId(index)))
                 .toList();
@@ -332,7 +336,7 @@ final class ConstructionPanel {
                 this.ringMaterials, this.ringButton, this.weavingMaterials, this.weavingButton,
                 this.refreshButton, this.backButton, this.stopButton, this.configurationButton,
                 this.configurationBackButton, this.channelButton, this.whitelistButton, this.addIdButton,
-                this.applyLimitButton, this.idInput, this.limitInput));
+                this.applyLimitButton, this.limitStateButton, this.idInput, this.limitInput));
         allWidgets.addAll(this.removeIdButtons);
         this.widgets = List.copyOf(allWidgets);
         for (AbstractWidget button : this.widgets) {
@@ -366,6 +370,7 @@ final class ConstructionPanel {
         hide(this.whitelistButton);
         hide(this.addIdButton);
         hide(this.applyLimitButton);
+        hide(this.limitStateButton);
         hide(this.idInput);
         hide(this.limitInput);
         this.removeIdButtons.forEach(ConstructionPanel::hide);
@@ -381,7 +386,7 @@ final class ConstructionPanel {
     private void toggleWhitelist() {
         MatterInputConfiguration.ChannelSettings current = selectedSettings();
         updateSelected(new MatterInputConfiguration.ChannelSettings(!current.whitelistEnabled(),
-                current.whitelist(), current.manualLimit()));
+                current.whitelist(), current.limitState(), current.fixedLimit()));
     }
 
     private void addWhitelistId() {
@@ -395,7 +400,7 @@ final class ConstructionPanel {
         List<ResourceLocation> updated = new ArrayList<>(current.whitelist());
         updated.add(id);
         updateSelected(new MatterInputConfiguration.ChannelSettings(current.whitelistEnabled(),
-                updated, current.manualLimit()));
+                updated, current.limitState(), current.fixedLimit()));
         this.idInput.setValue("");
     }
 
@@ -408,7 +413,7 @@ final class ConstructionPanel {
         List<ResourceLocation> updated = new ArrayList<>(current.whitelist());
         updated.remove(index);
         updateSelected(new MatterInputConfiguration.ChannelSettings(current.whitelistEnabled(),
-                updated, current.manualLimit()));
+                updated, current.limitState(), current.fixedLimit()));
     }
 
     private void applyManualLimit() {
@@ -423,6 +428,15 @@ final class ConstructionPanel {
         } catch (NumberFormatException ignored) {
             // The stored setting remains authoritative until the input is a valid integer.
         }
+    }
+
+    private void cycleLimitState() {
+        MatterInputConfiguration.ChannelSettings current = selectedSettings();
+        MatterInputConfiguration.LimitState[] states = MatterInputConfiguration.LimitState.values();
+        MatterInputConfiguration.LimitState next = states[(current.limitState().ordinal() + 1) % states.length];
+        updateSelected(new MatterInputConfiguration.ChannelSettings(current.whitelistEnabled(),
+                current.whitelist(), next, current.fixedLimit()));
+        this.limitInput.setValue(Integer.toString(selectedSettings().manualLimit()));
     }
 
     private MatterInputConfiguration.ChannelSettings selectedSettings() {
@@ -651,6 +665,7 @@ final class ConstructionPanel {
             if (widget != this.configurationBackButton && widget != this.channelButton
                     && widget != this.whitelistButton && widget != this.idInput && widget != this.addIdButton
                     && widget != this.limitInput && widget != this.applyLimitButton
+                    && widget != this.limitStateButton
                     && !this.removeIdButtons.contains(widget)) {
                 hide(widget);
             }
@@ -670,13 +685,21 @@ final class ConstructionPanel {
         place(this.idInput, usable, this.bandLeft, y + 38, Math.max(32, this.bandRight - this.bandLeft - buttonW - 4));
         this.idInput.active = usable;
         place(this.addIdButton, usable, this.bandRight - buttonW, y + 38, buttonW);
+        MatterInputConfiguration.ChannelSettings quota = selectedSettings();
+        String stateKey = quota.limitState().name().toLowerCase(java.util.Locale.ROOT);
+        this.limitStateButton.setMessage(Component.translatable(
+                "gui.voidcore.construction.settings.limit_state." + stateKey));
+        this.limitStateButton.setTooltip(Tooltip.create(Component.translatable(
+                "gui.voidcore.construction.settings.limit_help." + stateKey)));
+        place(this.limitStateButton, usable, this.bandLeft, y + 57, buttonW);
+        this.limitStateButton.active = usable;
         place(this.limitInput, usable, this.bandRight - buttonW * 2 - 4, y + 57, buttonW);
         this.limitInput.active = usable;
         place(this.applyLimitButton, usable, this.bandRight - buttonW, y + 57, buttonW);
         this.applyLimitButton.active = usable;
 
         List<ResourceLocation> ids = selectedSettings().whitelist();
-        int rowsTop = y + 90;
+        int rowsTop = y + 101;
         this.visibleWhitelistRows = Math.max(0, Math.min(this.removeIdButtons.size(),
                 (frameHeight - (rowsTop - this.top) - BOTTOM_MARGIN) / 14));
         this.firstWhitelistRow = Math.clamp(this.firstWhitelistRow, 0,
@@ -811,15 +834,17 @@ final class ConstructionPanel {
         drawConfigurationLabel(graphics,
                 Component.translatable("gui.voidcore.construction.settings.whitelist"),
                 this.bandLeft, y + 21, this.whitelistButton.getX() - 4);
-        drawConfigurationLabel(graphics,
-                Component.translatable("gui.voidcore.construction.settings.limit"),
-                this.bandLeft, y + 60, this.limitInput.getX() - 4);
+        String stateKey = selectedSettings().limitState().name().toLowerCase(java.util.Locale.ROOT);
+        String limitHelp = Component.translatable("gui.voidcore.construction.settings.limit_help." + stateKey).getString();
+        graphics.drawString(this.font, CoreStatusPanel.clip(this.font, limitHelp,
+                        this.bandRight - this.bandLeft),
+                this.bandLeft, y + 77, VoidPalette.OUTLINE, false);
         graphics.drawString(this.font,
                 Component.translatable("gui.voidcore.construction.settings.entries"),
-                this.bandLeft, y + 77, VoidPalette.OUTLINE, false);
+                this.bandLeft, y + 92, VoidPalette.OUTLINE, false);
 
         List<ResourceLocation> ids = selectedSettings().whitelist();
-        int rowsTop = y + 90;
+        int rowsTop = y + 101;
         for (int row = 0; row < this.visibleWhitelistRows; row++) {
             int index = this.firstWhitelistRow + row;
             if (index >= ids.size()) {

@@ -8,6 +8,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import dev.voidcore.modifier.NodeEffect;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -51,12 +53,49 @@ class UpgradeTreeValidatorTest {
         return b.build();
     }
 
+    private static UpgradeNode invalidCategoryAndEffectNode() {
+        return new UpgradeNode("bad", 1,
+                UpgradeNode.Kind.SYSTEM, UpgradeNode.Role.BRANCH,
+                UpgradeNode.Pacing.MINOR_UNLOCK,
+                List.of("root"), List.of(), List.of(), List.of(),
+                List.of(), true, 1, null, "", "builtin",
+                List.of(new NodeEffect("voidcore:unknown_factor", "add", 1.0)),
+                "invalid_category");
+    }
+
+    private static List<UpgradeNode> treeA() {
+        return List.of(root(), invalidCategoryAndEffectNode());
+    }
+
+    private static List<UpgradeNode> treeB() {
+        return List.of(root(), simple("clean", 1, "root"));
+    }
+
     private static Set<String> codes(List<UpgradeNode> nodes) {
         UpgradeTreeValidator.Result r = UpgradeTreeValidator.validate(nodes);
         Set<String> out = new java.util.LinkedHashSet<>();
         r.errors().forEach(i -> out.add(i.code()));
         r.warnings().forEach(i -> out.add(i.code()));
         return out;
+    }
+
+    @Test
+    @DisplayName("隔离候选按单次校验隔离，A/B 调用顺序不影响完整结果")
+    void quarantineCandidatesAreLocalToEachValidation() {
+        List<UpgradeNode> a = treeA();
+        List<UpgradeNode> b = treeB();
+        UpgradeTreeValidator.Result resultA = UpgradeTreeValidator.validate(a);
+        UpgradeTreeValidator.Result resultB = UpgradeTreeValidator.validate(b);
+
+        UpgradeTreeValidator.Result aAfterB = UpgradeTreeValidator.validate(a);
+        assertEquals(resultA, aAfterB, "A-B-A 中第二次 A 应与首次完整一致");
+
+        UpgradeTreeValidator.Result bAfterA = UpgradeTreeValidator.validate(b);
+        UpgradeTreeValidator.Result aInSecondOrder = UpgradeTreeValidator.validate(a);
+        UpgradeTreeValidator.Result bAfterAAgain = UpgradeTreeValidator.validate(b);
+        assertEquals(resultB, bAfterA, "A-B-A-B 中 B 应保留自己的诊断与拓扑结果");
+        assertEquals(resultA, aInSecondOrder, "B-A-B 中 A 应保留自己的诊断与隔离结果");
+        assertEquals(resultB, bAfterAAgain, "B-A-B 中第二次 B 应与首次完整一致");
     }
 
     // ---- 1. 向上延伸 -------------------------------------------------------------------------

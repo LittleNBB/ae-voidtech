@@ -276,6 +276,13 @@ public final class UpgradeQueue {
      *
      * @return {@code true} 表示确实删掉了队列项
      */
+    /** 先记录显式拒绝，供批量取消在同步回调前冻结全部玩家意图。 */
+    public void rejectByPlayer(String nodeId) {
+        if (nodeId != null && !nodeId.isBlank()) {
+            playerRejected.add(nodeId);
+        }
+    }
+
     public boolean removeByPlayer(String nodeId) {
         if (nodeId == null) {
             return false;
@@ -286,7 +293,7 @@ public final class UpgradeQueue {
         boolean removed = entries.remove(nodeId) != null;
         // 即使队列里本来就没有它，也要记拒绝：玩家打出 remove 就是表达「我不要」，
         // 而自动研究可能正打算在下一轮加它进来。
-        playerRejected.add(nodeId);
+        rejectByPlayer(nodeId);
         return removed;
     }
 

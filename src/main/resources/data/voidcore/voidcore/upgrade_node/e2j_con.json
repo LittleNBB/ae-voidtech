@@ -6,7 +6,7 @@
   "pacing": "numeric_progression",
   "category": "convenience",
   "enabled": true,
-  "note": "联系三路合流：同时继承三条支路的加成",
+  "note": "联系合流：同时继承两条联系支路的加成",
   "effects": [
     {
       "factor": "voidcore:throughput.batch_bonus",
@@ -28,7 +28,6 @@
   "prerequisites": {
     "all": [
       "e2h_con_bonus_3",
-      "e2h_con_cap_3",
       "e2h_con_bonus2_2"
     ],
     "any": [],

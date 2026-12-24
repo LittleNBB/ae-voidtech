@@ -82,7 +82,7 @@ class UpgradeTreeSyncSizeBudgetTest {
         b += stringBytes(n.note());
 
         // ---- M2-043：costs 也真的上线了，必须计入（先前漏算，导致预算被低估）----
-        // CostEntry.writeList：VarInt 条数 + 每条
+        // CostSpec.writeList：VarInt 条数 + 每条
         // [hasItem:1][item:rl?][hasTag:1][tag:rl?][count:varint]。
         //
         // ⚠ 这里**不能**逐条读元素的 item()/tag()/count()：它们是 record 访问器，

@@ -7,17 +7,20 @@ import dev.voidcore.logic.VoidErosionRules;
 import dev.voidcore.logic.VoidErosionRules.RestoreDecision;
 import dev.voidcore.registry.ModAttachments;
 import dev.voidcore.registry.ModBlocks;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.HolderGetter;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.NbtUtils;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LiquidBlock;
@@ -31,7 +34,7 @@ import org.jetbrains.annotations.Nullable;
  * {@link ModAttachments#VOID_TERRAIN}，供手杖与 TNT 原位还原。
  *
  * <p>记录键是 {@link BlockPos#asLong()} 的十进制字符串，值是
- * {@link NbtUtils#writeBlockState} 的输出；空气不写记录（还原时无记录即空气）。
+ * {@code NbtUtils.writeBlockState} 的输出；空气不写记录（还原时无记录即空气）。
  * 附件是就地改写的，每次写/删后显式 {@code setUnsaved(true)}。</p>
  *
  * <h2>2026-12 起有两个虚空变体</h2>
@@ -42,8 +45,55 @@ import org.jetbrains.annotations.Nullable;
  * 快照与还原逻辑对两者完全一致 —— 记的都是被替换掉的真方块。</p>
  */
 public final class VoidTerrain {
-    private static final String FIELD_SNAPSHOT = "voidcore:erosion";
     private static final int FIELD_UPDATE = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS;
+
+    /** 仅由真实内部写入路径使用的窄授权用途；普通外部调用与 TNT/结构施工不建立令牌。 */
+    public enum WritePurpose {
+        EROSION_EXPANSION,
+        EROSION_RETRACTION,
+        EROSION_RECOVERY,
+        WAND
+    }
+
+    private static final ThreadLocal<Deque<InternalWrite>> INTERNAL_WRITES =
+            ThreadLocal.withInitial(ArrayDeque::new);
+
+    /**
+     * 单次内部写入令牌：绑定实际世界实例、不可变位置、预期新状态、用途与消费位。
+     * 消费后仍留在栈顶直到自身 {@code close()}，嵌套调用各自压栈。
+     */
+    static final class InternalWrite implements AutoCloseable {
+        private final Level level;
+        private final BlockPos pos;
+        private final BlockState expectedState;
+        private final WritePurpose purpose;
+        private boolean consumed;
+        private boolean closed;
+
+        private InternalWrite(Level level, BlockPos pos, BlockState expectedState, WritePurpose purpose) {
+            this.level = level;
+            this.pos = pos;
+            this.expectedState = expectedState;
+            this.purpose = purpose;
+        }
+
+        WritePurpose purpose() {
+            return purpose;
+        }
+
+        boolean consumed() {
+            return consumed;
+        }
+
+        @Override
+        public void close() {
+            if (closed) return;
+            closed = true;
+            Deque<InternalWrite> stack = INTERNAL_WRITES.get();
+            stack.remove(this);
+            if (stack.isEmpty()) INTERNAL_WRITES.remove();
+        }
+    }
 
     /** 免转化方块标签：{@code data/voidcore/tags/block/immune_to_void_conversion.json}。 */
     private static final TagKey<Block> IMMUNE_TO_VOID_CONVERSION =
@@ -69,12 +119,18 @@ public final class VoidTerrain {
                 || original.isSignalSource() || original.hasAnalogOutputSignal();
         if (VoidErosionExposure.classify(eligible, eligible && !preserve && original.isCollisionShapeFullBlock(level, pos), preserve)
                 != VoidErosionExposure.Kind.STANDABLE) return false;
-        return writeVoid(level, chunk, pos, original, ModBlocks.VOID_SPACE_STANDABLE.get().defaultBlockState(), true);
+        return writeVoid(level, chunk, pos, original, ModBlocks.VOID_SPACE_STANDABLE.get().defaultBlockState(),
+                true, WritePurpose.EROSION_EXPANSION);
     }
 
     /** 转化一格（普通虚空）。只有真正写入成功才返回 {@code true}。 */
     public static boolean convert(ServerLevel level, BlockPos pos) {
         return convertTo(level, pos, ModBlocks.VOID_SPACE.get().defaultBlockState());
+    }
+
+    /** 手杖编辑用途入口：仅在真实世界写入点获得一次性窄授权。 */
+    public static boolean convertForWand(ServerLevel level, BlockPos pos) {
+        return convertTo(level, pos, ModBlocks.VOID_SPACE.get().defaultBlockState(), WritePurpose.WAND);
     }
 
     /**
@@ -93,6 +149,11 @@ public final class VoidTerrain {
      * @param target 要写入的方块状态（普通虚空 / 可站立虚空）
      */
     public static boolean convertTo(ServerLevel level, BlockPos pos, BlockState target) {
+        return convertTo(level, pos, target, null);
+    }
+
+    private static boolean convertTo(ServerLevel level, BlockPos pos, BlockState target,
+                                     @Nullable WritePurpose purpose) {
         LevelChunk chunk = loadedChunk(level, pos);
         if (chunk == null) {
             return false;
@@ -103,80 +164,69 @@ public final class VoidTerrain {
                 || original.getDestroySpeed(level, pos) < 0.0F) {
             return false;
         }
-        return writeVoid(level, chunk, pos, original, target, false);
+        return writeVoid(level, chunk, pos, original, target, false, purpose);
     }
 
     private static boolean writeVoid(ServerLevel level, LevelChunk chunk, BlockPos pos,
-                                     BlockState original, BlockState target, boolean erosion) {
-        if (!level.setBlock(pos, target, erosion ? FIELD_UPDATE : Block.UPDATE_ALL)) {
-            return false;
+                                     BlockState original, BlockState target, boolean erosion,
+                                     @Nullable WritePurpose purpose) {
+        boolean written;
+        InternalWrite token = purpose == null ? null : beginInternalWrite(level, pos, target, purpose);
+        try {
+            written = level.setBlock(pos, target, erosion ? FIELD_UPDATE : Block.UPDATE_ALL);
+        } finally {
+            if (token != null) token.close();
         }
+        return commitWriteSnapshot(written, () -> chunk.getData(ModAttachments.VOID_TERRAIN),
+                pos, original, erosion, () -> chunk.setUnsaved(true));
+    }
 
-        CompoundTag records = chunk.getData(ModAttachments.VOID_TERRAIN);
-        String key = key(pos);
-        if (original.isAir()) {
-            // 空气是默认值：顺手清掉这一格可能残留的旧记录，避免还原出过期的方块。
-            if (records.contains(key)) {
-                records.remove(key);
-                chunk.setUnsaved(true);
-            }
-        } else {
-            CompoundTag snapshot = NbtUtils.writeBlockState(original);
-            if (erosion) snapshot.putBoolean(FIELD_SNAPSHOT, true);
-            records.put(key, snapshot);
-            chunk.setUnsaved(true);
-        }
+    /** 只有真实世界写入成功才记录快照与 dirty；失败时保持附件原样。 */
+    static boolean commitWriteSnapshot(boolean written, Supplier<CompoundTag> records,
+                                       BlockPos pos, BlockState original, boolean erosion, Runnable dirty) {
+        if (!written) return false;
+        VoidTerrainSnapshots.write(records.get(), pos, original, erosion, dirty);
         return true;
     }
 
-    /**
-     * 把一格重新设回 {@code void_space}，<b>但不写、不改、不删 {@code VOID_TERRAIN} 快照</b>。
-     *
-     * <h2>为什么不能改用 {@link #convert}</h2>
-     *
-     * <p>{@code convert} 会把「当前方块状态」写进快照。若这一格已被别人填成了泥土，
-     * convert 记下的「原件」就是泥土，<b>真正的原方块永久丢失</b> ——
-     * 这正是本文件里最危险的一条路径。而领域维持期要做的恰恰是
-     * 「我的格被人填掉了，把它补回虚空」，此时快照里仍然存着最初的原件，
-     * <b>必须原样保留</b>，收回时才能还原成正确的方块。</p>
-     *
-     * <h2>复用哪些守卫</h2>
-     *
-     * <p>{@link #loadedChunk} 的三件套全部复用（世界高度、世界边界、
-     * <b>绝不触发区块加载</b>）。领域维持期每 tick 都会调用它，
-     * 玩家走远导致区块卸载时必须静默失败，不能为了「维持」去加载区块。</p>
-     *
-     * @return 是否真的写入了（已是虚空块、或区块未载入时返回 {@code false}）
-     */
-    public static boolean reinstateVoid(ServerLevel level, BlockPos pos) {
-        LevelChunk chunk = loadedChunk(level, pos);
-        if (chunk == null) {
-            return false;
+    /** 只有真实世界写入成功才移除快照与 dirty；失败时保留快照供重试。 */
+    static boolean commitRestoreSnapshot(boolean written, @Nullable CompoundTag records, BlockPos pos, Runnable dirty) {
+        if (!written) return false;
+        if (records != null) {
+            VoidTerrainSnapshots.remove(records, pos, dirty);
         }
-        BlockState current = chunk.getBlockState(pos);
-        if (VoidSpaceBlock.isVoid(current)) {
-            return false;
-        }
-        // 只写方块本身。刻意**不**碰 VOID_TERRAIN：快照里的原件必须保持最初那一份。
-        // 维持期补回一律写普通虚空 —— 「可站立」只由扩张期的地表分类决定，
-        // 补回时不该凭空把一格升格成站立层（那会让球的形状随玩家填补而漂移）。
-        return level.setBlock(pos, ModBlocks.VOID_SPACE.get().defaultBlockState(), Block.UPDATE_ALL);
+        return true;
     }
-
     /** 潜行时还原为空气，便于清理原方块已失去支撑的虚空格。 */
     public static boolean restore(ServerLevel level, BlockPos pos, boolean toAir) {
-        return restore(level, pos, toAir, false) == RestoreDecision.DONE;
+        return restore(level, pos, toAir, false, null) == RestoreDecision.DONE;
     }
 
+    /** 手杖释放/编辑用途入口：仅在真实世界写入点获得一次性窄授权。 */
+    public static boolean restoreForWand(ServerLevel level, BlockPos pos, boolean toAir) {
+        return restore(level, pos, toAir, false, WritePurpose.WAND) == RestoreDecision.DONE;
+    }
+
+    /** 普通还原入口：不建立内部令牌，仍接受最终世界守卫限制。 */
     public static RestoreDecision restoreErosion(ServerLevel level, BlockPos pos) {
-        return restore(level, pos, false, true);
+        return restore(level, pos, false, true, null);
+    }
+
+    /** 领域收回用途入口：仅授权本格真实还原写入。 */
+    public static RestoreDecision restoreErosionForRetract(ServerLevel level, BlockPos pos) {
+        return restore(level, pos, false, true, WritePurpose.EROSION_RETRACTION);
+    }
+
+    /** 手杖释放用途入口：仅授权本格真实还原写入。 */
+    public static RestoreDecision restoreErosionForWand(ServerLevel level, BlockPos pos) {
+        return restore(level, pos, false, true, WritePurpose.WAND);
     }
 
     public static void recoverErosion(ServerLevel level, LevelChunk chunk, Predicate<BlockPos> owned) {
         CompoundTag records = chunk.getExistingDataOrNull(ModAttachments.VOID_TERRAIN);
         if (records == null || records.isEmpty()) return;
         for (String key : List.copyOf(records.getAllKeys())) {
-            boolean marked = records.getCompound(key).getBoolean(FIELD_SNAPSHOT);
+            boolean marked = VoidTerrainSnapshots.isErosion(records.getCompound(key));
             if (!marked) continue;
             BlockPos pos;
             try {
@@ -186,11 +236,14 @@ public final class VoidTerrain {
             }
             if (pos.getX() >> 4 != chunk.getPos().x || pos.getZ() >> 4 != chunk.getPos().z) continue;
             boolean standable = chunk.getBlockState(pos).is(ModBlocks.VOID_SPACE_STANDABLE.get());
-            if (VoidErosionRules.recoverable(marked, standable, owned.test(pos))) restoreErosion(level, pos);
+            if (VoidErosionRules.recoverable(marked, standable, owned.test(pos))) {
+                restore(level, pos, false, true, WritePurpose.EROSION_RECOVERY);
+            }
         }
     }
 
-    private static RestoreDecision restore(ServerLevel level, BlockPos pos, boolean toAir, boolean erosion) {
+    private static RestoreDecision restore(ServerLevel level, BlockPos pos, boolean toAir, boolean erosion,
+                                           @Nullable WritePurpose purpose) {
         LevelChunk chunk = erosion ? level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) : loadedChunk(level, pos);
         if (chunk == null) return RestoreDecision.RETRY;
         BlockState current = chunk.getBlockState(pos);
@@ -199,10 +252,11 @@ public final class VoidTerrain {
         }
 
         CompoundTag records = chunk.getExistingDataOrNull(ModAttachments.VOID_TERRAIN);
-        if (erosion && (records == null || !records.getCompound(key(pos)).getBoolean(FIELD_SNAPSHOT))) {
+        if (erosion && (records == null || !VoidTerrainSnapshots.isErosion(records, pos))) {
             return RestoreDecision.ABANDON;
         }
-        BlockState original = toAir ? Blocks.AIR.defaultBlockState() : originalState(level, records, pos);
+        BlockState original = toAir ? Blocks.AIR.defaultBlockState()
+                : VoidTerrainSnapshots.read(records, pos, () -> level.holderLookup(Registries.BLOCK));
         if (original == null || (erosion && original.isAir())) {
             return RestoreDecision.ABANDON;
         }
@@ -211,17 +265,47 @@ public final class VoidTerrain {
             return RestoreDecision.RETRY;
         }
 
-        if (!level.setBlock(pos, original, erosion ? FIELD_UPDATE : Block.UPDATE_ALL)) {
-            return RestoreDecision.RETRY;
+        boolean written;
+        InternalWrite token = purpose == null ? null : beginInternalWrite(level, pos, original, purpose);
+        try {
+            written = level.setBlock(pos, original, erosion ? FIELD_UPDATE : Block.UPDATE_ALL);
+        } finally {
+            if (token != null) token.close();
         }
-        if (records != null) {
-            String key = key(pos);
-            if (records.contains(key)) {
-                records.remove(key);
-                chunk.setUnsaved(true);
-            }
+        return commitRestoreSnapshot(written, records, pos, () -> chunk.setUnsaved(true))
+                ? RestoreDecision.DONE : RestoreDecision.RETRY;
+    }
+
+    static InternalWrite beginInternalWrite(ServerLevel level, BlockPos pos, BlockState expectedState,
+                                            WritePurpose purpose) {
+        return beginInternalWrite((Level) level, pos, expectedState, purpose);
+    }
+
+    static InternalWrite beginInternalWrite(Level level, BlockPos pos, BlockState expectedState,
+                                            WritePurpose purpose) {
+        Objects.requireNonNull(level, "level");
+        Objects.requireNonNull(pos, "pos");
+        Objects.requireNonNull(expectedState, "expectedState");
+        Objects.requireNonNull(purpose, "purpose");
+        InternalWrite token = new InternalWrite(level, pos.immutable(), expectedState, purpose);
+        INTERNAL_WRITES.get().push(token);
+        return token;
+    }
+
+    /** 由最终世界守卫在服务端 Level.setBlock HEAD 调用；一次消费后保留栈项直至 finally 关闭。 */
+    public static boolean consumeInternalWrite(ServerLevel level, BlockPos pos, BlockState newState) {
+        return consumeInternalWrite((Level) level, pos, newState);
+    }
+
+    static boolean consumeInternalWrite(Level level, BlockPos pos, BlockState newState) {
+        Deque<InternalWrite> stack = INTERNAL_WRITES.get();
+        InternalWrite top = stack.peek();
+        if (top == null || top.consumed || top.level != level
+                || !top.pos.equals(pos) || !top.expectedState.equals(newState)) {
+            return false;
         }
-        return RestoreDecision.DONE;
+        top.consumed = true;
+        return true;
     }
 
     /**
@@ -237,27 +321,5 @@ public final class VoidTerrain {
             return null;
         }
         return level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
-    }
-
-    private static String key(BlockPos pos) {
-        return Long.toString(pos.asLong());
-    }
-
-    /** 读取原状态；无记录返回空气，解析失败返回 {@code null}。 */
-    @Nullable
-    private static BlockState originalState(ServerLevel level, @Nullable CompoundTag records, BlockPos pos) {
-        if (records == null) {
-            return Blocks.AIR.defaultBlockState();
-        }
-        String key = key(pos);
-        if (!records.contains(key)) {
-            return Blocks.AIR.defaultBlockState();
-        }
-        HolderGetter<Block> blocks = level.holderLookup(Registries.BLOCK);
-        try {
-            return NbtUtils.readBlockState(blocks, records.getCompound(key));
-        } catch (RuntimeException e) {
-            return null;
-        }
     }
 }

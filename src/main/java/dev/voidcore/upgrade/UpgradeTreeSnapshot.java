@@ -197,14 +197,18 @@ public final class UpgradeTreeSnapshot {
         if (newGeneration == this.generation) {
             return this;
         }
-        UpgradeTreeSnapshot copy = new UpgradeTreeSnapshot(
-                List.copyOf(this.byId.values()), emptyValidation(), newGeneration);
-        return copy;
+        return new UpgradeTreeSnapshot(this, newGeneration);
     }
 
-    /** 构造 {@link #withGeneration} 用的「空校验结果」——它只用于复用同一套过滤逻辑。 */
-    private static UpgradeTreeValidator.Result emptyValidation() {
-        return new UpgradeTreeValidator.Result(List.of(), List.of(), Map.of(), Set.of());
+    private UpgradeTreeSnapshot(UpgradeTreeSnapshot original, int generation) {
+        this.byId = original.byId;
+        this.quarantined = original.quarantined;
+        this.errors = original.errors;
+        this.warnings = original.warnings;
+        this.allNodes = original.allNodes;
+        this.roots = original.roots;
+        this.maxEra = original.maxEra;
+        this.generation = Math.max(1, generation);
     }
 
     /**
@@ -306,6 +310,52 @@ public final class UpgradeTreeSnapshot {
     /** 校验硬错误（不可变）：数据出错时加载器据此决定是否拒载。 */
     public List<UpgradeTreeValidator.Issue> errors() {
         return this.errors;
+    }
+
+    /**
+     * 单条错误是否致命：只有「错误归属的节点仍在隔离表里」才豁免。
+     *
+     * <p>{@code nodeId == null} 表示与具体节点无关的全局错误（例如 {@code ROOT_COUNT}、
+     * {@code VALIDATION_MISSING}），一律视为致命；同一隔离节点的全部错误按 id 一起豁免。
+     * 警告不参与这个判断。<b>publish 与 isAvailable 共用本方法</b>，避免两处各写一份规则。</p>
+     */
+    private boolean isFatal(UpgradeTreeValidator.Issue issue) {
+        String nodeId = issue.nodeId();
+        return nodeId == null || !this.quarantined.containsKey(nodeId);
+    }
+
+    /**
+     * 致命错误：不属于任何被隔离节点的硬错误，保持 {@link #errors()} 的原始诊断顺序。
+     *
+     * <p>与 {@link #ok()} 的区别：{@code ok()} 回答「校验器有没有报过任何硬错误」；
+     * 本方法回答「这些错误里有没有仍留在有效树上的节点产生的」。被隔离节点的错误全部豁免，
+     * 所以 {@code ok() == false} 并不必然意味着不可发布 —— 这正是隔离的意义。</p>
+     *
+     * @return 不可变列表；没有致命错误时为空表
+     */
+    public List<UpgradeTreeValidator.Issue> fatalErrors() {
+        List<UpgradeTreeValidator.Issue> fatal = new ArrayList<>();
+        for (UpgradeTreeValidator.Issue issue : this.errors) {
+            if (isFatal(issue)) {
+                fatal.add(issue);
+            }
+        }
+        return List.copyOf(fatal);
+    }
+
+    /**
+     * 是否存在致命错误（规则同 {@link #fatalErrors()}）。
+     *
+     * <p>按需短路：遇到第一条致命错误立即返回，不构建列表。{@code isAvailable()} 这类
+     * 只需要布尔答案的调用方应使用本方法，而不是先物化 {@code fatalErrors()}。</p>
+     */
+    public boolean hasFatalErrors() {
+        for (UpgradeTreeValidator.Issue issue : this.errors) {
+            if (isFatal(issue)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 校验警告（不可变）：不阻止发布，用于日志与内容审查。 */

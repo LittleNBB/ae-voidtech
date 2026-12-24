@@ -22,7 +22,10 @@ import org.jetbrains.annotations.Nullable;
  *       ↓ 通过
  * ③ 前置条件：走 effectiveGroups() 的 N of M 统一逻辑 + not 排除条件
  *       ↓ 通过
- * ④ 扩展判定：本文件<b>不实现</b>，只留 TODO 标注位置（§4.5）
+ * ④ 实际联系度门禁：仅 {@code node.isEraEntry() && node.eraRank() == 3} 要求
+ *    有限 actualContact &gt;= 1.0D；空前置也经过同一出口
+ *       ↓ 通过
+ * ⑤ 扩展判定：本文件<b>不实现</b>，只留 TODO 标注位置（§4.5）
  *       ↓ 通过
  *    canPurchase = true
  * </pre>
@@ -32,6 +35,12 @@ import org.jetbrains.annotations.Nullable;
  * 由「已解锁的最高入口」推出，两者互为前提，形成死锁，时代Ⅱ永远进不去。
  * 注意豁免的边界：入口节点仍然要过①③（enabled、未满级、前置、N of M），
  * 时代入口<b>不是</b>免费通行证；非入口节点（{@code eraEntry == null}）一行不受影响。</p>
+ *
+ * <p><b>时代三入口额外门槛（④）</b>：只有 {@code node.isEraEntry() && node.eraRank() == 3}
+ * 需要通过实际联系度门禁（有限值 {@code actualContact >= 1.0D}）。它排在原有节点、时代、
+ * not 与 N of M 判定全部通过之后、最终 {@code canPurchase = true} 之前；空前置入口不再
+ * 提前成功，而是经过零次组扫描后接受同一门槛。0.9996 即使千分比展示取整为 1000 仍不达标；
+ * 缺失（NaN）与 ±Infinity 一律不达标。</p>
  *
  * <p><b>为什么顺序不能换</b>（§3.3 原话）：
  * 「时代门禁必须在条件判定之前，否则『跨时代绕过入口』会被条件满足掩盖。」
@@ -74,6 +83,22 @@ public final class UpgradeUnlockEvaluator {
      * 而不是被散落的字面量顶替。</p>
      */
     private static final int NOT_FORBIDDEN_LEVEL = 1;
+
+    /** 只有时代三的入口节点受实际联系度门禁约束。 */
+    private static final int ERA_THREE_RANK = 3;
+
+    /** 时代三入口需要的实际联系度下限（100%）。 */
+    private static final double ERA_THREE_CONTACT_REQUIRED = 1.0D;
+
+    /** 只有时代三入口需要实际联系度准入。 */
+    public static boolean requiresEraThreeContact(@Nullable UpgradeNode node) {
+        return node != null && node.isEraEntry() && node.eraRank() == ERA_THREE_RANK;
+    }
+
+    /** 实际联系度的共享准入谓词，展示取整不参与判定。 */
+    public static boolean eraThreeContactAdmitted(double actualContact) {
+        return Double.isFinite(actualContact) && actualContact >= ERA_THREE_CONTACT_REQUIRED;
+    }
 
     private UpgradeUnlockEvaluator() {
         // 纯静态工具类：禁止实例化，避免有人以为它可以持有状态或缓存判定结果。
@@ -151,7 +176,8 @@ public final class UpgradeUnlockEvaluator {
      */
     public sealed interface BlockReason permits
             BlockReason.NodeNotFound, BlockReason.NodeDisabled, BlockReason.LevelMaxed,
-            BlockReason.EraLocked, BlockReason.NotConditionActive,
+            BlockReason.EraLocked, BlockReason.ActualContactTooLow,
+            BlockReason.NotConditionActive,
             BlockReason.GroupNotSatisfied, BlockReason.Quarantined {
 
         /**
@@ -196,6 +222,17 @@ public final class UpgradeUnlockEvaluator {
          * 互为前提、形成死锁。所以本原因只描述<b>非入口</b>节点的时代不足。</p>
          */
         record EraLocked(int currentEra, int requiredEra) implements BlockReason {
+        }
+
+        /**
+         * 时代三入口的实际联系度未达到门槛（有限值 {@code actual < required}）。
+         *
+         * <p>只有 {@link UpgradeNode#isEraEntry()} 且 {@link UpgradeNode#eraRank()} == 3
+         * 的入口会在原有节点/时代/not/N-of-M 判定全部通过后走到这里。非有限值
+         * （NaN / ±Infinity）同样视为未达到门槛；{@code actual} 携带状态中的规范化值
+         * （非有限统一为 NaN），{@code required} 恒为 {@code 1.0D}（100%）。</p>
+         */
+        record ActualContactTooLow(double actual, double required) implements BlockReason {
         }
 
         /**
@@ -319,13 +356,11 @@ public final class UpgradeUnlockEvaluator {
             }
         }
 
-        // ③-b 空前置：条件部分直接通过 —— 结果是「可以购买」，不是「已完成」
+        // ③-b 空前置不提前成功：组列表为空时自然经过零次组扫描（progress 为空、无失败组），
+        // 再与所有节点一样接受后面的实际联系度门禁，最后汇入同一成功出口。
         //（docs/design/PREREQUISITE_MODEL.md §3.1：空前置 ≠ 已拥有；照搬 FTB 的「空子项 = 自动完成」
         // 会让 root 在加载时自动完成，直接破坏购买与存档状态）。
         List<UpgradeNode.PrereqGroup> groups = node.effectiveGroups();
-        if (!node.hasAnyPrereq() || groups.isEmpty()) {
-            return new UnlockResult(true, null, List.of());
-        }
 
         // ③-c N of M：每个组都要满足（组之间 AND），组内是 satisfied >= minRequired。
         // all / any 已被 effectiveGroups() 展开成同一形状，所以这里只有一条路径
@@ -369,10 +404,22 @@ public final class UpgradeUnlockEvaluator {
                     progress);
         }
 
-        // ===================== ④ 扩展判定（本文件不实现）=====================
+        // ===================== ④ 时代三入口实际联系度门槛 =====================
+        //
+        // 只有时代三入口需要有限实际联系度 >= 1.0D；放在原有节点/时代/not/前置判定
+        // 全部通过之后、最终成功之前，既保持既有错误优先级，也让空前置入口经过同一出口。
+        if (requiresEraThreeContact(node)) {
+            double actualContact = state.actualContact();
+            if (!eraThreeContactAdmitted(actualContact)) {
+                return block(new BlockReason.ActualContactTooLow(
+                        actualContact, ERA_THREE_CONTACT_REQUIRED), progress);
+            }
+        }
+
+        // ===================== ⑤ 扩展判定（本文件不实现）=====================
         //
         // TODO(docs/design/RULE_COMPONENTS_DESIGN.md §3.3 第④层 / §4)：扩展闸门的位置就在这里 ——
-        // 必须在① ② ③ <b>全部通过之后</b>。届时把 coreResult 与本层的进度一起交给
+        // 必须在① ② ③ ④ <b>全部通过之后</b>。届时把 coreResult 与本层的进度一起交给
         // UpgradeUnlockExtension，由它返回 allow / deny / pass。
         //
         // 扩展层能做什么、绝不能做什么（§4.3，边界是冻结的）：
@@ -393,7 +440,7 @@ public final class UpgradeUnlockEvaluator {
      * 强制作者补上文案。用 {@code default -> "未知原因"} 的写法则会让新原因在 UI 上
      * 显示为空白，而且要等到玩家截图反馈才会被发现。</p>
      *
-     * <p>七个模式匹配分支都用记录模式解构，避免 {@code r.nodeId()} 这类
+     * <p>八个模式匹配分支都用记录模式解构，避免 {@code r.nodeId()} 这类
      * 「拿到变量还得再问它是什么类型」的重复判断。{@code null} 单独一支：
      * 能买的时候 {@link UnlockResult#blockedBy()} 就是 {@code null}。</p>
      */
@@ -406,6 +453,9 @@ public final class UpgradeUnlockEvaluator {
                     "已满级：" + r.nodeId() + "（" + r.currentLevel() + "/" + r.maxLevel() + "）";
             case BlockReason.EraLocked r ->
                     "时代未达：当前时代" + r.currentEra() + "，需要时代" + r.requiredEra();
+            case BlockReason.ActualContactTooLow r ->
+                    "实际联系度不足：当前 " + r.actual() + "，需要达到 " + r.required()
+                            + "（100%）后才能进入时代三";
             case BlockReason.NotConditionActive r ->
                     "排除条件已成立：" + r.nodeId() + " 已达 " + r.currentLevel()
                             + " 级（禁止阈值 " + r.forbiddenLevel() + "），此节点永久不可满足";

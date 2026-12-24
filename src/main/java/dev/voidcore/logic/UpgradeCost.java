@@ -11,6 +11,7 @@ import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import dev.voidcore.upgrade.minecraft.CostSpecMinecraftAdapter;
 
 /**
  * 一级升级的材料需求（PLAN §5.5）。
@@ -28,7 +29,7 @@ import net.minecraft.world.item.Items;
  *
  * <p>因此<b>不能在构建升级树时展开标签</b> —— 那时展开必然为空，
  * 而空展开会被判定为「不可支付」，导致所有用标签的成本全部失效。
- * 正确做法是把 {@link CostEntry} 原样留着，等到<b>真正支付时</b>再展开。</p>
+ * 正确做法是把 {@link CostSpec} 原样留着，等到<b>真正支付时</b>再展开。</p>
  *
  * <p>这不改变对外的 {@link #items()} 语义：调用方仍然拿到已经解析好的
  * {@link ItemStack} 列表，只是解析时机从「建树时」推迟到「访问时」。</p>
@@ -36,7 +37,7 @@ import net.minecraft.world.item.Items;
 public final class UpgradeCost {
 
     /** 数据来源：优先用 entries（懒展开），否则用 items（已展开，供旧调用方与测试）。 */
-    private final List<CostEntry> entries;
+    private final List<CostSpec> entries;
     private final List<ItemStack> preResolved;
 
     /** 旧构造方式：已经展开好的 ItemStack 列表。<b>同样会按物品聚合</b>（见 {@link #items()}）。 */
@@ -66,17 +67,17 @@ public final class UpgradeCost {
         return out;
     }
 
-    private UpgradeCost(List<CostEntry> entries, boolean lazy) {
+    private UpgradeCost(List<CostSpec> entries, boolean lazy) {
         this.entries = List.copyOf(entries);
         this.preResolved = null;
     }
 
     /**
-     * 从数据包的 {@link CostEntry} 构造（**推荐**）。
+     * 从数据包的 {@link CostSpec} 构造（**推荐**）。
      *
      * <p>展开推迟到 {@link #items()} 被调用时，那时服务端标签已绑定完成。</p>
      */
-    public static UpgradeCost ofEntries(List<CostEntry> entries) {
+    public static UpgradeCost ofEntries(List<CostSpec> entries) {
         return new UpgradeCost(entries, true);
     }
 
@@ -109,7 +110,7 @@ public final class UpgradeCost {
      *
      * <p><b>为什么不用 {@link #items()} 反过来推</b>：那个列表里同一标签的每个成员
      * 都带着<b>完整</b>需求量，成员数 > 1 时无法区分「N 个候选合起来要这么多」
-     * 与「N 个物品各要这么多」—— 而这是什么，只有 {@link CostEntry#isTag()} 知道。
+     * 与「N 个物品各要这么多」—— 而这是什么，只有 {@link CostSpec#isTag()} 知道。
      * 所以判定必须回到成本项本身。</p>
      *
      * @return 需求列表；空列表 = 免费。<b>{@code null} = 解析不出（未知/空标签、
@@ -129,7 +130,7 @@ public final class UpgradeCost {
             return List.copyOf(out);
         }
         List<PaymentPlan.Need> out = new ArrayList<>(entries.size());
-        for (CostEntry entry : entries) {
+        for (CostSpec entry : entries) {
             List<ItemStack> expanded = expandOne(entry);
             if (expanded.isEmpty()) {
                 // 未知物品 / 空标签 / 未定义标签：不可支付（不是免费）。
@@ -147,7 +148,7 @@ public final class UpgradeCost {
     }
 
     private static String itemIdOf(Item item) {
-        return BuiltInRegistries.ITEM.getKey(item).toString();
+        return CostSpecMinecraftAdapter.itemId(item);
     }
 
     /**
@@ -183,7 +184,7 @@ public final class UpgradeCost {
             return preResolved;   // 构造时已聚合
         }
         List<ItemStack> raw = new ArrayList<>(entries.size());
-        for (CostEntry entry : entries) {
+        for (CostSpec entry : entries) {
             List<ItemStack> expanded = expandOne(entry);
             if (expanded.isEmpty()) {
                 // 标签为空/未定义 → 无法支付。返回空列表会让整单「零需求」而成功，
@@ -205,7 +206,7 @@ public final class UpgradeCost {
         if (preResolved != null) {
             return false;
         }
-        for (CostEntry entry : entries) {
+        for (CostSpec entry : entries) {
             if (expandOne(entry).isEmpty()) {
                 return true;
             }
@@ -214,31 +215,12 @@ public final class UpgradeCost {
     }
 
     /** 原始成本项（未展开）；链路诊断用。 */
-    public List<CostEntry> entries() {
+    public List<CostSpec> entries() {
         return entries;
     }
 
-    private static List<ItemStack> expandOne(CostEntry entry) {
-        if (entry.isTag()) {
-            TagKey<Item> key = entry.tagKey();
-            var named = BuiltInRegistries.ITEM.getTag(key);
-            if (named.isEmpty()) {
-                return List.of();
-            }
-            List<ItemStack> stacks = new ArrayList<>();
-            for (Holder<Item> holder : named.get()) {
-                Item item = holder.value();
-                if (item != Items.AIR) {
-                    stacks.add(new ItemStack(item, entry.count()));
-                }
-            }
-            return stacks;
-        }
-        Item item = BuiltInRegistries.ITEM.get(entry.item());
-        if (item == null || item == Items.AIR) {
-            return List.of();
-        }
-        return List.of(new ItemStack(item, entry.count()));
+    private static List<ItemStack> expandOne(CostSpec entry) {
+        return CostSpecMinecraftAdapter.expand(entry);
     }
 
     /** 供日志/提示。 */
@@ -247,7 +229,7 @@ public final class UpgradeCost {
             return Payments.describe(preResolved);
         }
         StringBuilder sb = new StringBuilder();
-        for (CostEntry e : entries) {
+        for (CostSpec e : entries) {
             if (sb.length() > 0) {
                 sb.append(", ");
             }
@@ -257,7 +239,7 @@ public final class UpgradeCost {
     }
 
     @Nullable
-    public static UpgradeCost ofNullable(List<CostEntry> entries) {
+    public static UpgradeCost ofNullable(List<CostSpec> entries) {
         return entries == null || entries.isEmpty() ? null : UpgradeCost.ofEntries(entries);
     }
 }

@@ -4,6 +4,7 @@ import dev.voidcore.VoidCore;
 import dev.voidcore.registry.ModBlockEntities;
 import dev.voidcore.registry.ModItems;
 import dev.voidcore.registry.ModMenus;
+import dev.voidcore.wand.VoidSlashRenderer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.repository.Pack;
@@ -41,6 +42,7 @@ public final class ClientSetup {
     public static void onRegisterShaders(RegisterShadersEvent event) throws java.io.IOException {
         VoidPortalSurface.registerShader(event);
         VoidSpaceRimRenderer.registerShader(event);
+        VoidSlashRenderer.register(event);
     }
 
     @SubscribeEvent
@@ -88,6 +90,7 @@ public final class ClientSetup {
     @SubscribeEvent
     public static void onRegisterReloadListeners(RegisterClientReloadListenersEvent event) {
         event.registerReloadListener((ResourceManagerReloadListener) VoidSpaceView::reloadPalette);
+        event.registerReloadListener((ResourceManagerReloadListener) VoidPortalRenderer::onResourceReload);
     }
 
     /**

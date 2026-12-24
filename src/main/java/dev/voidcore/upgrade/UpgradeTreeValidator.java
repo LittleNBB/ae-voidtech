@@ -8,7 +8,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import dev.voidcore.logic.CostEntry;
+import dev.voidcore.logic.CostSpec;
+import dev.voidcore.modifier.NodeEffect;
 
 /**
  * 升级树定义的校验器，<b>行为基准是 {@code tools/dag_rules.py}</b>（逐条对照翻译）。
@@ -181,11 +182,13 @@ public final class UpgradeTreeValidator {
         // 放在最后是为了不打乱已有错误码的输出顺序（两侧交叉验证按码顺序比对）。
         ruleCosts(errors, warnings, byId);
         // 2026-11-29 Step 2：升级效果（effects）规则。同样放最后，理由同上。
-        ruleEffects(errors, warnings, byId);
+        Map<String, String> effectQuarantine = new LinkedHashMap<>();
+        ruleEffects(errors, warnings, byId, effectQuarantine);
         // M2-060：设计侧分类（category）。同样放最后。
-        ruleCategory(errors, warnings, byId);
+        Map<String, String> categoryQuarantine = new LinkedHashMap<>();
+        ruleCategory(errors, warnings, byId, categoryQuarantine);
 
-        Map<String, String> quarantine = computeQuarantine(byId);
+        Map<String, String> quarantine = computeQuarantine(byId, effectQuarantine, categoryQuarantine);
         Set<String> reachable = computeReachability(errors, warnings, byId, quarantine);
 
         return new Result(errors, warnings, quarantine, reachable);
@@ -198,8 +201,9 @@ public final class UpgradeTreeValidator {
     /**
      * 校验节点声明的升级效果。
      *
-     * <h2>四条规则（用户裁决）</h2>
+     * <h2>效果校验规则（用户裁决）</h2>
      * <ol>
+     *   <li><b>效果数量超过 {@link NodeEffect#MAX_EFFECTS}</b> → {@code FACTOR_TOO_MANY}，隔离该节点；</li>
      *   <li><b>未知因子 ID</b> → {@code UNKNOWN_FACTOR}，<b>隔离该节点</b>；</li>
      *   <li><b>不允许的 operation</b>（含无法解析的 op）→ {@code FACTOR_OP_NOT_ALLOWED} /
      *       {@code INVALID_FACTOR_OP}，<b>隔离该节点</b>；</li>
@@ -221,17 +225,27 @@ public final class UpgradeTreeValidator {
      * 因为一个内置节点的效果坏掉不足以让整棵树失去意义 —— 隔离它，
      * 其余节点照常可用，玩家只是少一个升级项。这比「整棵树不可用」温和得多。</p>
      *
-     * <p>「隔离」的落地方式：把节点写进 {@link #EFFECT_QUARANTINE}。
-     * 该集合由 {@code computeQuarantine} 合并进正式的 quarantine 表。</p>
+     * <p>「隔离」的落地方式：把节点写进本次校验的效果隔离表。
+     * 该表由 {@code computeQuarantine} 合并进正式的 quarantine 表。</p>
      */
     private static void ruleEffects(List<Issue> errors, List<Issue> warnings,
-                                    Map<String, UpgradeNode> byId) {
-        EFFECT_QUARANTINE.clear();
+                                    Map<String, UpgradeNode> byId,
+                                    Map<String, String> effectQuarantine) {
 
         for (UpgradeNode node : byId.values()) {
             List<dev.voidcore.modifier.NodeEffect> effects = node.effects();
             if (effects == null || effects.isEmpty()) {
                 continue;   // 旧 JSON / 纯拓扑节点：合法，什么都不报
+            }
+
+            if (effects.size() > NodeEffect.MAX_EFFECTS) {
+                String reason = "效果数量 " + effects.size() + " 超过上限 " + NodeEffect.MAX_EFFECTS;
+                err(errors, "FACTOR_TOO_MANY",
+                        "节点 " + node.id() + " 的" + reason + " —— 该节点已被隔离"
+                                + "（同一节点的其它效果一并失效，不会只生效一部分）",
+                        node.id());
+                effectQuarantine.put(node.id(), "升级效果非法：" + reason);
+                continue;
             }
 
             String firstFatal = null;
@@ -269,7 +283,7 @@ public final class UpgradeTreeValidator {
             }
 
             if (firstFatal != null) {
-                EFFECT_QUARANTINE.put(node.id(), "升级效果非法：" + firstFatal);
+                effectQuarantine.put(node.id(), "升级效果非法：" + firstFatal);
             }
         }
     }
@@ -303,8 +317,8 @@ public final class UpgradeTreeValidator {
      * 这正是 {@code NodeEffect} 存 {@code op} 字符串的同一个理由。</p>
      */
     private static void ruleCategory(List<Issue> errors, List<Issue> warnings,
-                                     Map<String, UpgradeNode> byId) {
-        CATEGORY_QUARANTINE.clear();
+                                     Map<String, UpgradeNode> byId,
+                                     Map<String, String> categoryQuarantine) {
 
         // 合法值列表放进诊断信息：作者看到「允许的是 …」能直接改对。
         String allowed = java.util.Arrays.stream(UpgradeNode.Category.values())
@@ -330,38 +344,10 @@ public final class UpgradeTreeValidator {
                         "节点 " + node.id() + " 的 category=\"" + raw + "\" 不是合法分类"
                                 + "（允许：" + allowed + "）—— 该节点已被隔离",
                         node.id());
-                CATEGORY_QUARANTINE.put(node.id(),
+                categoryQuarantine.put(node.id(),
                         "category 非法：" + raw);
             }
         }
-    }
-
-    /**
-     * category 非法而应被隔离的节点（{@link #ruleCategory} 填充，
-     * {@code computeQuarantine} 读取）。用静态字段的理由与 {@link #EFFECT_QUARANTINE} 相同。
-     */
-    private static final Map<String, String> CATEGORY_QUARANTINE = new java.util.LinkedHashMap<>();
-
-    /** 只读访问：本次校验中因 category 非法而被隔离的节点（测试用）。 */
-    public static Map<String, String> categoryQuarantine() {
-        return java.util.Collections.unmodifiableMap(CATEGORY_QUARANTINE);
-    }
-
-    /**
-     * 效果非法而应被隔离的节点（{@link #ruleEffects} 填充，{@code computeQuarantine} 读取）。
-     *
-     * <p>用静态字段而不是返回值，是因为 {@code computeQuarantine} 的签名已被
-     * Python 交叉验证的测试固定住（它只吃 {@code byId}）。改动它的签名会波及
-     * {@code dag_rules.py} 的对照逻辑，代价大于收益。</p>
-     *
-     * <p><b>线程</b>：校验只在加载线程（{@code AddReloadListenerEvent}）执行，
-     * 且每次 {@link #validate} 开头先 {@code clear()}，不会有跨调用残留。</p>
-     */
-    private static final Map<String, String> EFFECT_QUARANTINE = new LinkedHashMap<>();
-
-    /** 只读访问：本次校验中因效果非法而被隔离的节点（测试用）。 */
-    public static Map<String, String> effectQuarantine() {
-        return Collections.unmodifiableMap(EFFECT_QUARANTINE);
     }
 
     /**
@@ -951,20 +937,9 @@ public final class UpgradeTreeValidator {
      * §2（加载期诊断），以及 {@code docs/reports/UPGRADE_COST_AUDIT.md} P0-1
      * （{@code stack()} 解析失败会静默退化成 {@code ItemStack.EMPTY}，使整表失效、升级变免费）。
      *
-     * <h2>为什么本类能在只检查「纯数据属性」的同时仍然零 MC 引用</h2>
-     * {@link CostEntry} 的两个 {@code ResourceLocation} 字段<b>只被当作取值比较</b>：
-     * 本类从不解析标签、不查注册表、不构造 {@code ItemStack}，所以规则层仍然不依赖任何
-     * 注册表状态，可以在一份数据包被 {@code /reload} 之前就给出结论。
-     *
-     * <p><b>与「零 MC 依赖」的边界（重要，别误读）</b>：本文件仍然<b>一行</b>
-     * {@code net.minecraft.*} 都没有 import。但 {@link CostEntry} 的两个字段类型是
-     * {@code ResourceLocation}，所以本类的<b>传递</b>依赖里确实出现了 MC 类型 ——
-     * 这条不是新引进的方向，而是「成本是数据模型的一部分」这一事实的必然结果：
-     * 成本表挂在 {@link UpgradeNode} 上，规则层要检查它就必须能读到它。</p>
-     *
-     * <p>保持的纪律是：<b>本类绝不调用任何需要注册表的操作</b>（不展开标签、不查
-     * {@code BuiltInRegistries}、不构造 {@code ItemStack}），因此所有结论在
-     * {@code /reload} 的解析阶段就能算出，与注册表是否已冻结无关。</p>
+     * <h2>纯值验证</h2>
+     * {@link CostSpec} 只包含 canonical id 字符串和数量。本规则不查询注册表或展开标签，
+     * 所以可以在裸 {@code JsonOps} 的加载阶段运行，也能在零 Minecraft classpath 的测试中执行。
      *
      * <h2>{@code costs} 的两种（且只有两种）合法形态（Phase 3 更新）</h2>
      * <ol>
@@ -992,7 +967,7 @@ public final class UpgradeTreeValidator {
      * {@code planInventoryPayment} 用<b>同一份共享扣除计划</b>（影子数量 → 预留 → 统一执行）
      * 结算所有成本项，因此两条争用同一批铁的成本项不会被重复计算。</p>
      *
-     * <p><b>为什么这里仍然检查空 / 双填 / 数量越界</b>：这三条本应由 {@link CostEntry} 的
+     * <p><b>为什么这里仍然检查空 / 双填 / 数量越界</b>：这三条本应由 {@link CostSpec} 的
      * 紧凑构造器当场拒绝（会抛 {@link IllegalArgumentException}）。但校验器不能假定所有
      * {@link UpgradeNode} 都来自 Codec —— 手工构造、旧快照回放、第三方工具生成数据都绕过
      * 它。加载期宁可多一条可定位的错误码，也不要让 {@code count=0} 的成本项走到支付层变成
@@ -1000,7 +975,7 @@ public final class UpgradeTreeValidator {
      */
     private static void ruleCosts(List<Issue> errors, List<Issue> warnings, Map<String, UpgradeNode> byId) {
         for (UpgradeNode node : byId.values()) {
-            List<CostEntry> costs = node.costs();
+            List<CostSpec> costs = node.costs();
             validateCostEntries(errors, node.id(), costs);
             ruleCostLevelShape(warnings, node, costs);
         }
@@ -1018,7 +993,7 @@ public final class UpgradeTreeValidator {
      * 一条 {@code item} 与一条 {@code tag} 即使字面相同也<b>不算</b>重复 —— 它们字段不同，
      * 且是否真重叠取决于运行期标签内容（见 {@link #ruleCosts} 的说明）。</p>
      */
-    private static void validateCostEntries(List<Issue> errors, String owner, List<CostEntry> costs) {
+    private static void validateCostEntries(List<Issue> errors, String owner, List<CostSpec> costs) {
         if (costs.isEmpty()) {
             return;   // 空列表 = 免费，合法形态之一
         }
@@ -1029,7 +1004,7 @@ public final class UpgradeTreeValidator {
         List<String> duplicatedTags = new ArrayList<>();
 
         for (int i = 0; i < costs.size(); i++) {
-            CostEntry entry = costs.get(i);
+            CostSpec entry = costs.get(i);
             String at = owner + " 第 " + (i + 1) + " 项成本";
 
             if (entry == null) {
@@ -1053,9 +1028,9 @@ public final class UpgradeTreeValidator {
                 err(errors, "COST_INVALID_COUNT",
                         at + " 的 count=" + entry.count() + " 必须 > 0"
                                 + "（<= 0 会让这一级静默变成免费，见 P0-1）", owner);
-            } else if (entry.count() > CostEntry.MAX_COUNT) {
+            } else if (entry.count() > CostSpec.MAX_COUNT) {
                 err(errors, "COST_INVALID_COUNT",
-                        at + " 的 count=" + entry.count() + " 超过上限 " + CostEntry.MAX_COUNT
+                        at + " 的 count=" + entry.count() + " 超过上限 " + CostSpec.MAX_COUNT
                                 + "（需要更多时请改用更高级的材料）", owner);
             }
 
@@ -1093,7 +1068,7 @@ public final class UpgradeTreeValidator {
      * <p>历史：这条规则原本校验「{@code size == maxLevel}」（每级一条），
      * 因为旧实现用 {@code costs.get(level)} 按等级取价。等级退役后该约束失去意义。</p>
      */
-    private static void ruleCostLevelShape(List<Issue> warnings, UpgradeNode node, List<CostEntry> costs) {
+    private static void ruleCostLevelShape(List<Issue> warnings, UpgradeNode node, List<CostSpec> costs) {
         int size = costs.size();
         if (size <= 1) {
             return;   // 免费（0）或单份价格（1），都是合法形态
@@ -1120,7 +1095,9 @@ public final class UpgradeTreeValidator {
      * 留着只会让玩家看到一个点不亮的节点。所以「以被隔离节点为前置」的第三方节点继续被隔离，
      * 直到不再变化。</p>
      */
-    private static Map<String, String> computeQuarantine(Map<String, UpgradeNode> byId) {
+    private static Map<String, String> computeQuarantine(Map<String, UpgradeNode> byId,
+                                                        Map<String, String> effectQuarantine,
+                                                        Map<String, String> categoryQuarantine) {
         Set<String> seeds = new LinkedHashSet<>();
 
         // 环涉及的点：内置节点不隔离（整体拒载由调用方决定）
@@ -1190,13 +1167,13 @@ public final class UpgradeTreeValidator {
         // 传播只针对第三方（内置节点出错应由调用方整体拒载），
         // 而效果错误隔离的是<em>节点自己</em>——内置节点也一样，
         // 一个节点的效果坏掉不足以让整棵树失去意义。
-        for (Map.Entry<String, String> e : EFFECT_QUARANTINE.entrySet()) {
+        for (Map.Entry<String, String> e : effectQuarantine.entrySet()) {
             quarantined.putIfAbsent(e.getKey(), e.getValue());
         }
 
         // M2-060：category 非法的节点同样无差别隔离（含 builtin）。
         // 口径与 effects 一致：一个节点的分类写错不足以让整棵树失去意义。
-        for (Map.Entry<String, String> e : CATEGORY_QUARANTINE.entrySet()) {
+        for (Map.Entry<String, String> e : categoryQuarantine.entrySet()) {
             quarantined.putIfAbsent(e.getKey(), e.getValue());
         }
         return quarantined;

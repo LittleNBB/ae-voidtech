@@ -13,20 +13,16 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RegisterShadersEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.jetbrains.annotations.Nullable;
 
-@EventBusSubscriber(modid = VoidCore.MODID, value = Dist.CLIENT)
 public final class VoidSlashRenderer {
     private static ShaderInstance shader;
 
     private VoidSlashRenderer() {}
 
-    @SubscribeEvent
+    // 由 ClientSetup 的 RegisterShadersEvent 监听显式调用；这里不再用注解订阅，避免重复注册。
     public static void register(RegisterShadersEvent event) throws IOException {
         event.registerShader(new ShaderInstance(event.getResourceProvider(), VoidCore.id("void_slash"),
                 DefaultVertexFormat.POSITION_TEX_COLOR), loaded -> shader = loaded);
@@ -38,7 +34,7 @@ public final class VoidSlashRenderer {
         }
         Vec3 camera = event.getCamera().getPosition();
         var vertices = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
-        for (VoidSlashPath wave : VoidSlashNetwork.CLIENT_WAVES) {
+        for (VoidSlashPath wave : VoidSlashClientState.waves()) {
             emit(vertices, camera, wave, Math.max(0, wave.age - 1 + partial), 1);
         }
         if (preview != null) {

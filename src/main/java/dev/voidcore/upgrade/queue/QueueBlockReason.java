@@ -1,5 +1,7 @@
 package dev.voidcore.upgrade.queue;
 
+import dev.voidcore.structure.FormationState;
+
 import java.util.List;
 
 import org.jetbrains.annotations.Nullable;
@@ -65,9 +67,10 @@ import org.jetbrains.annotations.Nullable;
  * 这样调度内核才能在零 MC 的 test 源集里被 JUnit 直接跑到（见 {@link QueueStatus} 类注释末段）。</p>
  */
 public sealed interface QueueBlockReason permits
-        QueueBlockReason.MissingMaterials, QueueBlockReason.MissingRecipe,
+        QueueBlockReason.MissingMaterials, QueueBlockReason.StructureNotFormed, QueueBlockReason.MissingRecipe,
         QueueBlockReason.InvalidNode, QueueBlockReason.QuarantinedNode,
         QueueBlockReason.DisabledNode, QueueBlockReason.WaitingPrerequisite,
+        QueueBlockReason.ActualContactTooLow,
         QueueBlockReason.MissingMatterPort,
         QueueBlockReason.UnreachableNotCondition, QueueBlockReason.OwnerChanged,
         QueueBlockReason.GlobalPause {
@@ -94,6 +97,14 @@ public sealed interface QueueBlockReason permits
          */
         public MissingMaterials {
             gaps = gaps == null ? List.of() : List.copyOf(gaps);
+        }
+    }
+
+    /** 中央球体等待期间保留展示缺口，缺失结构事实规范为检测中。 */
+    record StructureNotFormed(List<ItemRequirement> gaps, FormationState state) implements QueueBlockReason {
+        public StructureNotFormed {
+            gaps = gaps == null ? List.of() : List.copyOf(gaps);
+            state = state == null ? FormationState.CHECKING : state;
         }
     }
 
@@ -176,6 +187,19 @@ public sealed interface QueueBlockReason permits
      * @param nodeId 第一个未满足的前置节点 id —— <b>注意</b>：它是「缺谁」，不是「谁被我卡着」
      */
     record WaitingPrerequisite(String nodeId) implements QueueBlockReason {
+    }
+
+    /**
+     * 时代三入口的实际联系度未达到门槛。
+     *
+     * <p>与 {@link WaitingPrerequisite} 同属「等一个可恢复条件」，状态为
+     * {@link QueueStatus#WAITING_PREREQUISITE}，但原因必须独立：它等的是核心实际联系度
+     * 达到 100%，不是某个可购买的升级节点。只携带 {@code nodeId}，<b>不携带</b>变化的
+     * 实际 double —— 文案稳定，队列指纹不会因联系度小数抖动而变化。</p>
+     *
+     * @param nodeId 受时代三入口实际联系度门槛约束的入口节点 id
+     */
+    record ActualContactTooLow(String nodeId) implements QueueBlockReason {
     }
 
     /**

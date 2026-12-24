@@ -81,4 +81,12 @@ class VoidSlashSweepTest {
             assertEquals(stop, VoidSlashSweep.rear(impact + 3, stop), EPSILON);
         }
     }
+
+    @Test
+    void zeroStopHasNoVisibleTravelButStillCloses() {
+        assertEquals(0, VoidSlashSweep.front(0, 0), EPSILON);
+        assertEquals(0, VoidSlashSweep.rear(0, 0), EPSILON);
+        assertEquals(3, VoidSlashSweep.duration(0), EPSILON);
+        assertEquals(0, VoidSlashSweep.front(2, 0), EPSILON);
+    }
 }

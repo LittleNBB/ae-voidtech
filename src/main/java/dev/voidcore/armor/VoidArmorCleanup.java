@@ -36,12 +36,13 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
  * <h2>六个时机</h2>
  * <ol>
  *   <li><b>登录</b> —— 把权威初值推给客户端，覆盖它可能残留的旧标志；</li>
- *   <li><b>装备变化</b> —— 拆模块 / 脱胸甲 / 脱头盔 / 整套拆散，都要立刻停；
- *       侵蚀领域在这一步<b>只脱钩不丢状态</b>，由领域自己在随后 tick 里无晶体收回；</li>
- *   <li><b>死亡</b> —— 状态不跨死亡保留；</li>
- *   <li><b>断线</b> —— 运行时 Map 里的条目不能留给下一个登录会话；</li>
- *   <li><b>重生（Clone）</b> —— 旧实体被新实体替换，旧 UUID 的相位必须还原；</li>
- *    <li><b>换维度</b> —— 临时门对清除、固定门在原维度保留，相位状态重置。</li>
+ *   <li><b>装备变化</b> —— 侵蚀领域在这一步<b>只脱钩不丢状态</b>，由领域自己在随后
+ *       tick 里无晶体收回；PORTAL 模块失效时拆临时门对。相位不在这里直接改状态：
+ *       四槽资格由正常玩家 tick 读取实际装备后走安全脱困，成功才恢复碰撞；</li>
+ *   <li><b>死亡</b> —— 状态与传送门遍历状态不跨死亡保留；</li>
+ *   <li><b>断线</b> —— 运行时 Map 与遍历状态里的条目不能留给下一个登录会话；</li>
+ *   <li><b>重生（Clone）</b> —— 旧实体被新实体替换，旧 UUID 的相位与遍历状态必须清除；</li>
+ *    <li><b>换维度</b> —— 临时门对清除、固定门在原维度保留，相位状态与遍历状态重置。</li>
  * </ol>
  */
 @EventBusSubscriber(modid = VoidCore.MODID)
@@ -81,17 +82,16 @@ public final class VoidArmorCleanup {
     }
 
     /**
-     * 装备变化：只看胸甲槽 —— 模块只装在胸甲上，其它三个槽位的变化不可能改变模块生效。
+     * 装备变化：只做「模块退出」侧的清理，不在装备事件里直接改相位。
      *
-     * <p>两个判定分开写、互不代替：</p>
-     * <ul>
-     *   <li>模块不再生效（{@link VoidArmorItem#isModuleActive} 已含「齐套」）→ 拆除临时门对，固定门对留在世界中。
-     *       注意 {@code isModuleActive} 内部有 {@code isFullSet}，所以「只脱了头盔」也会
-     *       走到这里 —— 这正是我们要的：整套拆散，模块随之失效。</li>
-     *   <li>不再齐套（单独的 {@link VoidArmorItem#isFullSet} 判定）→ 清相位。
-     *       这里不判「模块是否还装着」，因为相位退出必须无条件还原
-     *       {@code noPhysics}：玩家在相位状态下脱掉整套，是本类要兜的最危险的一条路径。</li>
-     * </ul>
+     * <p>侵蚀领域先于胸甲槽过滤判定：模块装在头盔上，但整套拆散也可能从其它槽位开始，
+     * 一旦不再生效就立刻 {@code cancelFor}（只脱钩不丢状态，由领域随后 tick 无晶体收回）。</p>
+     *
+     * <p>胸甲槽之后只处理 PORTAL 模块退出：拆掉临时门对，固定门对留在世界中。
+     * {@code isModuleActive} 已含齐套判定，所以脱掉头盔等「整套拆散」也会走到这里。
+     * 相位不在此处直接还原碰撞：四槽资格由正常 tick 读取实际装备重新判定，
+     * 退出时由 {@link VoidPhaseService} 先安全脱困，成功后才恢复碰撞并同步客户端，
+     * 避免装备事件绕过脱困流程或额外触发相位 tick。</p>
      */
     @SubscribeEvent
     public static void onEquipmentChange(LivingEquipmentChangeEvent event) {
@@ -114,19 +114,15 @@ public final class VoidArmorCleanup {
                 && VoidPortalService.removeTransientFor(player.getUUID(), player.getServer()) != null) {
             VoidArmorNetHandler.sendPortalSync(player);
         }
-        // 整套拆散：无条件把碰撞/重力还给原版。放在这里而不是等下一 tick 的
-        // shouldEngage，是为了让「脱衣服」这一瞬间就不再有穿墙的视觉残留。
-        if (!VoidArmorItem.isFullSet(player)) {
-            VoidPhaseService.onPlayerRemoved(player);
-        }
     }
 
     /**
-     * 死亡：相位还原 + 临时门对删除 + 运行时状态丢弃。
+     * 死亡：相位还原 + 临时门对删除 + 传送门遍历状态清除 + 运行时状态丢弃。
      *
-     * <p>三件事都要做，缺一不可：只还原碰撞会留临时门对等玩家复活后意外穿越；
-     * 只删门会留着 {@code phaseEngaged = true}，玩家重生后服务端以为他正穿着墙。
-     * {@code VoidArmorRuntime.forget} 放在最后，因为它把上面两者的「记忆」也一并清掉。</p>
+     * <p>四件事都要做，缺一不可：只还原碰撞会留临时门对等玩家复活后意外穿越；
+     * 只删门会留着 {@code phaseEngaged = true}，玩家重生后服务端以为他正穿着墙；
+     * 不清遍历状态会把旧会话的采样与穿门冷却带到复活后。{@code VoidArmorRuntime.forget}
+     * 放在最后，因为它把上面装甲侧的「记忆」也一并清掉。</p>
      */
     @SubscribeEvent
     public static void onLivingDeath(LivingDeathEvent event) {
@@ -137,6 +133,7 @@ public final class VoidArmorCleanup {
         if (VoidPortalService.removeTransientFor(player.getUUID(), player.getServer()) != null) {
             VoidArmorNetHandler.sendPortalSync(player);
         }
+        VoidPortalService.clearTraversalFor(player.getUUID());
         // 侵蚀领域：施法状态不跨死亡保留，但**不能直接丢状态** ——
         // 直接丢会让半个球永久留在世界里。cancelFor 只做「脱钩」，领域随后
         // 因付不出晶体自动转收回，由服务器时钟逐层还原（见 VoidErosionService）。
@@ -145,7 +142,7 @@ public final class VoidArmorCleanup {
     }
 
     /**
-     * 断线：清理临时门对，固定门对保留在存档里。
+     * 断线：清理临时门对与遍历状态，固定门对保留在存档里。
      *
      * <p>运行时 Map 是纯内存的，不清就会一直增长（长期开服的隐性泄漏），
      * 更要紧的是：玩家重新登录时拿到的是<b>新实体</b>，旧状态里的
@@ -157,6 +154,8 @@ public final class VoidArmorCleanup {
             return;
         }
         VoidPhaseService.onPlayerRemoved(player);
+        VoidPortalService.clearAnchorsFor(player.getUUID());
+        VoidPortalService.clearTraversalFor(player.getUUID());
         VoidPortalService.removeTransientFor(player.getUUID(), player.getServer());
         VoidErosionService.cancelFor(player.getUUID());
         VoidArmorRuntime.forget(player.getUUID());
@@ -180,6 +179,7 @@ public final class VoidArmorCleanup {
         }
         // 旧实体的世界已经是即将被替换的旧世界，这里不做脱困（onPlayerRemoved 有意如此）。
         VoidPhaseService.onPlayerRemoved(original);
+        VoidPortalService.clearTraversalFor(original.getUUID());
         VoidArmorRuntime.forget(original.getUUID());
     }
 
@@ -195,12 +195,14 @@ public final class VoidArmorCleanup {
         }
         VoidPhaseService.onPlayerRemoved(player);
         VoidPortalService.removeTransientFor(player.getUUID(), player.getServer());
+        VoidPortalService.clearTraversalFor(player.getUUID());
         VoidArmorNetHandler.sendPortalSync(player);
         // 换维度：施法状态不跟着走（规格明确）。领域本体留在原维度，
         // 因「玩家不在本维度」而付不出维持费 → 自动逐层收回，不会丢下半个洞。
         VoidErosionService.cancelFor(player.getUUID());
         // reset() 而不是 forget()：玩家仍然在线，运行时条目留着（省一次分配），
-        // 但模块生效集/相位意图/穿门冷却全部回到初值，避免旧维度的事实泄漏到新维度。
+        // 但模块生效集/相位意图全部回到初值，避免旧维度的事实泄漏到新维度。
+        // 传送门遍历状态已由 clearTraversalFor 显式清除，采样与冷却不会跨维度延续。
         VoidErosionService.sync(player);
         VoidArmorRuntime.of(player).reset();
     }

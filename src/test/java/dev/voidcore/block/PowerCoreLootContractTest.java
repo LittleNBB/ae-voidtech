@@ -112,6 +112,28 @@ class PowerCoreLootContractTest {
         assertTrue(core.contains("NBT_CORE_ID_STATUS"));
     }
 
+    @Test
+    @DisplayName("升级等级存档与物品恢复共用同一解码入口")
+    void upgradeLevelsUseSharedPersistenceCodec() throws IOException {
+        String levels = Files.readString(Path.of("src", "main", "java", "dev", "voidcore",
+                "logic", "UpgradeLevels.java"));
+        String core = Files.readString(CORE_BE);
+        String block = Files.readString(Path.of("src", "main", "java", "dev", "voidcore", "block",
+                "PowerCoreBlock.java"));
+
+        assertTrue(levels.contains("root.put(UpgradeLevelData.NBT_NEW, inner)"));
+        assertTrue(levels.contains("return load(wrapper)"),
+                "物品字段必须复用 BE 存档解码，以保持 upg2 优先和旧 int[] 迁移");
+        assertTrue(core.contains("this.levels = UpgradeLevels.load(tag)"));
+        assertTrue(core.contains("this.levels = UpgradeLevels.loadFromItem(levelsNew, legacyLevels)"));
+        assertTrue(core.contains("this.legacyLevels = legacyLevels.clone()"),
+                "恢复物品等级时仍需复制旧数组，避免共享可变数组");
+        assertTrue(block.contains("stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY)"));
+        assertTrue(block.contains("CompoundTag tag = data.copyTag()"));
+        assertTrue(block.contains("tag.getCompound(" + "\"upg2\""));
+        assertTrue(block.contains("tag.getIntArray(" + "\"upg\""));
+    }
+
     // ---------------------------------------------------------------- 4. 原有契约没被破坏
 
     @Test
@@ -134,19 +156,37 @@ class PowerCoreLootContractTest {
     @DisplayName("consumeFromInputSlot / feed / extractFromAe 三处都排除 VOID_CORE")
     void threeGatesAgainstSelfEatingCrystals() throws IOException {
         String src = Files.readString(CORE_BE);
+        String code = withoutComments(src);
 
         assertTrue(src.contains("consumeFromInputSlot"),
                 "源码里必须还有 consumeFromInputSlot（契约检查的前提）");
-        // 三个方法体内都要出现 VOID_CORE。这里用「方法名 + 其后一段窗口内出现 VOID_CORE」
-        // 的粗判，而不是解析 AST：目的是防「改代码时删掉其中一条闸」这类回归。
-        assertTrue(mentionsVoidCoreNear(src, "private int consumeFromInputSlot"),
+        // 三闸都按真实方法体范围检查，不再用固定字符窗口：窗口会随注释增减漂移，
+        // 也可能把相邻方法里的字面量误算进来。目的仍是防「改代码时删掉其中一条闸」这类回归。
+        assertTrue(methodBody(code, "private int consumeFromInputSlot(int budget, int eraRank)")
+                        .contains("VOID_CORE"),
                 "consumeFromInputSlot 必须把输入槽里的 VOID_CORE 转进 pending，"
                         + "而不是当燃料烧掉 —— 否则玩家攒的返还凭空消失且无日志");
-        assertTrue(mentionsVoidCoreNear(src, "public boolean feed"),
+        assertTrue(methodBody(code, "public boolean feed(ItemStack stack, @Nullable Player player)")
+                        .contains("VOID_CORE"),
                 "feed 必须拒收 VOID_CORE（潜行投料/管道推入都不该把返还货币当燃料）");
-        assertTrue(mentionsVoidCoreNear(src, "private int extractFromAe"),
-                "extractFromAe 必须跳过 VOID_CORE 的 key —— 否则核心会把自己刚返还进 ME 的"
-                        + "结晶重新抽出来吞掉，形成永不落袋的循环");
+
+        // 第三闸的真实链路：snapshotAeInput 用 ModItems.VOID_CORE 的默认注册栈构造 crystalKey，
+        // extractFromAe 在真实抽取之前用 key.equals(snapshot.crystalKey()) 命中后 continue。
+        String snapshot = methodBody(code, "private AeInputSnapshot snapshotAeInput(int eraRank)");
+        assertTrue(snapshot.contains("AEItemKey.of(new ItemStack(ModItems.VOID_CORE.get()))"),
+                "extractFromAe 的排除 key 必须来自 ModItems.VOID_CORE 构造的 snapshot.crystalKey");
+        String extract = normalized(methodBody(code,
+                "private int extractFromAe(int remainingBudget, int eraRank, AeInputSnapshot snapshot)"));
+        String crystalGuard = "if (key.equals(snapshot.crystalKey())) { continue; }";
+        assertTrue(extract.contains(crystalGuard),
+                "extractFromAe 必须用 key 相等命中 snapshot.crystalKey 后 continue 跳过 VOID_CORE 的 key —— "
+                        + "否则核心会把自己刚返还进 ME 的结晶重新抽出来吞掉，形成永不落袋的循环");
+        int guardAt = extract.indexOf(crystalGuard);
+        int simulateAt = extract.indexOf("storage.extract(");
+        int realExtractAt = extract.indexOf("Actionable.MODULATE");
+        assertTrue(guardAt >= 0 && simulateAt >= 0 && realExtractAt >= 0
+                        && guardAt < simulateAt && guardAt < realExtractAt,
+                "extractFromAe 的 crystalKey continue 守卫必须位于 storage.extract 探测与真实抽取（Actionable.MODULATE）之前");
     }
 
     // ---------------------------------------------------------------- 6. 键名两边一致
@@ -167,19 +207,84 @@ class PowerCoreLootContractTest {
 
     // ---------------------------------------------------------------- 工具
 
-    /**
-     * {@code signature} 之后 3000 字符内是否出现 {@code VOID_CORE}。
-     *
-     * <p>3000 是三个方法的实际长度量级（每个都带大段注释）留出的余量。窗口取太大会把
-     * 邻接方法的判定也算进来（假阴性），太小则正常改动（补几行注释）就会误报。
-     * 这是个折中的启发式，不追求精确 —— 它的用途是「拦住删闸」，不是「证明闸写对了」。</p>
-     */
-    private static boolean mentionsVoidCoreNear(String haystack, String signature) {
-        int at = haystack.indexOf(signature);
-        if (at < 0) {
-            return false;
+    /** 去掉源码注释（保留字符串与字符字面量），避免注释中的字面量造成假通过。 */
+    private static String withoutComments(String source) {
+        StringBuilder out = new StringBuilder(source.length());
+        int i = 0;
+        while (i < source.length()) {
+            char c = source.charAt(i);
+            char next = i + 1 < source.length() ? source.charAt(i + 1) : '\0';
+            if (c == '/' && next == '/') {
+                i += 2;
+                while (i < source.length() && source.charAt(i) != '\n') {
+                    i++;
+                }
+            } else if (c == '/' && next == '*') {
+                i += 2;
+                while (i < source.length()
+                        && !(source.charAt(i) == '*' && i + 1 < source.length()
+                        && source.charAt(i + 1) == '/')) {
+                    if (source.charAt(i) == '\n') {
+                        out.append('\n');
+                    }
+                    i++;
+                }
+                i = Math.min(source.length(), i + 2);
+            } else if (c == '"' || c == '\'') {
+                char quote = c;
+                out.append(c);
+                i++;
+                while (i < source.length()) {
+                    char d = source.charAt(i);
+                    out.append(d);
+                    i++;
+                    if (d == '\\' && i < source.length()) {
+                        out.append(source.charAt(i));
+                        i++;
+                    } else if (d == quote) {
+                        break;
+                    }
+                }
+            } else {
+                out.append(c);
+                i++;
+            }
         }
-        int end = Math.min(haystack.length(), at + 3000);
-        return haystack.substring(at, end).contains("VOID_CORE");
+        return out.toString();
+    }
+
+    /** 按花括号配平截取真实方法体（不含两端花括号），避免固定字符窗口漏检。 */
+    private static String methodBody(String code, String signature) {
+        int at = code.indexOf(signature);
+        assertTrue(at >= 0, "找不到方法定义：" + signature);
+        int open = code.indexOf('{', at + signature.length());
+        assertTrue(open >= 0, "方法缺少方法体：" + signature);
+        int depth = 0;
+        for (int i = open; i < code.length(); i++) {
+            char c = code.charAt(i);
+            if (c == '"' || c == '\'') {
+                char quote = c;
+                for (i++; i < code.length(); i++) {
+                    char d = code.charAt(i);
+                    if (d == '\\') {
+                        i++;
+                    } else if (d == quote) {
+                        break;
+                    }
+                }
+                continue;
+            }
+            if (c == '{') {
+                depth++;
+            } else if (c == '}' && --depth == 0) {
+                return code.substring(open + 1, i);
+            }
+        }
+        throw new AssertionError("方法体大括号未闭合：" + signature);
+    }
+
+    /** 折叠空白，便于对多行调用做拒绝分支与先后顺序断言。 */
+    private static String normalized(String text) {
+        return text.replaceAll("\\s+", " ").trim();
     }
 }

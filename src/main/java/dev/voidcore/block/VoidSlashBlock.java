@@ -1,22 +1,24 @@
 package dev.voidcore.block;
 
 import com.mojang.serialization.MapCodec;
-import dev.voidcore.armor.VoidArmorItem;
-import dev.voidcore.world.VoidDamageSources;
+import dev.voidcore.world.VoidSlashEffect;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
-import net.minecraft.world.phys.Vec3;
 
+/**
+ * 虚空斩击方块（旧存档兼容与碰撞入口）。
+ *
+ * <p>方块只保留状态属性与碰撞回调；真正的伤害/冻结语义在
+ * {@link VoidSlashEffect}，与斩击波共用同一份实现。保留 {@link #affect} 与
+ * {@link #damageOf} 的公开签名只是为了不破坏既有调用方/诊断入口。</p>
+ */
 public class VoidSlashBlock extends Block {
 
     /** 缩小阶段：0 最饱满，2 最小，3 tick 寿命走完三档。 */
@@ -27,12 +29,6 @@ public class VoidSlashBlock extends Block {
     public static final BooleanProperty FREEZE = BooleanProperty.create("freeze");
 
     public static final MapCodec<VoidSlashBlock> CODEC = simpleCodec(VoidSlashBlock::new);
-
-    /** 独立于 {@code void_space} 的去重键：同一实体同时踩在两种虚空格里时互不干扰。 */
-    private static final String LAST_HURT_TICK_KEY = "voidcore.void_slash_last_hurt_tick";
-
-    private static final float BASE_DAMAGE = 4.0F;
-    private static final float DAMAGE_PER_LEVEL = 4.0F;
 
     public VoidSlashBlock(Properties properties) {
         super(properties);
@@ -52,48 +48,25 @@ public class VoidSlashBlock extends Block {
         builder.add(STAGE, DAMAGE, FREEZE);
     }
 
-    /** 单次伤害值（供诊断与测试）。 */
+    /** 单次伤害值（供诊断与测试）；唯一实现放在 {@link VoidSlashEffect}。 */
     public static float damageOf(int damageLevel) {
-        return BASE_DAMAGE + DAMAGE_PER_LEVEL * Math.clamp(damageLevel, 0, 4);
+        return VoidSlashEffect.damageOf(damageLevel);
     }
 
     @Override
     protected void entityInside(BlockState state, Level level, BlockPos pos, Entity entity) {
         if (level instanceof ServerLevel serverLevel) {
-            affect(serverLevel, entity, state.getValue(DAMAGE), state.getValue(FREEZE));
+            VoidSlashEffect.affect(serverLevel, entity, state.getValue(DAMAGE), state.getValue(FREEZE));
         }
     }
 
+    /**
+     * 碰撞入口的兼容委托。
+     *
+     * <p>生产路径统一走 {@link VoidSlashEffect#affect}；保留本方法以免既有诊断
+     * 或外部调用方因重构失去入口。</p>
+     */
     public static void affect(ServerLevel serverLevel, Entity entity, int damageLevel, boolean freeze) {
-        if (freeze) {
-            entity.setDeltaMovement(Vec3.ZERO);
-            entity.hurtMarked = true;
-        }
-
-        if (entity instanceof Player player && (player.isCreative() || player.isSpectator())) {
-            return;
-        }
-        if (entity.isSpectator()) {
-            return;
-        }
-        if (entity instanceof Player armored && VoidArmorItem.isFullSet(armored)) {
-            return;
-        }
-        if (!(entity instanceof LivingEntity living) || living.isDeadOrDying()) {
-            return;
-        }
-
-        long now = serverLevel.getGameTime();
-        var data = entity.getPersistentData();
-        if (data.contains(LAST_HURT_TICK_KEY) && data.getLong(LAST_HURT_TICK_KEY) == now) {
-            return;
-        }
-
-        DamageSource source = VoidDamageSources.voidErosion(serverLevel);
-        if (living.isInvulnerableTo(source)) {
-            return;
-        }
-        data.putLong(LAST_HURT_TICK_KEY, now);
-        living.hurt(source, damageOf(damageLevel));
+        VoidSlashEffect.affect(serverLevel, entity, damageLevel, freeze);
     }
 }

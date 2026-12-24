@@ -13,6 +13,7 @@ import dev.voidcore.registry.ModCreativeTabs;
 import dev.voidcore.registry.ModDataComponents;
 import dev.voidcore.registry.ModItems;
 import dev.voidcore.registry.ModMenus;
+import dev.voidcore.resonance.network.MaterialResonanceGridService;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.event.AddReloadListenerEvent;
@@ -89,9 +90,16 @@ public final class VoidCore {
         // 同步的「发送时机」全部收敛在 UpgradeTreeSyncSender 里，这里只做挂载：
         // 玩家登录 → 发当前已发布快照；发布成功 → 由 publish 内部广播。
         NeoForge.EVENT_BUS.addListener(UpgradeTreeSyncSender::onPlayerJoin);
+        UpgradeTreeHolder.setPostPublishBroadcastHook(UpgradeTreeSyncSender::broadcastAfterPublish);
 
-        // COMMON 配置 -> run/config/voidcore-common.toml（键表见 PLAN §5.3）。
-        modContainer.registerConfig(ModConfig.Type.COMMON, VoidCoreConfig.SPEC);
+        // SERVER 配置使用世界与服务器作用域。
+        modEventBus.addListener(VoidCoreServerConfig::onLoading);
+        modEventBus.addListener(VoidCoreServerConfig::onReloading);
+        modEventBus.addListener(VoidCoreServerConfig::onUnloading);
+        modContainer.registerConfig(ModConfig.Type.SERVER, VoidCoreServerConfig.SPEC);
+
+        // item78：CLIENT 视觉偏好，每位玩家独立保存。
+        modContainer.registerConfig(ModConfig.Type.CLIENT, VoidCoreClientConfig.SPEC);
 
         // S3（PLAN §6.1B 的关键约束）：必须给 POWER_CORE 方块注入 BE 类型 + 服务端 ticker。
         // AEBaseEntityBlock#newBlockEntity 的实现是 blockEntityType.create(pos, state)，
@@ -118,23 +126,7 @@ public final class VoidCore {
         // 头盔的 ME 无线链接能力：必须在物品注册解析完成之后（common setup）才能取到物品实例。
         modEventBus.addListener((FMLCommonSetupEvent event) -> VoidArmorWirelessLink.register());
 
-        // 配置自检（M2-001-D）：commonSetup 时 COMMON 配置已加载，可以安全读值。
-        // 只做诊断、不修改玩家配置 —— 但把"升级其实没生效"这种静默失效变成日志可见。
-        modEventBus.addListener((FMLCommonSetupEvent event) -> {
-            double perLevel = VoidCoreConfig.bandwidthPerLevel();
-            double base = VoidCoreConfig.bandwidthBase();
-            // 吞吐在 BE 里是 (int) Math.floor(bandwidth)，所以带宽增量 < 1 时升级会被取整吃掉。
-            if (perLevel > 0.0D && perLevel < 1.0D) {
-                LOGGER.warn("[voidcore] feeding.bandwidthPerLevel = {} (< 1) — the core floors bandwidth "
-                        + "to an integer, so each bandwidth upgrade will NOT raise throughput. "
-                        + "This usually means an old voidcore-common.toml predates the item-per-tick model; "
-                        + "delete the file or set bandwidthPerLevel to 1.0 or higher.", perLevel);
-            }
-            if (base > 0.0D && base < 1.0D) {
-                LOGGER.warn("[voidcore] feeding.bandwidthBase = {} (< 1) — floor() makes it 0 items/tick, "
-                        + "so the core will never consume anything. Set it to 1.0 or higher.", base);
-            }
-        });
+        // SERVER 配置由加载、重载及卸载事件发布完整快照。
 
         // S2 虚空核心合成监听：GenesisHandler 用 @EventBusSubscriber 自动挂到游戏总线，这里无需注册。
 
@@ -204,6 +196,9 @@ public final class VoidCore {
         // 客户端队列视图的清空**不在这里**：ClientPlayerNetworkEvent 是客户端专用类，
         // 在 VoidCore（两端都加载）里 import 它会让专用服务器 NoClassDefFoundError。
         // 它挂在 ClientSetup 上（Dist.CLIENT）。
+
+        // WS01：加载期注册物质共振协调服务（每网格一个实例，与 AE2 InitGridServices 同阶段）。
+        MaterialResonanceGridService.register();
 
         LOGGER.info("{} loaded (modId={})", MOD_NAME, MODID);
     }

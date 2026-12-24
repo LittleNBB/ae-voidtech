@@ -95,7 +95,7 @@ public final class UpgradeNodeCodec {
             Prereqs.CODEC.optionalFieldOf("prerequisites", Prereqs.EMPTY).forGetter(Prereqs::of),
             // 每级成本（docs/design/UPGRADE_COST_DESIGN.md §1.1）：缺省空表 = 纯前置条件节点，等价于免费。
             // 只解析 ResourceLocation，不查注册表，所以裸 JsonOps 下也能工作。
-            dev.voidcore.logic.CostEntry.CODEC.listOf()
+            CostSpecJsonCodec.CODEC.listOf()
                     .optionalFieldOf("costs", List.of()).forGetter(UpgradeNode::costs),
             // Phase 3：max_level 已退役。节点一次可买，"等级上限"这个概念不存在了。
             // 这里**不再声明**该字段：旧 JSON 里多出的 "max_level" 会被 DFU 忽略
@@ -123,6 +123,14 @@ public final class UpgradeNodeCodec {
      * <p>手写而不是 {@code StreamCodec.composite}：本 record 有 14 个要同步的组成部分，
      * 超过 composite 的舒适区，且列表/可空字段本来就要带长度与存在位。写入顺序与
      * {@link #CODEC} 的字段顺序一致，便于对读。</p>
+     *
+     * <p><b>{@code eraEntry} 与生产 payload 共用单字符串空串哨兵</b>：
+     * {@link dev.voidcore.upgrade.net.UpgradeTreeSyncPayload} 的 {@code NODE_CODEC} 用
+     * {@code STRING_UTF8} 写单个字符串——{@code null} 与空串都编码为空串（{@code 0x00}），
+     * 解码时空串归约为 {@code null}，非空字符串原样保留。本 codec 采用同一布局
+     * （{@code writeUtf}/{@code readUtf} 在目标 MC 版本与 {@code STRING_UTF8} 共用
+     * {@code Utf8String}），故两条路径对同一节点的节点字节逐字节一致；
+     * {@code categoryRaw} 仍沿用 payload 的「存在位 + 可选 UTF」布局。</p>
      *
      * <p>{@code source} 同样不发（见类注释）；客户端解出来的节点 {@code source} 为
      * {@code "builtin"}，仅用于展示，不参与任何隔离判定。</p>
@@ -153,10 +161,12 @@ public final class UpgradeNodeCodec {
                     if (node.era() != null) {
                         buf.writeVarInt(node.era());
                     }
-                    writeNullableUtf(buf, node.eraEntry());
+                    // era_entry 与 UpgradeTreeSyncPayload.NODE_CODEC 共用 STRING_UTF8 单字符串
+                    // 空串哨兵：null 与 "" 都写空串（0x00），解码时空串归约为 null，非空原样保留。
+                    buf.writeUtf(node.eraEntry() == null ? "" : node.eraEntry());
                     buf.writeUtf(node.note());
-                    // M2-043：成本随节点下发，两处线格式共用 CostEntry.writeList
-                    dev.voidcore.logic.CostEntry.writeList(buf, node.costs());
+                    // M2-043：成本随节点下发，两处线格式共用 CostSpec.writeList
+                    dev.voidcore.upgrade.net.CostSpecRegistryBufCodec.writeList(buf, node.costs());
                     // Step 2：效果随节点下发。**写在 costs 之后**，与 UpgradeTreeSyncPayload
                     // 的 NODE_CODEC 保持严格相同的顺序 —— 这两处不一致会直接导致
                     // 「服务端算对了、客户端显示了别的」，且只在真实联机时才暴露。
@@ -197,11 +207,16 @@ public final class UpgradeNodeCodec {
                     // Phase 3：max_level 已从线格式删除，这里不再读。
                     boolean enabled = buf.readBoolean();
                     Integer era = buf.readBoolean() ? Integer.valueOf(buf.readVarInt()) : null;
-                    String eraEntry = readNullableUtf(buf);
+                    // era_entry 与 UpgradeTreeSyncPayload.NODE_CODEC 对齐：单字符串 + 空串哨兵，
+                    // 空串归约为 null，非空原样保留。
+                    String eraEntry = buf.readUtf();
+                    if (eraEntry.isEmpty()) {
+                        eraEntry = null;
+                    }
                     String note = buf.readUtf();
                     // M2-043：成本随节点下发，与写入侧顺序严格一致
-                    List<dev.voidcore.logic.CostEntry> costs =
-                            dev.voidcore.logic.CostEntry.readList(buf);
+                    List<dev.voidcore.logic.CostSpec> costs =
+                            dev.voidcore.upgrade.net.CostSpecRegistryBufCodec.readList(buf);
                     // Step 2：效果（顺序与 encode 严格一致）
                     List<dev.voidcore.modifier.NodeEffect> effects =
                             dev.voidcore.upgrade.net.NodeEffectWire.readList(buf);
@@ -224,7 +239,7 @@ public final class UpgradeNodeCodec {
                                       UpgradeNode.Role role,
                                       UpgradeNode.Pacing pacing,
                                       Prereqs prereqs,
-                                      List<dev.voidcore.logic.CostEntry> costs,
+                                      List<dev.voidcore.logic.CostSpec> costs,
                                       boolean enabled,
                                       Optional<Integer> era,
                                       Optional<String> eraEntry,
@@ -396,7 +411,7 @@ public final class UpgradeNodeCodec {
         return size;
     }
 
-    /** 可空字符串：先写存在位再写内容（{@code era_entry} 用）。 */
+    /** 可空字符串：先写存在位再写内容（{@code categoryRaw} 用；{@code era_entry} 用单字符串空串哨兵）。 */
     private static void writeNullableUtf(FriendlyByteBuf buf, @Nullable String value) {
         buf.writeBoolean(value != null);
         if (value != null) {

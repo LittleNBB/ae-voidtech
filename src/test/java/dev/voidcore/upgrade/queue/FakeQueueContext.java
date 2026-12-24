@@ -1,5 +1,7 @@
 package dev.voidcore.upgrade.queue;
 
+import dev.voidcore.structure.FormationState;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -46,6 +48,15 @@ class FakeQueueContext implements QueueContext {
     /** 全局暂停原因；默认 {@link PauseCause#NONE}（不暂停）。 */
     PauseCause globalPause = PauseCause.NONE;
 
+    /** 中央球体默认成型，专项测试可设置任意状态或 null。 */
+    FormationState structureState = FormationState.FORMED;
+
+    @Override
+    public FormationState autoCraftStructureState() {
+        callLog.add("autoCraftStructureState");
+        return structureState;
+    }
+
     /** 节点形态；未登记的 id 一律按 {@link NodeState#VALID}。 */
     final Map<String, NodeState> nodeStates = new LinkedHashMap<>();
 
@@ -60,6 +71,9 @@ class FakeQueueContext implements QueueContext {
 
     /** 节点 id → 第一个未满足的前置 id（不在表里 = 前置全满足，即 OR 组已被别的分支满足）。 */
     final Map<String, String> unmetPrereq = new LinkedHashMap<>();
+
+    /** 「仅因时代三入口实际联系度未达门槛而不可购买」的节点 id（不在集合里 = 不因该门槛受阻）。 */
+    final Set<String> actualContactTooLowIds = new LinkedHashSet<>();
 
     /** 此刻付得起的节点 id。 */
     final Set<String> affordable = new LinkedHashSet<>();
@@ -127,6 +141,12 @@ class FakeQueueContext implements QueueContext {
         return this;
     }
 
+    /** 让某个节点进入「仅因时代三入口实际联系度未达门槛而不可购买」的状态。 */
+    FakeQueueContext contactTooLow(String... nodeIds) {
+        actualContactTooLowIds.addAll(List.of(nodeIds));
+        return this;
+    }
+
     FakeQueueContext afford(String... nodeIds) {
         affordable.addAll(List.of(nodeIds));
         return this;
@@ -185,7 +205,7 @@ class FakeQueueContext implements QueueContext {
     }
 
     // =====================================================================================
-    // QueueContext 的 11 个方法（只回答、无副作用；每次调用都记账）
+    // QueueContext 的全部方法（只回答、无副作用；每次调用都记账）
     // =====================================================================================
 
     @Override
@@ -224,6 +244,12 @@ class FakeQueueContext implements QueueContext {
         callLog.add("firstUnmetPrerequisite");
         // 返回 null = 前置全满足。这里直接复用 Map 的 null 语义，不需要额外哨兵。
         return unmetPrereq.get(nodeId);
+    }
+
+    @Override
+    public boolean actualContactTooLow(String nodeId) {
+        callLog.add("actualContactTooLow");
+        return actualContactTooLowIds.contains(nodeId);
     }
 
     @Override

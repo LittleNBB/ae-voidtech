@@ -213,18 +213,22 @@ class NodeEffectPipelineContractTest {
     private static void assertEffectWriteAfterCosts(String relative) throws IOException {
         String code = readCode(relative);          // 去注释：注释里也能提到这两个调用名
 
-        int costs = code.indexOf("CostEntry.writeList");
+        String writeCost = relative.equals("upgrade/UpgradeNodeCodec.java")
+                ? "CostSpecRegistryBufCodec.writeList" : "CostSpecFriendlyBufCodec.writeList";
+        String readCost = relative.equals("upgrade/UpgradeNodeCodec.java")
+                ? "CostSpecRegistryBufCodec.readList" : "CostSpecFriendlyBufCodec.readList";
+        int costs = code.indexOf(writeCost);
         int effects = code.indexOf("NodeEffectWire.writeList");
 
-        assertTrue(costs >= 0, relative + " 必须调用 CostEntry.writeList 写成本（M2-043 的线格式）");
+        assertTrue(costs >= 0, relative + " 必须调用独立成本 wire adapter 写成本");
         assertTrue(effects >= 0, relative + " 必须调用 NodeEffectWire.writeList 写效果（Step 2 新增字段）");
         assertTrue(costs < effects,
-                relative + " 的线格式里 NodeEffectWire.writeList 必须出现在 CostEntry.writeList 之后。"
+                relative + " 的线格式里 NodeEffectWire.writeList 必须出现在 CostSpec.writeList 之后。"
                         + "顺序是协议的一部分：两处（UpgradeNodeCodec / UpgradeTreeSyncPayload）"
                         + "只要有一处不同，客户端就会整包串位（M2-045 的真实崩溃形态）");
 
         // 读取侧同理：写与读必须镜像，否则「服务端发得对、客户端解得错」。
-        int costsRead = code.indexOf("CostEntry.readList");
+        int costsRead = code.indexOf(readCost);
         int effectsRead = code.indexOf("NodeEffectWire.readList");
         assertTrue(costsRead >= 0 && effectsRead > costsRead,
                 relative + " 的读取顺序必须与写入顺序镜像（costs 先、effects 后）");

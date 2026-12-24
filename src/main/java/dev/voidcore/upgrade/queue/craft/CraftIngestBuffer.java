@@ -60,7 +60,7 @@ public final class CraftIngestBuffer {
     /**
      * 默认容量（物品总数）。
      *
-     * <p>取 8192 的理由：单次合成产物最大数量由 {@code CostEntry.MAX_COUNT}（2304）
+     * <p>取 8192 的理由：单次合成产物最大数量由 {@code CostSpec.MAX_COUNT}（2304）
      * 与队列一次只合成「一个缺口」的策略共同约束，8192 足够容纳数轮未转存的产物，
      * 同时不至于大到能当无限箱子用。</p>
      */

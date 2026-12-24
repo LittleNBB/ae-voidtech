@@ -17,8 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li><b>零头被取整丢掉</b>：1% 下 100 次「每次消耗 1 个」一颗都不发，玩家以为返还坏了；</li>
  *   <li><b>切换返还率时零头丢失或重发</b>：1% → 10% 时把余数清掉，或把余数又加一遍；</li>
  *   <li><b>待入库量被压成 32 位</b>：几十亿的数量转 int 变负数，点领取拿到 0 个；</li>
- *   <li><b>解锁门槛用了显示值</b>：千分比是向下取整的，{@code 0.1} 显示成 99‰，
- *       拿它判门槛会让「刚好 10%」永远解锁不了。</li>
+ *   <li><b>解锁门槛用了显示值</b>：略低于 {@code 0.25} 的实际值可能显示为 250‰，
+ *       拿展示值判门槛会提前解锁，必须使用未舍入的实际联系度。</li>
  * </ol>
  * <p>四者都不会报错、不会崩，只会让账目悄悄错掉。所以这里逐条把「总数守恒」写成可执行断言。</p>
  */
@@ -203,21 +203,21 @@ class CrystalReturnTest {
     class Unlock {
 
         @Test
-        @DisplayName("★ 实际值 0.099 / 0.1 / 1.0：恰好 10% 才解锁")
+        @DisplayName("★ 实际值 0.249 / 0.25 / 1.0：恰好 25% 才解锁")
         void unlockThreshold() {
-            assertFalse(CrystalReturn.unlockedAt(0.099D), "9.9% 不算达到 10%");
-            assertTrue(CrystalReturn.unlockedAt(0.1D), "恰好 10% 即解锁（>= 而不是 >）");
+            assertEquals(0.25D, CrystalReturn.UNLOCK_CONTACT, 0.0D, "生产门槛必须为 25%");
+            assertFalse(CrystalReturn.unlockedAt(0.249D), "24.9% 未达到 25%");
+            assertTrue(CrystalReturn.unlockedAt(CrystalReturn.UNLOCK_CONTACT), "恰好 25% 即解锁");
             assertTrue(CrystalReturn.unlockedAt(1.0D), "100% 当然解锁");
-            assertEquals(0.1D, CrystalReturn.UNLOCK_CONTACT, 0.0D, "门槛常量与文档一致");
         }
 
         @Test
-        @DisplayName("★ 门槛吃实际值：Math.nextDown(0.1) 不解锁（显示千分比才会骗人的那一格）")
+        @DisplayName("★ 门槛使用实际值：nextDown(0.25) 未解锁，nextUp(0.25) 解锁")
         void justBelowThresholdDoesNotUnlock() {
-            assertFalse(CrystalReturn.unlockedAt(Math.nextDown(0.1D)),
-                    "比 0.1 小一个可表示步长就必须不解锁 —— 门槛不能四舍五入成「差不多 10%」");
-            assertTrue(CrystalReturn.unlockedAt(Math.nextUp(0.1D)),
-                    "比 0.1 大一个可表示步长必须解锁");
+            assertFalse(CrystalReturn.unlockedAt(Math.nextDown(CrystalReturn.UNLOCK_CONTACT)),
+                    "比 25% 小一个可表示步长必须保持未解锁");
+            assertTrue(CrystalReturn.unlockedAt(Math.nextUp(CrystalReturn.UNLOCK_CONTACT)),
+                    "比 25% 大一个可表示步长必须解锁");
         }
 
         @Test

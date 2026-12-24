@@ -1,5 +1,7 @@
 package dev.voidcore.upgrade.net;
 
+import dev.voidcore.structure.FormationState;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -97,8 +99,12 @@ public final class QueueWireMapper {
         if (outcome != null && outcome.reason() != null) {
             QueueBlockReason reason = outcome.reason();
             reasonText = describeReason(reason);
-            if (reason instanceof QueueBlockReason.MissingMaterials missing) {
-                List<ItemRequirement> all = missing.gaps();
+            List<ItemRequirement> all = switch (reason) {
+                case QueueBlockReason.MissingMaterials missing -> missing.gaps();
+                case QueueBlockReason.StructureNotFormed structure -> structure.gaps();
+                default -> List.of();
+            };
+            if (!all.isEmpty()) {
                 int kept = 0;
                 List<QueueItemWire.GapWire> picked = new ArrayList<>();
                 for (ItemRequirement gap : all) {
@@ -156,16 +162,34 @@ public final class QueueWireMapper {
         }
         return switch (reason) {
             case QueueBlockReason.MissingMaterials m -> "缺材料";
+            case QueueBlockReason.StructureNotFormed s -> "中央球体：" + describeStructure(s.state());
             case QueueBlockReason.MissingRecipe r -> "缺 " + r.itemId() + " 且造不出来";
             case QueueBlockReason.InvalidNode n -> "节点不存在（数据包换版本了？）";
             case QueueBlockReason.QuarantinedNode n -> "节点被隔离";
             case QueueBlockReason.DisabledNode n -> "节点被禁用";
             case QueueBlockReason.WaitingPrerequisite p -> "等前置 " + p.nodeId();
+            case QueueBlockReason.ActualContactTooLow c ->
+                    "实际联系度未达 100%（时代三入口 " + c.nodeId() + " 需达到 100% 联系度）";
             case QueueBlockReason.MissingMatterPort m ->
                     "缺物质转化端口（在物质转化环的衬板位安装端口后再研究 " + m.nodeId() + "）";
             case QueueBlockReason.UnreachableNotCondition n -> "被排除条件挡死";
             case QueueBlockReason.OwnerChanged o -> "核心所有者已变更";
             case QueueBlockReason.GlobalPause p -> "整队暂停：" + describePause(p.cause());
+        };
+    }
+
+    /** 中央球体的具体等待事实，与现有结构状态名称一致。 */
+    private static String describeStructure(FormationState state) {
+        return switch (state) {
+            case CHECKING -> "检测中";
+            case CHUNKS_UNLOADED -> "所需区块未加载";
+            case LOCKED -> "尚未开放中央球体";
+            case MISSING_BLOCK -> "缺少方块";
+            case WRONG_STATE -> "方块状态不符";
+            case FORMED -> "已成型";
+            case NEEDS_SPHERE -> "需要先建成球体";
+            case NO_CONTROLLER -> "缺少控制器";
+            case BLUEPRINT_UNAVAILABLE -> "蓝图不可用";
         };
     }
 

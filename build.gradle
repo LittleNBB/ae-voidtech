@@ -156,6 +156,43 @@ neoForge {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Phase 2D 成本模型测试切片（独立 source set，普通 JUnit，不启动 FML）
+//
+// 背景见 docs/plan 与阶段 2D 测试环境实验报告：`neoForge.unitTest` 会触发 FML
+// 扫描 neoforge.mods.toml 并因 AE2 硬依赖在测试执行前失败，因此这里：
+//   - 不调用 neoForge.unitTest；不把 AE2/Mekanism 加入测试运行时；
+//   - 只给 phase2dTest 暴露 moddev 按 neo_version 管理的版本匹配依赖桶
+//     （modDevCompileDependencies / modDevRuntimeDependencies），与主源集一致；
+//   - 现有 test 源集继续保持「零 Minecraft 依赖」。
+// 必须放在 neoForge { ... } 之后：modDev* 配置此时才存在。
+// ---------------------------------------------------------------------------
+sourceSets {
+    phase2dTest {
+        java.srcDir 'src/phase2dTest/java'
+    }
+}
+sourceSets.phase2dTest.compileClasspath += sourceSets.main.output
+sourceSets.phase2dTest.runtimeClasspath += sourceSets.main.output
+configurations.phase2dTestCompileClasspath.extendsFrom configurations.modDevCompileDependencies
+// Host 接缝的编译期签名允许引用 compileOnly 平台集成类型（如 AE2 的 MEStorage），
+// 但 phase2dTest 运行时仍不加载这些可选集成，测试以 assumption 守卫真实运行需求。
+configurations.phase2dTestCompileClasspath.extendsFrom configurations.compileOnly
+configurations.phase2dTestRuntimeClasspath.extendsFrom configurations.modDevRuntimeDependencies
+configurations.phase2dTestImplementation.extendsFrom configurations.testImplementation
+configurations.phase2dTestRuntimeOnly.extendsFrom configurations.testRuntimeOnly
+
+tasks.register('phase2dTest', Test) {
+    dependsOn sourceSets.phase2dTest.classesTaskName
+    testClassesDirs = sourceSets.phase2dTest.output.classesDirs
+    classpath = sourceSets.phase2dTest.runtimeClasspath
+    useJUnitPlatform()
+    testLogging {
+        events 'passed', 'failed', 'skipped'
+        exceptionFormat 'full'
+    }
+}
+
 // runData 输出挂进资源源集，随 jar 打包（勿手动改 generated 文件）。
 sourceSets.main.resources { srcDir 'src/generated/resources' }
 

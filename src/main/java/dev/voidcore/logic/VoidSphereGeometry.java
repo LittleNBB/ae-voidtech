@@ -57,10 +57,10 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <h2>为什么不再存一份「扁平视图」数组</h2>
  *
- * <p>维持期巡检需要 {@code 0..totalBlocks-1} 的扁平下标。旧实现另存了
+ * <p>扁平下标视图（{@code 0..totalBlocks-1}）仍供测试与几何查询使用。旧实现另存了
  * {@code CELL_LAYER} 与 {@code CELL_PACKED} 两份数组（每档内存翻倍到 ~1.9 MB）。
  * 本类改用<b>前缀和 + 二分</b>：17~29 个元素，{@code cellLayer} 至多 5 次比较，
- * 省掉整整一半内存。巡检预算只有几百格/tick，那几次比较可以忽略。</p>
+ * 省掉整整一半内存；扁平查询调用频率低，那几次比较可以忽略。</p>
  *
  * <h2>预计算成本（ESTIMATE，非实测）</h2>
  *
@@ -447,28 +447,6 @@ public final class VoidSphereGeometry {
 
     public int totalTickCost() {
         return VoidErosionBudget.expanding(this).dryRunTicks();
-    }
-
-    /**
-     * 维持期一次 presence 巡检的预算：{@code clamp(ceil(totalBlocks / 128), 192, 上限)}。
-     *
-     * <p>旧实现固定 192 格；半径 28 是 101769 格 ⇒ 一轮 531 tick ≈ 26.5 秒，
-     * 玩家填掉的格要半分钟才补回。改成随半径缩放后<b>一轮恒约 128 tick（6.4 秒）</b>，
-     * 与半径无关。</p>
-     *
-     * <h2>★ 上限从 1024 提到 2048（半径扩到 32 后的必然结果）</h2>
-     *
-     * <p>半径 32 有 150165 格，按 128 tick 摊平需要 {@code ceil(150165/128) = 1174} 格/tick。
-     * 旧上限 1024 会把它夹住，于是一轮变成 147 tick —— <b>「恒约 128 tick」这条契约
-     * 在最高档失效</b>，玩家填掉的格要多等近一秒才补回（6.4s → 7.35s）。</p>
-     *
-     * <p>上限的作用只是防住「半径极大时巡检预算膨胀到几千」的失控，不是性能红线；
-     * 巡检每 tick 只是几百次 {@code getBlockState} + 偶尔一次 {@code setBlock}，
-     * 1174 这个量级完全安全。取 2048 给未来再扩档留余量。</p>
-     */
-    public int reconcileBudget() {
-        int scaled = (this.totalBlocks + 127) / 128;
-        return Math.clamp(scaled, 192, 2048);
     }
 
     // =====================================================================

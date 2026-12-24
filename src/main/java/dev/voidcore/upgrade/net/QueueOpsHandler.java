@@ -59,6 +59,10 @@ public final class QueueOpsHandler {
         remove.playToServer(QueueRemoveRequestPayload.TYPE,
                 QueueRemoveRequestPayload.STREAM_CODEC, QueueOpsHandler::handleRemove);
 
+        var cascade = event.registrar(QueueCascadeRemoveRequestPayload.PROTOCOL_VERSION).optional();
+        cascade.playToServer(QueueCascadeRemoveRequestPayload.TYPE,
+                QueueCascadeRemoveRequestPayload.STREAM_CODEC, QueueOpsHandler::handleCascadeRemove);
+
         var move = event.registrar(QueueMoveRequestPayload.PROTOCOL_VERSION)
                 .optional();
         move.playToServer(QueueMoveRequestPayload.TYPE,
@@ -166,6 +170,23 @@ public final class QueueOpsHandler {
      * 真正的删除判定在 {@code PowerCoreBlockEntity#removeFromQueueByPlayer}，
      * 命令层调的也是它。两处各写一遍必然出现「命令会保护活动任务、GUI 不会」这种缺口。</p>
      */
+    public static void handleCascadeRemove(QueueCascadeRemoveRequestPayload payload, IPayloadContext context) {
+        Resolved resolved = resolve(context, payload.expectedGeneration(), payload.describe());
+        if (resolved == null) {
+            return;
+        }
+        var result = resolved.core().removeFromQueueCascadeByPlayer(
+                payload.nodeId().toString(), resolved.player().getUUID());
+        if (result.selectedNodeIds().isEmpty()) {
+            sendMessage(resolved.player(), "voidcore.msg.upgrade.unavailable", "");
+            return;
+        }
+        resolved.player().displayClientMessage(net.minecraft.network.chat.Component.translatable(
+                "voidcore.msg.queue.cascade_removed", result.removed(), result.pending()), false);
+        resolved.core().markQueueChanged();
+        resolved.core().syncQueueToPlayer(resolved.player());
+    }
+
     public static void handleRemove(QueueRemoveRequestPayload payload, IPayloadContext context) {
         Resolved resolved = resolve(context, payload.expectedGeneration(), payload.describe());
         if (resolved == null) {

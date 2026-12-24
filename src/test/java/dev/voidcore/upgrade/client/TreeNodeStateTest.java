@@ -133,6 +133,26 @@ class TreeNodeStateTest {
         return TreeNodeState.stateOf(node, levels(levels), era);
     }
 
+    @Test
+    void confirmedAdmissionKeepsExistingPriorityAndRefreshes() {
+        UpgradeNode entry = node("e3").era(3).eraEntry().all("p").build();
+        var ready = levels(Map.of("p", 1));
+        assertEquals(NodeState.LOCKED, TreeNodeState.stateOf(entry, ready, 2));
+        for (boolean admitted : new boolean[] {false, true, false}) {
+            assertEquals(admitted, TreeNodeState.stateOf(entry, ready, 2, admitted).isBuyable());
+            assertEquals(NodeState.LOCKED, TreeNodeState.stateOf(entry, none(), 2, admitted));
+            assertEquals(NodeState.MAXED, TreeNodeState.stateOf(entry, levels(Map.of("e3", 1)), 2, admitted));
+            assertEquals(NodeState.UNREACHABLE, TreeNodeState.stateOf(
+                    node("e3").era(3).eraEntry().enabled(false).build(), ready, 2, admitted));
+            assertEquals(NodeState.UNREACHABLE, TreeNodeState.stateOf(
+                    node("e3").era(3).eraEntry().not("p").build(), ready, 2, admitted));
+            for (UpgradeNode other : List.of(node("e1").era(1).eraEntry().build(),
+                    node("e2").era(2).eraEntry().build(), node("ordinary").era(3).build())) {
+                assertEquals(NodeState.PURCHASABLE, TreeNodeState.stateOf(other, none(), 3, admitted));
+            }
+        }
+    }
+
     /** 时代Ⅰ（默认时代）。 */
     private static final int ERA_1 = UpgradePlayerState.FIRST_ERA;
 

@@ -172,7 +172,7 @@ class SinglePurchaseTest {
             assertNull(free.singleCost(), "空 costs = 免费节点");
 
             // 有成本时只取第 0 项。这里只能用「条数」断言，
-            // 因为 CostEntry 持有 MC 类型，测试源集不能构造它。
+            // 因为 CostSpec 持有 MC 类型，测试源集不能构造它。
         }
     }
 

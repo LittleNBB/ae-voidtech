@@ -132,6 +132,11 @@ public final class QueuePanelGeometry {
         return upButtonX(drawerLeft, drawerWidth) - BTN - 1;
     }
 
+    /** 级联按钮左缘同时作为行内文字和徽章的右边界。 */
+    public static int cascadeButtonX(int drawerLeft, int drawerWidth) {
+        return downButtonX(drawerLeft, drawerWidth) - BTN - 1;
+    }
+
     /** 某一行的按钮 Y。 */
     public static int buttonY(int drawerTop, int rowIndex) {
         return rowTop(0, drawerTop, rowIndex) + 4;

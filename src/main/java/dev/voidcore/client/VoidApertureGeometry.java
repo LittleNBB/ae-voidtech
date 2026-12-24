@@ -70,6 +70,25 @@ final class VoidApertureGeometry {
         return new Frame(seconds, drift, radius, opened, ignition);
     }
 
+    /**
+     * 静态帧：本地关闭孔径动画时使用。球体按「完全展开」呈现，壳与边缘的几何和透明度
+     * 不随时间推进；{@code drift} 只保留按核心位置固定的相位。
+     */
+    static Frame staticFrame(float phase) {
+        return new Frame(0.0D, phase * 0.5D, OPEN_RADIUS, 1.0F, 1.0F);
+    }
+
+    /**
+     * 按本地动画开关选择帧来源。
+     *
+     * <p>动态模式仍按服务端同步的 {@code openedAt} 计算 ticks 推进；静态模式忽略 ticks，
+     * 所以关闭期间新形成的球体立即显示完全展开的静态孔径，再次开启时又按实际形成时间
+     * 恢复对应阶段。</p>
+     */
+    static Frame frameFor(boolean animation, double ticks, float phase) {
+        return animation ? frame(ticks, phase) : staticFrame(phase);
+    }
+
     static void shadow(Vertex out, Frame frame, boolean near) {
         Shell shell = near ? NEAR : FAR;
         float radius = frame.radius();
@@ -80,7 +99,7 @@ final class VoidApertureGeometry {
     }
 
     static void rim(Vertex out, Frame frame, double x, double y, double z,
-                    double distance, boolean near) {
+                    double distance, boolean near, boolean animation) {
         if (frame.ignition() == 0) {
             return;
         }
@@ -102,7 +121,8 @@ final class VoidApertureGeometry {
             }
         }
 
-        if (near && frame.opened() > 0.95F) {
+        // 关闭本地动画时不绘制内落束，即使静态帧已处于完全展开阶段。
+        if (animation && near && frame.opened() > 0.95F) {
             drawInfall(out, view, frame, perimeter, depth);
         }
     }
