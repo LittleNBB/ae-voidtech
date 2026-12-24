@@ -2,11 +2,14 @@ package dev.voidcore.blockentity;
 
 import java.util.List;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("物态输入额度 NBT 持久化")
 class MatterInputConfigurationPersistenceTest {
@@ -64,5 +67,41 @@ class MatterInputConfigurationPersistenceTest {
         assertEquals(-1, automatic.manualLimit());
         assertEquals(0, off.manualLimit());
         assertEquals(4, fixed.manualLimit());
+    }
+
+    @Test
+    @DisplayName("MatterInputConfiguration 纯 NBT：显式 AUTO 与默认 UNSET 保留意图差异")
+    void explicitAutoAndDefaultUnsetKeepDistinctIntentAcrossConfigurationNbt() {
+        // 仅覆盖配置自身的 NBT，不涉及方块实体的保存或加载生命周期。
+        var explicitAutoChannel = new MatterInputConfiguration.ChannelSettings(false, List.of(),
+                MatterInputConfiguration.LimitState.AUTO, 1);
+        var explicitAuto = new MatterInputConfiguration(explicitAutoChannel, null, null);
+        var unset = MatterInputConfiguration.defaults();
+
+        CompoundTag autoRoot = explicitAuto.toTag();
+        assertTrue(autoRoot.contains("item", Tag.TAG_COMPOUND));
+        CompoundTag itemTag = autoRoot.getCompound("item");
+        assertTrue(itemTag.contains("enabled", Tag.TAG_BYTE));
+        assertFalse(itemTag.getBoolean("enabled"));
+        assertTrue(itemTag.contains("list", Tag.TAG_LIST));
+        assertTrue(itemTag.getList("list", Tag.TAG_STRING).isEmpty());
+        assertTrue(itemTag.contains("limit", Tag.TAG_INT));
+        assertEquals(-1, itemTag.getInt("limit"));
+        assertTrue(itemTag.contains("limitState", Tag.TAG_STRING));
+        assertEquals("AUTO", itemTag.getString("limitState"));
+        assertFalse(itemTag.contains("fixedLimit"));
+
+        var restoredAuto = MatterInputConfiguration.fromTag(autoRoot);
+        var restoredUnset = MatterInputConfiguration.fromTag(unset.toTag());
+
+        assertEquals(explicitAuto, restoredAuto);
+        assertEquals(MatterInputConfiguration.LimitState.AUTO, restoredAuto.item().limitState());
+        assertEquals(-1, restoredAuto.item().manualLimit());
+        assertTrue(restoredAuto.hasNonDefaultSettings());
+
+        assertEquals(unset, restoredUnset);
+        assertEquals(MatterInputConfiguration.LimitState.UNSET, restoredUnset.item().limitState());
+        assertEquals(-1, restoredUnset.item().manualLimit());
+        assertFalse(restoredUnset.hasNonDefaultSettings());
     }
 }
