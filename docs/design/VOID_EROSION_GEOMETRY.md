@@ -107,19 +107,23 @@
 内层每层 1 tick = 「快」（核心迅速成形），
 外层每层 3 tick = 「慢」（外围缓慢铺开）。
 
-## 5. 维持期巡检预算
+## 5. 维持期巡检预算（已退役）
 
-`clamp(ceil(总格 / 128), 192, 2048)` —— 目标是「一轮恒约 128 tick」（6.4 秒）。
+所有者 e1920 已裁决：维持期 presence 巡检补回方案**退役**（依据产品 141 所有者事件 e1920
+与架构 142 `domain-confirmed-contract.md`；原架构 142 `report.md` §4.3 与 item80 §3.2.8 记录理由）。
+原巡检预算 `clamp(ceil(总格 / 128), 192, 2048)`、各档预算 192/302/509/796/1174、目标
+「一轮恒约 128 tick」（6.4 秒）以及上限 2048 而非 1024 的说明仅作历史记录保留，
+**不再适用于当前实现**。
 
-| 有效半径 | 总格 | 巡检预算 | 一轮 tick |
-|---|---|---|---|
-| 16 | 20377 | 192（下限） | 107 |
-| 20 | 38641 | 302 | 128 |
-| 24 | 65117 | 509 | 128 |
-| 28 | 101769 | 796 | 128 |
-| 32 | 150165 | 1174 | 128 |
+当前源码状态：本切片已完成巡检退役，`VoidErosionRules.needsReinstate`、
+`VoidErosionFieldState` 的巡检游标与切片、`VoidSphereGeometry.reconcileBudget`
+与 `VoidTerrain.reinstateVoid` 已删除；维持期不再自动补回虚空。
 
-上限 2048 而非 1024：半径 32 需要 1174，旧上限会让一轮变成 147 tick。
+接续合同状态：架构 142 已核定以 `VoidSphereGeometry.inside` 做全范围只读几何查询，
+领域生效期间（`EXPANDING` / `MAINTAINING` / `RETRACTING`）禁止玩家、机器、自动化及
+其他模组等各来源的外部方块放置。该放置入口的新增实现（`VoidErosionPulse.withinRange`、
+`VoidErosionService.blocksPlacement` 与平台拦截）由架构 142 下一最终入口合同接续，
+**本次尚未实施到源码**；本次源码退役与后续放置入口实施分别登记。
 
 ## 6. 内存
 

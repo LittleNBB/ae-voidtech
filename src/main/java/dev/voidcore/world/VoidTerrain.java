@@ -114,40 +114,6 @@ public final class VoidTerrain {
         return true;
     }
 
-    /**
-     * 把一格重新设回 {@code void_space}，<b>但不写、不改、不删 {@code VOID_TERRAIN} 快照</b>。
-     *
-     * <h2>为什么不能改用 {@link #convert}</h2>
-     *
-     * <p>{@code convert} 会把「当前方块状态」写进快照。若这一格已被别人填成了泥土，
-     * convert 记下的「原件」就是泥土，<b>真正的原方块永久丢失</b> ——
-     * 这正是本文件里最危险的一条路径。而领域维持期要做的恰恰是
-     * 「我的格被人填掉了，把它补回虚空」，此时快照里仍然存着最初的原件，
-     * <b>必须原样保留</b>，收回时才能还原成正确的方块。</p>
-     *
-     * <h2>复用哪些守卫</h2>
-     *
-     * <p>{@link #loadedChunk} 的三件套全部复用（世界高度、世界边界、
-     * <b>绝不触发区块加载</b>）。领域维持期每 tick 都会调用它，
-     * 玩家走远导致区块卸载时必须静默失败，不能为了「维持」去加载区块。</p>
-     *
-     * @return 是否真的写入了（已是虚空块、或区块未载入时返回 {@code false}）
-     */
-    public static boolean reinstateVoid(ServerLevel level, BlockPos pos) {
-        LevelChunk chunk = loadedChunk(level, pos);
-        if (chunk == null) {
-            return false;
-        }
-        BlockState current = chunk.getBlockState(pos);
-        if (VoidSpaceBlock.isVoid(current)) {
-            return false;
-        }
-        // 只写方块本身。刻意**不**碰 VOID_TERRAIN：快照里的原件必须保持最初那一份。
-        // 维持期补回一律写普通虚空 —— 「可站立」只由扩张期的地表分类决定，
-        // 补回时不该凭空把一格升格成站立层（那会让球的形状随玩家填补而漂移）。
-        return level.setBlock(pos, ModBlocks.VOID_SPACE.get().defaultBlockState(), Block.UPDATE_ALL);
-    }
-
     /** 潜行时还原为空气，便于清理原方块已失去支撑的虚空格。 */
     public static boolean restore(ServerLevel level, BlockPos pos, boolean toAir) {
         return restore(level, pos, toAir, false) == RestoreDecision.DONE;
