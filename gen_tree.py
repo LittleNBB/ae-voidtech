@@ -318,19 +318,20 @@ for hub, suffix, factor, value, length, label in E2_BRANCHES:
 
 # ---- 每个枢纽汇合（L13）-----------------------------------------------------
 # 三条支路汇回一个节点 —— 这是「分岔后收束」，也是 DAG 里真正的多前置。
+# 各节点的支路数量与收束语义不同，note 逐节点给出，不共用统一模板。
 E2_JOIN = [
-    ("e2j_thr",  "e2h_thr",  ["batch_3", "fast_3", "ratio_2"],  "吞吐三路合流"),
-    ("e2j_con",  "e2h_con",  ["bonus_3", "bonus2_2"],           "联系三路合流"),
-    ("e2j_void", "e2h_void", ["void_3", "eff_3", "pbase_2"],    "虚空三路合流"),
-    ("e2j_out",  "e2h_out",  ["mult_3", "eff2_3", "pbase2_2"],  "输出三路合流"),
-    ("e2j_eff",  "e2h_eff",  ["a_2", "b_2"],                    "效率双路合流"),
-    ("e2j_pbase","e2h_pbase",["a_2", "b_2"],                    "保底双路合流"),
-    ("e2j_fast", "e2h_fast", ["a_2", "b_2"],                    "急速双路合流"),
-    ("e2j_cap",  "e2h_cap",  ["b_2"],                           "上限双路合流"),
+    ("e2j_thr",  "e2h_thr",  ["batch_3", "fast_3", "ratio_2"],  "吞吐三路合流：同时继承三条支路的加成"),
+    ("e2j_con",  "e2h_con",  ["bonus_3", "bonus2_2"],           "联系合流：同时继承两条联系支路的加成"),
+    ("e2j_void", "e2h_void", ["void_3", "eff_3", "pbase_2"],    "虚空三路合流：同时继承三条支路的加成"),
+    ("e2j_out",  "e2h_out",  ["mult_3", "eff2_3", "pbase2_2"],  "输出三路合流：同时继承三条支路的加成"),
+    ("e2j_eff",  "e2h_eff",  ["a_2", "b_2"],                    "效率双路合流：同时继承三条支路的加成"),
+    ("e2j_pbase","e2h_pbase",["a_2", "b_2"],                    "保底双路合流：同时继承三条支路的加成"),
+    ("e2j_fast", "e2h_fast", ["a_2", "b_2"],                    "急速双路合流：同时继承三条支路的加成"),
+    ("e2j_cap",  "e2h_cap",  ["b_2"],                           "上限收束：承接上限支路的加成，并作为收束节点接入联系上限汇合"),
 ]
-for jid, hub, suffixes, desc in E2_JOIN:
+for jid, hub, suffixes, note in E2_JOIN:
     add(jid, 13, 2, "numeric", "junction", "numeric_progression", "convenience",
-        f"{desc}：同时继承三条支路的加成",
+        note,
         [eff(T_BATCH, 4), eff(O_MULT, 4)],
         cost("join", 5), [f"{hub}_{s}" for s in suffixes])
 

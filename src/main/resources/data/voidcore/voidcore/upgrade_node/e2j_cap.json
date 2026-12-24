@@ -6,7 +6,7 @@
   "pacing": "numeric_progression",
   "category": "convenience",
   "enabled": true,
-  "note": "上限双路合流：同时继承三条支路的加成",
+  "note": "上限收束：承接上限支路的加成，并作为收束节点接入联系上限汇合",
   "effects": [
     {
       "factor": "voidcore:throughput.batch_bonus",
