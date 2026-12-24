@@ -8,94 +8,20 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * {@link VoidErosionRules} 的<b>消费与归属契约</b>（纯 JDK，不碰 Minecraft）。
+ * {@link VoidErosionRules} 的<b>规则与归属契约</b>（纯 JDK，不碰 Minecraft）。
  *
- * <p>钉死三件最容易写歪的事：</p>
+ * <p>钉死最容易写歪的事：</p>
  * <ul>
- *   <li><b>每 tick 恰好 1 颗</b>虚空结晶 —— 不折算、不加 interval、不多扣；</li>
- *   <li><b>创造模式免耗</b> —— 与 {@code VoidWandItem} 同一条惯例；</li>
  *   <li><b>绝不覆盖别人的快照</b> —— 已是 {@code void_space} 的格不 convert，
- *       不是自己转化的格不 restore。</li>
+ *       不是自己转化的格不 restore；</li>
+ *   <li><b>收回期抑制冻结</b> —— 只有「正在收回 + 同维度 + 本领域拥有」才豁免；</li>
+ *   <li><b>半径 / 重叠 / 占位</b> —— 数值与几何类共用同一真相。</li>
  * </ul>
+ *
+ * <p>支付模型不在此类：生产唯一支付为 {@code VoidArmorWirelessLink.consumeVoidCrystal}，
+ * 同一 gameTime 去重由 {@code VoidErosionFieldState} 持有。</p>
  */
 class VoidErosionRulesTest {
-
-    @Test
-    @DisplayName("维持费用口径固定为每 tick 1 颗（不提供频率配置）")
-    void crystalsPerTickIsOne() {
-        assertEquals(1, VoidErosionRules.CRYSTALS_PER_TICK, "用户口径：每 tick 1 颗");
-        assertTrue(VoidErosionRules.mustRetractOnPaymentFailure(), "付不出就要转收回");
-    }
-
-    @Test
-    @DisplayName("付费：有结晶就扣恰好 1 颗")
-    void payConsumesExactlyOne() {
-        FakePurse purse = new FakePurse(false, 3);
-        assertTrue(VoidErosionRules.pay(purse));
-        assertEquals(2, purse.total());
-        assertTrue(VoidErosionRules.pay(purse));
-        assertEquals(1, purse.total());
-        assertTrue(VoidErosionRules.pay(purse));
-        assertEquals(0, purse.total());
-    }
-
-    @Test
-    @DisplayName("付费边界：0 颗付不出（不出现负数）")
-    void payFailsWhenEmpty() {
-        FakePurse purse = new FakePurse(false, 0);
-        assertFalse(VoidErosionRules.pay(purse));
-        assertEquals(0, purse.total(), "付不出时不能扣成负数");
-
-        FakePurse one = new FakePurse(false, 1);
-        assertTrue(VoidErosionRules.pay(one));
-        assertEquals(0, one.total());
-        assertFalse(VoidErosionRules.pay(one), "扣完最后一颗后立刻付不出");
-    }
-
-    @Test
-    @DisplayName("付费：散落在多个槽位时逐个扣，只在当前槽扣完才换下一槽")
-    void payUsesFirstAvailableSlot() {
-        FakePurse purse = FakePurse.multi(1, 2, 3, 5);
-        assertTrue(VoidErosionRules.pay(purse));
-        assertEquals(0, purse.crystalsAt(0), "只扣了第一槽的那 1 颗");
-        assertEquals(2, purse.crystalsAt(1), "后面的槽一颗不动");
-        assertEquals(3, purse.crystalsAt(2));
-        assertEquals(5, purse.crystalsAt(3));
-
-        // 沿用 VoidWandItem.findCrystal 的惯例：取第一个非空结晶栈，
-        // 该槽扣完后再落到下一个非空槽（不会跳过有货的槽）。
-        FakePurse packed = FakePurse.multi(2, 0, 0, 3);
-        assertEquals(2, packed.crystalsAt(0));
-        assertTrue(VoidErosionRules.pay(packed));
-        assertTrue(VoidErosionRules.pay(packed));
-        assertEquals(0, packed.crystalsAt(0), "第一槽的 2 颗被扣光");
-        assertTrue(VoidErosionRules.pay(packed), "第一槽空了就换到第 4 槽继续扣");
-        assertEquals(2, packed.crystalsAt(3));
-        assertTrue(VoidErosionRules.pay(packed));
-        assertTrue(VoidErosionRules.pay(packed));
-        assertEquals(0, packed.total(), "所有槽都空了");
-        assertFalse(VoidErosionRules.pay(packed), "全空之后付不出");
-    }
-
-    @Test
-    @DisplayName("创造模式免耗：付得出，但不扣任何物品")
-    void creativePaysWithoutConsuming() {
-        FakePurse creative = new FakePurse(true, 0);
-        assertTrue(VoidErosionRules.pay(creative), "创造模式即便空包也付得出");
-        assertEquals(0, creative.total(), "创造模式不扣物品");
-
-        FakePurse creativeWithItems = new FakePurse(true, 5);
-        for (int i = 0; i < 10; i++) {
-            assertTrue(VoidErosionRules.pay(creativeWithItems));
-        }
-        assertEquals(5, creativeWithItems.total(), "创造模式永远不动背包");
-    }
-
-    @Test
-    @DisplayName("空钱包（null）一律付不出，不抛异常")
-    void nullPurseFails() {
-        assertFalse(VoidErosionRules.pay(null));
-    }
 
     @Test
     @DisplayName("归属保护：已是虚空、或已归本领域的格不得再 convert")
@@ -262,64 +188,5 @@ class VoidErosionRulesTest {
         assertTrue(VoidErosionRules.needsReinstate(true, false),
                 "维持期：同一个已归本领域的格、若已不是虚空，则必须补回 —— "
                         + "这两条判定不能互相代替");
-    }
-
-    /** 测试用钱包：槽位模型与 Minecraft 背包同为「多个槽位、每槽一堆」。 */
-    private static final class FakePurse implements VoidErosionRules.Purse {
-
-        private final boolean creative;
-        private final int[] crystals;
-
-        private FakePurse(boolean creative, int crystals) {
-            this.creative = creative;
-            this.crystals = new int[] {crystals};
-        }
-
-        private FakePurse(boolean creative, int[] crystals) {
-            this.creative = creative;
-            this.crystals = crystals;
-        }
-
-        /** 前三槽都是结晶，第 4 槽是「别的物品」以外的可结晶槽（本测试只关心数量）。 */
-        private static FakePurse multi(int a, int b, int c, int d) {
-            return new FakePurse(false, new int[] {a, b, c, d});
-        }
-
-        private int total() {
-            int sum = 0;
-            for (int value : this.crystals) {
-                sum += value;
-            }
-            return sum;
-        }
-
-        private int crystalsAt(int slot) {
-            return this.crystals[slot];
-        }
-
-        @Override
-        public boolean creative() {
-            return this.creative;
-        }
-
-        @Override
-        public int slotCount() {
-            return this.crystals.length;
-        }
-
-        @Override
-        public boolean isCrystal(int slot) {
-            return true;
-        }
-
-        @Override
-        public int count(int slot) {
-            return this.crystals[slot];
-        }
-
-        @Override
-        public void consume(int slot, int amount) {
-            this.crystals[slot] -= amount;
-        }
     }
 }

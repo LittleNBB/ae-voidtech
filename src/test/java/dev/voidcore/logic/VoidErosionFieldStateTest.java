@@ -31,11 +31,6 @@ class VoidErosionFieldStateTest {
 
     private static final long START = 1_000L;
 
-    /** 一个「每 tick 都能付」的假钱包。 */
-    private static VoidErosionRules.Purse infinitePurse() {
-        return new SimplePurse(true, 64);
-    }
-
     /** 取第 1 档几何（有效半径 16）——测试默认用它，最小最快。 */
     private static VoidSphereGeometry level1() {
         return VoidSphereGeometry.ofLevel(1);
@@ -511,43 +506,6 @@ class VoidErosionFieldStateTest {
         }
         assertEquals(VoidErosionFieldState.Stage.MAINTAINING, state.stage());
         return state;
-    }
-
-    /** 测试用最小钱包：与 Minecraft 无关，只关心「有几颗、够不够扣」。 */
-    private static final class SimplePurse implements VoidErosionRules.Purse {
-
-        private final boolean creative;
-        private int crystals;
-
-        private SimplePurse(boolean creative, int crystals) {
-            this.creative = creative;
-            this.crystals = crystals;
-        }
-
-        @Override
-        public boolean creative() {
-            return this.creative;
-        }
-
-        @Override
-        public int slotCount() {
-            return 1;
-        }
-
-        @Override
-        public boolean isCrystal(int slot) {
-            return true;
-        }
-
-        @Override
-        public int count(int slot) {
-            return this.crystals;
-        }
-
-        @Override
-        public void consume(int slot, int amount) {
-            this.crystals -= amount;
-        }
     }
 }
 
